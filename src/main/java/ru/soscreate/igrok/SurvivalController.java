@@ -65,6 +65,9 @@ final class SurvivalController {
     private int nextTorchTick;
     private Location knownBed;
     private Location knownChest;
+    // Keep one known workstation for the whole session; wandering away must not make Igrok place another.
+    private Location knownCraftingTable;
+    private int nextCraftingTableScanTick;
     private boolean learnedFoodCaution;
     // Inventory/blueprint scans are more expensive than the actual decision.
     // Reuse the last strategic choice for two seconds unless survival is urgent.
@@ -178,7 +181,8 @@ final class SurvivalController {
         }
         if (tick % 200 == 0) manageStorage(bot, tick);
         if (tick % 200 == 0) {
-            if (!hasNearbyCraftingTable(bot)) placeCraftingTable(bot);
+            // A crafting table is placed only by the crafting queue when it is actually needed.
+            // Do not place one merely because Igrok has walked away from the existing table.
             if (!hasProcessingBlock(bot, 4) && count(bot, Material.FURNACE) > 0) {
                 placeFurnace(bot);
             }
@@ -1297,7 +1301,46 @@ final class SurvivalController {
     }
 
     private boolean hasNearbyCraftingTable(Player bot) {
-        return findNearbyBlock(bot, Material.CRAFTING_TABLE, 4) != null;
+        if (bot == null || !bot.isOnline()) return false;
+        World world = bot.getWorld();
+
+        // A remembered table remains the agent's workstation even when it is outside
+        // immediate interaction range or its chunk is temporarily unloaded.
+        if (knownCraftingTable != null) {
+            if (knownCraftingTable.getWorld() != world) {
+                knownCraftingTable = null;
+            } else {
+                int knownX = knownCraftingTable.getBlockX();
+                int knownZ = knownCraftingTable.getBlockZ();
+                if (!world.isChunkLoaded(knownX >> 4, knownZ >> 4)) return true;
+                if (world.getBlockAt(knownX, knownCraftingTable.getBlockY(), knownZ).getType()
+                        == Material.CRAFTING_TABLE) return true;
+                knownCraftingTable = null;
+            }
+        }
+
+        int tick = bot.getTicksLived();
+        if (tick < nextCraftingTableScanTick) return false;
+        nextCraftingTableScanTick = tick + 200;
+
+        // Search only loaded chunks. A 24-block horizontal radius is enough to
+        // rediscover the same base/work area without loading or generating chunks.
+        Location origin = bot.getLocation();
+        int radius = 24;
+        int minY = Math.max(world.getMinHeight(), origin.getBlockY() - 8);
+        int maxY = Math.min(world.getMaxHeight() - 1, origin.getBlockY() + 8);
+        for (int x = origin.getBlockX() - radius; x <= origin.getBlockX() + radius; x++) {
+            for (int z = origin.getBlockZ() - radius; z <= origin.getBlockZ() + radius; z++) {
+                if (!world.isChunkLoaded(x >> 4, z >> 4)) continue;
+                for (int y = minY; y <= maxY; y++) {
+                    if (world.getBlockAt(x, y, z).getType() == Material.CRAFTING_TABLE) {
+                        knownCraftingTable = new Location(world, x, y, z);
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     private boolean hasNearbyBed(Player bot, int tick) {
@@ -1410,6 +1453,7 @@ final class SurvivalController {
         Bukkit.getPluginManager().callEvent(event);
         if (event.isCancelled() || !event.canBuild()) return false;
         target.setType(Material.CRAFTING_TABLE);
+        knownCraftingTable = target.getLocation();
         consumeOne(bot, Material.CRAFTING_TABLE);
         return true;
     }
