@@ -242,6 +242,7 @@ final class AgentBrain {
         data.set("learning.starvation-deaths", starvationDeaths);
         data.set("learning.last-lesson", lastLesson);
         survival.saveState(data);
+        planner.saveState(data);
     }
 
     void loadState(YamlConfiguration data) {
@@ -288,6 +289,7 @@ final class AgentBrain {
         lastLesson = data.getString("learning.last-lesson", "Пока не было смертельных ошибок.");
         survival.setLearnedFoodCaution(learnedFoodCaution);
         survival.loadState(data);
+        planner.loadState(data);
         state = "Накопленный опыт загружен; выбираю самостоятельную цель";
     }
 
