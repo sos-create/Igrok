@@ -166,7 +166,14 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         if (memory != null) memory.save();
         if (skills != null) skills.save();
         if (cognition != null) cognition.save();
-        if (controller != null) controller.remove();
+        // During full server shutdown Paper's PlayerList.removeAll() owns player
+        // teardown. Disconnecting the embedded ServerPlayer here as well can retire
+        // its Folia/Paper entity scheduler twice (Already retired). For a live plugin
+        // disable/reload, remove the NPC normally.
+        if (controller != null
+                && ((org.bukkit.craftbukkit.CraftServer) Bukkit.getServer()).getServer().isRunning()) {
+            controller.remove();
+        }
     }
 
 
