@@ -4,7 +4,11 @@ import org.bukkit.configuration.file.YamlConfiguration;
 import java.io.*;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
+import java.util.List;
 import java.util.Random;
 import java.util.zip.GZIPInputStream;
 
@@ -38,10 +42,21 @@ final class MiniBrainNetwork {
     private long lastPredictionMillis;
     private double[] cachedInput;
     private double[] cachedPrediction;
-    // One bounded pending outcome sample: feedback is queued instead of silently
-    // discarded when the 15-second back-propagation throttle is active.
-    private double[] pendingRewardInput;
-    private double[] pendingRewardTarget;
+    // Bounded experience replay: several recent real outcomes survive the
+    // training throttle and server restarts without an unbounded memory queue.
+    private static final int MAX_PENDING_REWARDS = 24;
+    private static final String REPLAY_KEY = "brain.learning.replay.v1";
+    private static final class ReplaySample {
+        final float[] input;
+        final float[] target;
+        final double priority;
+        ReplaySample(float[] input, float[] target, double priority) {
+            this.input = input;
+            this.target = target;
+            this.priority = priority;
+        }
+    }
+    private final ArrayDeque<ReplaySample> pendingRewards = new ArrayDeque<>();
 
     MiniBrainNetwork(File modelFile) {
         this.modelFile = modelFile;
@@ -71,19 +86,24 @@ final class MiniBrainNetwork {
     }
 
     synchronized double[] predict(double[] input) {
-        if (!initialized) return new double[OUTPUTS];
+        if (!initialized || input == null || input.length != INPUTS) return new double[OUTPUTS];
         long now = System.currentTimeMillis();
+        // Invalid sensory values must never enter the persistent policy network.
+        double[] safeInput = input.clone();
+        for (int i = 0; i < safeInput.length; i++) {
+            if (!Double.isFinite(safeInput[i])) safeInput[i] = 0.0;
+        }
         // Rules handle immediate danger. A slightly stale learned preference is
         // enough between deliberation intervals and avoids millions of multiplies/sec.
         if (cachedPrediction != null && cachedInput != null
-                && java.util.Arrays.equals(cachedInput, input)
+                && Arrays.equals(cachedInput, safeInput)
                 && now - lastPredictionMillis < 3_000L) {
             return cachedPrediction.clone();
         }
-        float[] x = normalize(input), a = activate(w1, b1, x), b = activate(w2, b2, a);
+        float[] x = normalize(safeInput), a = activate(w1, b1, x), b = activate(w2, b2, a);
         double[] output = new double[OUTPUTS];
         for (int o = 0; o < OUTPUTS; o++) output[o] = sigmoid(dot(w3[o], b) + b3[o]);
-        cachedInput = input.clone();
+        cachedInput = safeInput;
         cachedPrediction = output;
         lastPredictionMillis = now;
         return output.clone();
@@ -91,24 +111,17 @@ final class MiniBrainNetwork {
 
     /** Online learning follows safe planner targets; hard survival rules stay outside the network. */
     synchronized void learn(double[] input, double[] target) {
-        if (!initialized || input == null || input.length != INPUTS
-                || target == null || target.length != OUTPUTS) return;
+        if (!initialized || !validVector(input, INPUTS) || !validVector(target, OUTPUTS)) return;
         long now = System.currentTimeMillis();
         // Full back-propagation over the 30 MB network is intentionally throttled.
-        // One queued outcome sample may share this interval, never creating an
-        // unbounded training backlog or more frequent training bursts.
+        // At most one sample is trained per interval; queued real outcomes have
+        // priority over generic teacher snapshots.
         if (now - lastTrainingMillis < 15_000L) return;
         lastTrainingMillis = now;
 
-        // Train exactly one example per 15-second window. When a real outcome
-        // is waiting, it takes priority over the generic teacher snapshot; this
-        // avoids two consecutive full-network back-propagation passes.
-        if (pendingRewardInput != null && pendingRewardTarget != null) {
-            double[] rewardInput = pendingRewardInput;
-            double[] rewardTarget = pendingRewardTarget;
-            pendingRewardInput = null;
-            pendingRewardTarget = null;
-            trainSample(rewardInput, rewardTarget);
+        ReplaySample reward = pollHighestPriorityReward(pendingRewards);
+        if (reward != null) {
+            trainSample(toDouble(reward.input), toDouble(reward.target));
         } else {
             trainSample(input, target);
         }
@@ -156,23 +169,182 @@ final class MiniBrainNetwork {
     }
 
     synchronized void learnFromReward(double[] input, int action, double reward) {
-        if (!initialized || input == null || input.length != INPUTS
-                || action < 0 || action >= OUTPUTS) return;
-        double[] current = predict(input);
+        if (!initialized || !validVector(input, INPUTS)
+                || action < 0 || action >= OUTPUTS || !Double.isFinite(reward)) return;
+        double[] safeInput = input.clone();
+        for (int i = 0; i < safeInput.length; i++)
+            if (!Double.isFinite(safeInput[i])) safeInput[i] = 0.0;
+        double[] current = predict(safeInput);
         double[] target = current.clone();
-        target[action] = clamp(current[action] + clamp(reward, -1.0, 1.0) * 0.30, 0.0, 1.0);
+        double boundedReward = clamp(reward, -1.0, 1.0);
+        target[action] = clamp(current[action] + boundedReward * 0.30, 0.0, 1.0);
+        if (Math.abs(boundedReward) >= 0.01)
+            enqueueReward(pendingRewards, safeInput, target, Math.abs(boundedReward));
+    }
 
-        // Keep only the most recent real-world outcome until the next permitted
-        // training interval. This makes success/failure feedback reliable while
-        // bounding RAM usage and preserving the existing CPU throttle.
-        pendingRewardInput = input.clone();
-        pendingRewardTarget = target;
+    private static void enqueueReward(ArrayDeque<ReplaySample> queue, double[] input, double[] target, double priority) {
+        if (!validVector(input, INPUTS) || !validVector(target, OUTPUTS)) return;
+        float[] compactInput = new float[INPUTS];
+        float[] compactTarget = new float[OUTPUTS];
+        for (int i = 0; i < INPUTS; i++)
+            compactInput[i] = (float) clamp(input[i], -1.0, 1.0);
+        for (int i = 0; i < OUTPUTS; i++)
+            compactTarget[i] = (float) clamp(target[i], 0.0, 1.0);
+
+        // Merge repeated states instead of spending replay slots on duplicates.
+        for (ReplaySample sample : queue) {
+            if (!Arrays.equals(sample.input, compactInput)) continue;
+            float[] mergedTarget = new float[OUTPUTS];
+            for (int i = 0; i < OUTPUTS; i++)
+                mergedTarget[i] = (sample.target[i] + compactTarget[i]) * 0.5f;
+            ReplaySample merged = new ReplaySample(sample.input, mergedTarget,
+                    Math.max(sample.priority, clamp(priority, 0.0, 1.0)));
+            replaceReplaySample(queue, sample, merged);
+            return;
+        }
+
+        ReplaySample added = new ReplaySample(compactInput, compactTarget, clamp(priority, 0.0, 1.0));
+        if (queue.size() < MAX_PENDING_REWARDS) {
+            queue.addLast(added);
+            return;
+        }
+
+        ReplaySample weakest = null;
+        for (ReplaySample sample : queue)
+            if (weakest == null || sample.priority < weakest.priority) weakest = sample;
+        if (weakest != null && added.priority > weakest.priority) {
+            queue.remove(weakest);
+            queue.addLast(added);
+        }
+    }
+
+    private static void replaceReplaySample(ArrayDeque<ReplaySample> queue, ReplaySample oldSample, ReplaySample replacement) {
+        ArrayDeque<ReplaySample> rebuilt = new ArrayDeque<>(queue.size());
+        for (ReplaySample sample : queue)
+            rebuilt.addLast(sample == oldSample ? replacement : sample);
+        queue.clear();
+        queue.addAll(rebuilt);
+    }
+
+    private static ReplaySample pollHighestPriorityReward(ArrayDeque<ReplaySample> queue) {
+        ReplaySample best = null;
+        for (ReplaySample sample : queue)
+            if (best == null || sample.priority > best.priority) best = sample;
+        if (best != null) queue.remove(best);
+        return best;
+    }
+
+    private static void restoreReplay(ArrayDeque<ReplaySample> queue, YamlConfiguration state) {
+        queue.clear();
+        if (state == null) return;
+        List<?> rows = state.getList(REPLAY_KEY);
+        if (rows == null) return;
+        int restored = 0;
+        for (Object row : rows) {
+            if (!(row instanceof List<?> values) || values.size() != 1 + INPUTS + OUTPUTS) continue;
+            double priority = number(values.get(0), Double.NaN);
+            if (!Double.isFinite(priority)) continue;
+            double[] input = new double[INPUTS];
+            double[] target = new double[OUTPUTS];
+            boolean valid = true;
+            for (int i = 0; i < INPUTS; i++) {
+                input[i] = number(values.get(i + 1), Double.NaN);
+                if (!Double.isFinite(input[i])) { valid = false; break; }
+            }
+            if (!valid) continue;
+            for (int i = 0; i < OUTPUTS; i++) {
+                target[i] = number(values.get(1 + INPUTS + i), Double.NaN);
+                if (!Double.isFinite(target[i])) { valid = false; break; }
+            }
+            if (!valid) continue;
+            enqueueReward(queue, input, target, priority);
+            restored++;
+            if (restored >= MAX_PENDING_REWARDS) break;
+        }
+    }
+
+    private static void persistReplay(ArrayDeque<ReplaySample> queue, YamlConfiguration state) {
+        if (state == null) return;
+        if (queue.isEmpty()) {
+            state.set(REPLAY_KEY, null);
+            return;
+        }
+        List<List<Double>> rows = new ArrayList<>(queue.size());
+        for (ReplaySample sample : queue) {
+            List<Double> row = new ArrayList<>(1 + INPUTS + OUTPUTS);
+            row.add(sample.priority);
+            for (float value : sample.input) row.add((double) value);
+            for (float value : sample.target) row.add((double) value);
+            rows.add(row);
+        }
+        state.set(REPLAY_KEY, rows);
+    }
+
+    private static double number(Object value, double fallback) {
+        return value instanceof Number n ? n.doubleValue() : fallback;
+    }
+
+    private static boolean validVector(double[] values, int expected) {
+        if (values == null || values.length != expected) return false;
+        for (double value : values) if (!Double.isFinite(value)) return false;
+        return true;
+    }
+
+    private static double[] toDouble(float[] values) {
+        double[] converted = new double[values.length];
+        for (int i = 0; i < values.length; i++) converted[i] = values[i];
+        return converted;
+    }
+
+    static boolean replayBufferSelfTest() {
+        // Exercise the exact production queue and YAML serializer without
+        // constructing the 30 MB neural weight arrays during plugin startup.
+        ArrayDeque<ReplaySample> queue = new ArrayDeque<>();
+        double[] target = new double[OUTPUTS];
+        Arrays.fill(target, 0.5);
+        for (int i = 0; i < MAX_PENDING_REWARDS; i++) {
+            double[] input = new double[INPUTS];
+            input[0] = i / 100.0;
+            enqueueReward(queue, input, target, 0.05 + i / 100.0);
+        }
+        if (queue.size() != MAX_PENDING_REWARDS) return false;
+        double[] priorityInput = new double[INPUTS];
+        priorityInput[0] = 0.99;
+        enqueueReward(queue, priorityInput, target, 1.0);
+        if (queue.size() != MAX_PENDING_REWARDS) return false;
+        enqueueReward(queue, priorityInput, target, 0.8);
+        if (queue.size() != MAX_PENDING_REWARDS) return false;
+        // A malformed experience is ignored instead of contaminating the model.
+        double[] invalid = new double[INPUTS];
+        invalid[3] = Double.NaN;
+        enqueueReward(queue, invalid, target, 1.0);
+        if (queue.size() != MAX_PENDING_REWARDS) return false;
+
+        // The bounded replay set must survive the same YAML persistence path used
+        // by agent-state.yml, without forcing a training pass during saving.
+        YamlConfiguration persisted = new YamlConfiguration();
+        persistReplay(queue, persisted);
+        YamlConfiguration reloaded = new YamlConfiguration();
+        try {
+            reloaded.loadFromString(persisted.saveToString());
+        } catch (org.bukkit.configuration.InvalidConfigurationException error) {
+            return false;
+        }
+        ArrayDeque<ReplaySample> restored = new ArrayDeque<>();
+        restoreReplay(restored, reloaded);
+        if (restored.size() != MAX_PENDING_REWARDS) return false;
+
+        ReplaySample strongest = pollHighestPriorityReward(restored);
+        return strongest != null && strongest.priority == 1.0
+                && strongest.input.length == INPUTS && strongest.target.length == OUTPUTS
+                && restored.size() == MAX_PENDING_REWARDS - 1;
     }
 
     private static float[] normalize(double[] input) {
         float[] x = new float[INPUTS];
+        if (input == null) return x;
         for (int i = 0; i < Math.min(INPUTS, input.length); i++)
-            x[i] = (float) clamp(input[i], -1, 1);
+            x[i] = Double.isFinite(input[i]) ? (float) clamp(input[i], -1, 1) : 0.0f;
         return x;
     }
 
@@ -194,20 +366,15 @@ final class MiniBrainNetwork {
     }
     private static float bound(float value) { return (float) clamp(value, -MAX_WEIGHT, MAX_WEIGHT); }
     private static double clamp(double value, double min, double max) {
+        if (!Double.isFinite(value)) return min;
         return Math.max(min, Math.min(max, value));
     }
 
-    synchronized void saveState(YamlConfiguration ignored) {
-        if (modelFile == null || !initialized) return;
-        // Persist the latest bounded outcome feedback on periodic save/shutdown
-        // even when the regular 15-second training window has not elapsed.
-        if (pendingRewardInput != null && pendingRewardTarget != null) {
-            trainSample(pendingRewardInput, pendingRewardTarget);
-            pendingRewardInput = null;
-            pendingRewardTarget = null;
-            lastTrainingMillis = System.currentTimeMillis();
-        }
-        if (!modelDirty && modelFile.isFile()) return;
+    synchronized void saveState(YamlConfiguration state) {
+        persistReplay(pendingRewards, state);
+        if (modelFile == null || !initialized || (!modelDirty && modelFile.isFile())) return;
+        // Saving never starts back-propagation on Paper's main thread. Untrained
+        // reward samples are written into agent-state.yml and replayed next time.
         writeModelToDisk();
     }
 
@@ -263,7 +430,10 @@ final class MiniBrainNetwork {
 
     void loadState(YamlConfiguration legacyState) {
         if (initialized) return;
-        if (modelFile != null && modelFile.isFile() && loadModel()) return;
+        if (modelFile != null && modelFile.isFile() && loadModel()) {
+            restoreReplay(pendingRewards, legacyState);
+            return;
+        }
 
         initializeFreshWeights();
         if (legacyState != null) {
@@ -271,9 +441,9 @@ final class MiniBrainNetwork {
             if (encoded != null && !encoded.isBlank()) {
                 // Remove the old snapshot only after the replacement has been verified.
                 if (migrateLegacyModel(encoded)) legacyState.set("brain.neural.model-v2", null);
-                return;
             }
         }
+        restoreReplay(pendingRewards, legacyState);
         saveState(null);
     }
 
@@ -390,9 +560,17 @@ final class MiniBrainNetwork {
         for (float value : values) out.writeFloat(value);
     }
     private static void read(DataInputStream in, float[][] values) throws IOException {
-        for (float[] row : values) for (int i = 0; i < row.length; i++) row[i] = bound(in.readFloat());
+        for (float[] row : values) for (int i = 0; i < row.length; i++) {
+            float value = in.readFloat();
+            if (!Float.isFinite(value)) throw new IOException("non-finite neural weight");
+            row[i] = bound(value);
+        }
     }
     private static void read(DataInputStream in, float[] values) throws IOException {
-        for (int i = 0; i < values.length; i++) values[i] = bound(in.readFloat());
+        for (int i = 0; i < values.length; i++) {
+            float value = in.readFloat();
+            if (!Float.isFinite(value)) throw new IOException("non-finite neural bias");
+            values[i] = bound(value);
+        }
     }
 }
