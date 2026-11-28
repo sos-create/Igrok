@@ -98,7 +98,6 @@ final class BlockKnowledge {
         putMaterialAlias(names, "железной руды", Material.IRON_ORE);
         putMaterialAlias(names, "железную руду", Material.IRON_ORE);
         putMaterialAlias(names, "угольную руду", Material.COAL_ORE);
-        putMaterialAlias(names, "угольной руды", Material.COAL_ORE);
         putMaterialAlias(names, "золотую руду", Material.GOLD_ORE);
         putMaterialAlias(names, "медную руду", Material.COPPER_ORE);
         putMaterialAlias(names, "алмазную руду", Material.DIAMOND_ORE);
