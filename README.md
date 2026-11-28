@@ -1,17 +1,17 @@
-# Igrok 0.9.82
+# Igrok 0.9.83
 
 Paper 1.21.4 server-side player agent (Java 21). Igrok is a lightweight autonomous survival agent built around a fake server-side Player, collision-aware pathfinding with learned obstacle avoidance and jump planning, utility-based goals, associative cognition and compact persistent memory.
 
-### Embedded local Minecraft AI (0.9.82)
+### Embedded local Minecraft AI (0.9.83)
 
-**No Ollama, Python, model download, or separate AI installation is required.** Put the single `Igrok-0.9.82.jar` into the Paper 1.21.4 `plugins` folder and start the server. On Windows x64 and Linux x64, Igrok automatically extracts the model and matching CPU runtime to `plugins/Igrok/embedded-ai/`, starts the local inference process on `127.0.0.1`, waits for it to become ready, and runs a short self-test. This startup work is asynchronous and does not block the Paper tick thread.
+**No Ollama, Python, model download, or separate AI installation is required.** Put the single `Igrok-0.9.83.jar` into the Paper 1.21.4 `plugins` folder and start the server. On Windows x64 and Linux x64, Igrok automatically extracts the model and matching CPU runtime to `plugins/Igrok/embedded-ai/`, starts the local inference process on `127.0.0.1`, waits for it to become ready, and runs a short self-test. This startup work is asynchronous and does not block the Paper tick thread.
 
 The JAR contains:
 - DPP-GPT V2.15 Pro 260M, Q3_K_M, Russian/English/French, 259M parameters and 4096-token context. The quantized weight file is about 130 MB. The model card describes 11.8 billion pre-training tokens and more than 16.5 million instruction-tuning tokens.
 - llama.cpp b12835 CPU runtime archives for Windows x64 and Linux x64.
 - Minecraft-focused Russian instructions, a compact reference pack, and the live context assembled from Paper: visible blocks/entities, the bot's inventory and health, server recipes, current goals, skills, personality and remembered conversations.
 
-The model is compactly quantized to keep the complete cross-platform JAR below 200 MB. It is a general multilingual dialogue model, **not a model trained exclusively on Minecraft**. Minecraft specialization comes from the embedded instructions and reference knowledge plus the actual server state/recipe data. It can make mistakes, and the 260M model is not a human-level Minecraft player. In 0.9.82 the same embedded model is no longer limited to chat: at a configurable interval it receives a bounded snapshot of the bot's current position, nearby visible blocks/entities, health, hunger, inventory, skills, active task, crafting needs and recent lessons, then chooses a strategic gameplay goal (`MINE`, `EXPLORE`, `HUNT`, `SLEEP` or `IDLE`) and a mining resource where relevant. The chosen goal is passed into the real survival controllers, which execute movement, mining, combat, crafting and building using Minecraft physics and server recipes. Hard survival checks and player-issued follow/stop orders take priority over the model; malformed or unavailable model output falls back to the local learned policy. This is a hybrid neural-led agent, not direct neural control of every movement tick and not online fine-tuning of the large language model's weights. Its ongoing development comes from persistent experiences, saved failed routes/death lessons, skill progression and the small reward-trained policy network. If the native runtime or model fails to start, the plugin logs the reason and uses the policy fallback. It does not erase or replace `brain.bin`, `memory.dat`, `skills.yml` or the agent state.
+The model is compactly quantized to keep the complete cross-platform JAR below 200 MB. It is a general multilingual dialogue model, **not a model trained exclusively on Minecraft**. Minecraft specialization comes from the embedded instructions and reference knowledge plus the actual server state/recipe data. It can make mistakes, and the 260M model is not a human-level Minecraft player. In 0.9.83 the same embedded model is no longer limited to chat: at a configurable interval it receives a bounded snapshot of the bot's current position, nearby visible blocks/entities, health, hunger, inventory, skills, active task, crafting needs and recent lessons, then chooses a strategic gameplay goal (`MINE`, `EXPLORE`, `HUNT`, `SLEEP` or `IDLE`) and a mining resource where relevant. The chosen goal is passed into the real survival controllers, which execute movement, mining, combat, crafting and building using Minecraft physics and server recipes. Hard survival checks and player-issued follow/stop orders take priority over the model; malformed or unavailable model output falls back to the local learned policy. This is a hybrid neural-led agent, not direct neural control of every movement tick and not online fine-tuning of the large language model's weights. Its ongoing development comes from persistent experiences, saved failed routes/death lessons, skill progression and the small reward-trained policy network. If the native runtime or model fails to start, the plugin logs the reason and uses the policy fallback. It does not erase or replace `brain.bin`, `memory.dat`, `skills.yml` or the agent state.
 
 Inference runs locally on CPU, uses a configurable small thread count, and listens only on loopback. No cloud AI endpoint is contacted. The first startup extracts the embedded assets once; subsequent starts reuse the verified files.
 
@@ -31,7 +31,7 @@ Third-party notices and license texts for the model and llama.cpp are packaged i
 - Looks for a bed at night and sleeps when one is available. If it has enough materials, it plans and builds one compact shelter from its own inventory. The builder checks the full material bill first and consumes one item for every block placed.
 - Avoids searching or building through unloaded chunks. Creepers within a larger danger radius trigger retreat rather than closing into melee range.
 
-## Minecraft knowledge, crafting and block interaction (0.9.82)
+## Minecraft knowledge, crafting and block interaction (0.9.83)
 
 - The embedded model receives a larger Minecraft knowledge branch covering survival progression, tool tiers, ore-mining requirements, crafting-table versus personal-inventory recipes, furnaces, blast furnaces, smokers, stonecutters, smithing, anvils, brewing, farms, redstone, combat, building and dimensions.
 - Recipe information is read from the live Paper recipe registry, including server/datapack registrations. The index counts recipe families and stations; exact output queries resolve ingredient amounts, alternatives such as any plank type, and the required station from the registered recipe instead of guessing.
@@ -40,7 +40,7 @@ Third-party notices and license texts for the model and llama.cpp are packaged i
 - Supported actions are described separately from knowledge-only mechanics. Igrok can mine and place blocks through player events, open ordinary wooden doors/trapdoors/gates while pathfinding, use accessible chests/barrels, craft registered shaped/shapeless recipes and operate its supported furnace workflows. Protection events remain authoritative.
 - Knowledge about an anvil, enchanting table, brewing stand, stonecutter, grindstone or complex redstone component does not imply automatic control of every inventory UI or mechanism. The model is told which interactions are currently supported and must not invent capabilities.
 - The existing saved memory, skills, learned routes, reward-policy weights and bot state files are retained. The knowledge pack is expanded in the JAR; no memory wipe or external data download is required.
-## Self-learning and performance safeguards (0.9.82)
+## Self-learning and performance safeguards (0.9.83)
 
 - Real action outcomes now enter a bounded replay buffer of up to 24 examples. Repeated observations of the same state are merged, and stronger success/failure feedback is selected before generic teacher examples.
 - The replay buffer is serialized into the existing `agent-state.yml` and restored on restart. The neural architecture, `brain.bin` format and existing learned weights remain unchanged.
@@ -88,8 +88,9 @@ This is a hybrid agent. The embedded language model now participates in high-lev
 - The same restricted ClientInformation is used by the fake packet listener and the PlayerList login cookie. Post-registration Bukkit limits are a second guard, not the primary restriction.
 - An optional signed Mojang skin can be selected with skin-owner in config.yml. Lookup is asynchronous and has a five-second startup fallback; a slow skin service never blocks server startup.
 - Pathfinding only examines already-loaded chunks, revalidates waypoints before movement, rejects common damaging blocks and checks combat sidesteps against safe ground.
-- On initial startup and every death respawn, Igrok uses the configured world's vanilla world-spawn X/Z, then finds the top safe surface within an 8-block radius using the no-leaves motion-blocking height map. It no longer respawns at saved underground coordinates or beside an online player. If no safe surface exists in the loaded world-spawn area, it retries instead of appearing in a cave or hazardous block.
-- A [IgrokAI] SPAWN_SURFACE_OK diagnostic records the offset from the official world-spawn column and the supporting block.
+- On initial startup and every death respawn, Igrok first tries the exact configured world-spawn position, then searches outward up to 32 blocks using the no-leaves motion-blocking height map. It checks only already-loaded chunks and never loads extra terrain for this search.
+- Safe full solid spawn platforms are accepted even when made from glass or other non-occluding blocks. Leaves, logs, fences, walls, stairs, slabs, doors, trapdoors, panes, bars, liquids and hazardous blocks are rejected.
+- A startup self-test checks the support-material policy; [IgrokAI] SPAWN_SURFACE_OK records the selected offset and support block. Failure logs the world-spawn Y and actual top block instead of silently hiding the reason.
 
 ## Chat and interaction
 
@@ -171,7 +172,7 @@ Repeated identical dialogue replies are replaced with a distinct non-question re
 ## Death and construction recovery (0.9.51)
 
 - If Igrok dies while building, the plugin saves the current block cursor and world position before replacing the fake player. The builder task is not cancelled; it waits for the respawned player and rebinds its navigator.
-- In version 0.9.82 automatic respawn always returns to the configured vanilla world-spawn area and finds a safe surface above ground. The previous death location is retained for memory and learning, not reused as the next spawn point.
+- In version 0.9.83 automatic respawn always returns to the configured vanilla world-spawn area and finds a safe surface above ground. The previous death location is retained for memory and learning, not reused as the next spawn point.
 - Builder recovery uses a 60-second wall-clock timeout so low build speeds, chunk loading and server lag do not consume the retry window too quickly.
 
 
