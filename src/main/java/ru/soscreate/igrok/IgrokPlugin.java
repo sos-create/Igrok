@@ -331,7 +331,7 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
      * Loads the target chunk asynchronously. This is a temporary chunk access, not a
      * force-load ticket; no server thread is blocked while terrain is read/generated.
      */
-    private void loadSpawnChunk(Location target, boolean fallbackToWorldSpawn) {
+    private void loadSpawnChunk(Location target, boolean fallbackToWorldSpawn, boolean fallbackToOnlinePlayer) {
         if (target == null || target.getWorld() == null || !isEnabled()) return;
         if (spawnPending) return;
         spawnPending = true;
@@ -349,6 +349,8 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
                             + chunkX + ", " + chunkZ + ": " + (error == null ? "chunk unavailable" : error.getMessage()));
                     if (fallbackToWorldSpawn) {
                         if (!spawnAtDefaultWorldSpawn()) scheduleInitialSpawnRetry("the saved-location fallback world is unavailable");
+                    } else if (fallbackToOnlinePlayer) {
+                        if (!spawnNearOnlinePlayer()) scheduleInitialSpawnRetry("the world spawn chunk could not be loaded and no player is online for fallback");
                     } else {
                         scheduleInitialSpawnRetry("the spawn chunk could not be loaded");
                     }
@@ -357,11 +359,15 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
                 Location safe = findSafeSpawn(target);
                 if (safe == null) {
                     nextRespawnAttemptAtMillis = System.currentTimeMillis() + 10_000L;
-                    getLogger().warning("Configured Igrok spawn is unsafe after chunk load; searching nearby safe ground.");
+                    getLogger().warning("No safe Igrok spawn surface was found within 32 blocks of "
+                            + world.getName() + " at " + target.getBlockX() + ", " + target.getBlockY()
+                            + ", " + target.getBlockZ() + ".");
                     if (fallbackToWorldSpawn) {
                         if (!spawnAtDefaultWorldSpawn()) scheduleInitialSpawnRetry("the saved location was unsafe and the fallback world is unavailable");
+                    } else if (fallbackToOnlinePlayer) {
+                        if (!spawnNearOnlinePlayer()) scheduleInitialSpawnRetry("no safe world-spawn surface and no online player is available for fallback");
                     } else {
-                        scheduleInitialSpawnRetry("no safe surface position was found near the world spawn");
+                        scheduleInitialSpawnRetry("no safe surface position was found near the selected player");
                     }
                     return;
                 }
@@ -392,7 +398,7 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         Location saved = new Location(world, stateData.getDouble("bot.x"), stateData.getDouble("bot.y"),
                 stateData.getDouble("bot.z"), (float) stateData.getDouble("bot.yaw"),
                 (float) stateData.getDouble("bot.pitch"));
-        loadSpawnChunk(saved, true);
+        loadSpawnChunk(saved, true, false);
         return true;
     }
 
@@ -431,7 +437,21 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         Location spawn = world.getSpawnLocation().clone();
         spawn.setX(spawn.getBlockX() + 0.5);
         spawn.setZ(spawn.getBlockZ() + 0.5);
-        loadSpawnChunk(spawn, false);
+        loadSpawnChunk(spawn, false, true);
+        return true;
+    }
+
+    /** Uses a currently online player's loaded area if the configured world spawn is unsuitable. */
+    private boolean spawnNearOnlinePlayer() {
+        Player player = Bukkit.getOnlinePlayers().stream()
+                .filter(candidate -> candidate.isOnline()
+                        && !candidate.getName().equalsIgnoreCase(getConfig().getString("bot-name", "Igrok")))
+                .findFirst().orElse(null);
+        if (player == null) return false;
+        Location target = player.getLocation().clone().add(3.0, 0.0, 0.0);
+        getLogger().info("World spawn is unsuitable; trying a safe nearby position beside online player "
+                + player.getName() + ".");
+        loadSpawnChunk(target, false, false);
         return true;
     }
 
@@ -441,17 +461,23 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         World world = origin.getWorld();
         int baseX = origin.getBlockX();
         int baseZ = origin.getBlockZ();
-        for (int radius = 0; radius <= 4; radius++) {
+        // A custom/old world may have an unsafe spawn (water, trees, cliffs or
+        // player-built structures). Search a wider, already-loaded area only;
+        // this never force-loads dozens of chunks during startup.
+        for (int radius = 0; radius <= 32; radius++) {
             for (int dx = -radius; dx <= radius; dx++) {
                 for (int dz = -radius; dz <= radius; dz++) {
                     if (Math.max(Math.abs(dx), Math.abs(dz)) != radius) continue;
                     int x = baseX + dx;
                     int z = baseZ + dz;
                     if (!world.isChunkLoaded(x >> 4, z >> 4)) continue;
-                    int y = world.getHighestBlockYAt(x, z) + 1;
-                    Location candidate = new Location(world, x + 0.5, y, z + 0.5,
-                            origin.getYaw(), origin.getPitch());
-                    if (isSafeSpawn(candidate)) return candidate;
+                    int highest = world.getHighestBlockYAt(x, z);
+                    int lowestFeetY = Math.max(world.getMinHeight() + 1, highest - 10);
+                    for (int feetY = highest + 1; feetY >= lowestFeetY; feetY--) {
+                        Location candidate = new Location(world, x + 0.5, feetY, z + 0.5,
+                                origin.getYaw(), origin.getPitch());
+                        if (isSafeSpawn(candidate)) return candidate;
+                    }
                 }
             }
         }
