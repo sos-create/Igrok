@@ -837,7 +837,8 @@ final class AgentBrain {
     /** Positive feedback is recorded only for a kill made by Igrok itself. */
     void onMobKilled(LivingEntity killed) {
         if (killed == null) return;
-        if (goal == GoalPlanner.Goal.HUNT && foodTarget == killed
+        if (goal == GoalPlanner.Goal.HUNT && foodTarget != null
+                && foodTarget.getUniqueId().equals(killed.getUniqueId())
                 && killed instanceof org.bukkit.entity.Animals) {
             planner.rewardLastDecision(0.30);
             survival.deferHunt(tickCounter);
@@ -846,7 +847,8 @@ final class AgentBrain {
             if (navigator != null) navigator.stop();
             state = "Пища добыта; возвращаюсь к обычным делам";
             decisionReason = "Охота завершилась успешно. Запомнил, что выбранный способ добычи еды сработал.";
-        } else if (goal == GoalPlanner.Goal.DEFEND && threat == killed) {
+        } else if (goal == GoalPlanner.Goal.DEFEND && threat != null
+                && threat.getUniqueId().equals(killed.getUniqueId())) {
             planner.rewardLastDecision(0.24);
             threat = null;
             attackRequested = false;
