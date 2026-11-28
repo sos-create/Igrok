@@ -287,8 +287,7 @@ final class ChatDialogue implements Listener {
         String emergencyAction = detectPracticalOrder(message);
         if (emergencyAction != null) {
             handleAction(sender, emergencyAction, null, true,
-                    emergencyAction.equals("build") ? "Понял. Попробую выбраться безопасным способом." :
-                    "Понял. Начинаю добычу подходящего блока и поиск выхода.");
+                    "Понял. Прерываю обычную задачу и начинаю искать выход.");
             return;
         }
 
@@ -364,9 +363,6 @@ final class ChatDialogue implements Listener {
         boolean escape = contains(message, "выкапывайся", "выкопайся", "выбраться", "выбирайся",
                 "выходи отсюда", "сломай блоки", "ломай блоки", "копай вверх", "прокопай выход");
         if (escape) return "escape";
-        boolean build = contains(message, "построй лестницу", "строй лестницу", "поставь блоки",
-                "построй мост", "построй путь", "сделай ступени");
-        if (build) return "build";
         return null;
     }
 
