@@ -120,13 +120,6 @@ jobs:
           echo "Extracted model checksum:"
           sha256sum "$MODEL"
           echo "Linux Paper and embedded-model self-test passed."
-      - name: Upload Linux Paper logs
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: Igrok-Linux-Paper-logs
-          path: runtime/server.log
-          if-no-files-found: ignore
 
   build-windows:
     runs-on: windows-latest
@@ -237,10 +230,3 @@ jobs:
           $model = Join-Path $runtime "plugins/Igrok/embedded-ai/model/dpp-gptV2.15-pro-260m-Q3_K_M.gguf"
           if (-not (Test-Path $model)) { throw "The embedded model was not extracted." }
           Write-Host "Windows Paper and embedded-model self-test passed. Extracted model size: $((Get-Item $model).Length) bytes."
-      - name: Upload Windows Paper logs
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: Igrok-Windows-Paper-logs
-          path: runtime/server-windows.log*
-          if-no-files-found: ignore
