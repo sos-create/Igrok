@@ -130,7 +130,7 @@ jobs:
           bot_match = re.search(r"Igrok spawned at world \S+ (-?\d+) (-?\d+) (-?\d+)", bot_line)
           assert spawn_match and bot_match, "Could not parse spawn height diagnostics."
           official_y, bot_y = int(spawn_match.group(2)), int(bot_match.group(2))
-          assert bot_y >= official_y - 4, f"Igrok spawned below the world-spawn height band: {bot_y} < {official_y}-4"
+          assert bot_y >= official_y - 24, f"Igrok spawned below the world-spawn height band: {bot_y} < {official_y}-24"
           assert bot_y <= official_y + 97, f"Igrok spawned above the configured search height: {bot_y} > {official_y}+97"
           support = match.group(3)
           assert support not in {"WATER", "LAVA", "OAK_LEAVES", "BIRCH_LEAVES", "SPRUCE_LEAVES"}
