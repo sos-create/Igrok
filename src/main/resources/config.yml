@@ -1,4 +1,4 @@
-# Igrok 0.9.76 configuration
+# Igrok 0.9.77 configuration
 # Optional Mojang account name whose signed player skin Igrok should use.
 # Leave empty to use the standard Steve/Alex fallback skin.
 skin-owner: ""
@@ -85,18 +85,15 @@ chunks:
   scout-cache: 24
   max-async-loads: 2
 
-# Local Minecraft AI. Ollama must be installed on this same machine.
-# If it is not running, the plugin tries to launch "ollama serve".
-# The model is downloaded once manually; see the README.
+# Fully embedded local Minecraft dialogue model. No Ollama or manual install.
+# Native CPU runtime currently supports Windows x64 and Linux x64.
+# The model starts automatically after plugin enable, outside the server tick.
 local-mind:
   enabled: true
-  auto-start: true
-  endpoint: "http://127.0.0.1:11434/api/chat"
-  model: "hf.co/ggml-org/Qwen3.5-4B-GGUF:Q4_K_M"
-  connect-timeout-seconds: 2
-  request-timeout-seconds: 45
+  threads: 2
+  startup-timeout-seconds: 90
+  request-timeout-seconds: 50
   context-tokens: 4096
-  response-tokens: 240
-  temperature: 0.45
-  keep-alive: "10m"
-  minimum-confidence: 0.80
+  response-tokens: 128
+  temperature: 0.30
+  startup-self-test: true
