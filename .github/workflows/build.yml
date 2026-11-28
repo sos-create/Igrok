@@ -101,8 +101,8 @@ jobs:
           level-seed=123456789
           level-type=minecraft:normal
           spawn-protection=0
-          view-distance=4
-          simulation-distance=4
+          view-distance=6
+          simulation-distance=6
           max-players=4
           motd=Igrok runtime persistence test
           EOF
@@ -117,6 +117,7 @@ jobs:
             exit "$result"
           fi
           grep -q "Igrok spawned successfully" server.log
+          grep -q "\[client-view=5, view=5, send-view=5, simulation=5," server.log
           if grep -E "Error occurred while enabling Igrok|Could not load 'plugins/Igrok.jar'|\[Igrok\] Ошибка в модуле" server.log; then
             echo "Igrok reported a runtime error during the smoke test."
             exit 1
@@ -236,8 +237,8 @@ jobs:
             "level-seed=123456789",
             "level-type=minecraft:normal",
             "spawn-protection=0",
-            "view-distance=4",
-            "simulation-distance=4",
+            "view-distance=6",
+            "simulation-distance=6",
             "max-players=4",
             "motd=Igrok Windows persistence test"
           ) | Set-Content (Join-Path $runtime "server.properties") -Encoding ASCII
@@ -274,6 +275,7 @@ jobs:
           }
 
           $first = Start-IgrokSmoke "server-windows-first.log" 100
+          if ($first -notmatch "\[client-view=5, view=5, send-view=5, simulation=5,") { throw "Igrok did not register with a five-chunk player view distance." }
           if ($first -match "Error occurred while enabling Igrok|Could not load 'plugins/Igrok.jar'") {
             throw "Paper reported an Igrok plugin load error on first startup."
           }
