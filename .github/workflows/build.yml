@@ -35,14 +35,28 @@ jobs:
         run: gradle clean build
       - name: Verify release version and embedded bundle size
         run: |
-          grep -q "version: 0.9.77" src/main/resources/plugin.yml
-          grep -q 'version = "0.9.77"' build.gradle
+          grep -Fq "version: 0.9.77" src/main/resources/plugin.yml
+          grep -Fq 'version = "0.9.77"' build.gradle
           JAR="$(find build/libs -maxdepth 1 -name 'Igrok-*.jar' -print -quit)"
           test -n "$JAR"
           SIZE="$(stat -c%s "$JAR")"
           echo "Igrok JAR size: $SIZE bytes"
           test "$SIZE" -lt 209715200
-          jar tf "$JAR" | grep -q '^embedded-ai/model/dpp-gptV2.1-flash-90m-q4_k_m.gguf      - name: Upload plugin
+          python3 - "$JAR" <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as jar:
+              names = set(jar.namelist())
+          required = {
+              "embedded-ai/model/dpp-gptV2.1-flash-90m-q4_k_m.gguf",
+              "embedded-ai/runtime/llama-linux-x64.tar.gz",
+              "embedded-ai/runtime/llama-windows-x64.zip",
+              "embedded-ai/licenses/THIRD-PARTY-NOTICES.txt",
+          }
+          missing = required - names
+          assert not missing, f"Missing embedded resources: {missing}"
+          print("All embedded AI resources are present.")
+          PY
+      - name: Upload plugin
         uses: actions/upload-artifact@v4
         with:
           name: Igrok-Paper-1.21.4
@@ -195,6 +209,12 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Download and verify embedded AI assets
+        run: python .github/scripts/download-embedded-ai.py
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -293,12 +313,15 @@ jobs:
             $process = Start-Process -FilePath "java" -ArgumentList @("-Xms512M", "-Xmx2G", "-jar", "paper.jar", "--nogui") -WorkingDirectory $runtime -RedirectStandardOutput $log -RedirectStandardError $err -PassThru
             $deadline = (Get-Date).AddSeconds($timeoutSeconds)
             $spawned = $false
+            $aiReady = $false
             while ((Get-Date) -lt $deadline -and -not $process.HasExited) {
               Start-Sleep -Seconds 1
               $process.Refresh()
               if (Test-Path $log) {
                 $current = Get-Content $log -Raw -ErrorAction SilentlyContinue
-                if ($current -match "Igrok spawned successfully") { $spawned = $true; break }
+                if ($current -match "Igrok spawned successfully") { $spawned = $true }
+                if ($current -match "Локальная Minecraft-нейросеть прошла проверку ответа") { $aiReady = $true }
+                if ($spawned -and $aiReady) { break }
               }
             }
             $process.Refresh()
@@ -306,10 +329,11 @@ jobs:
               Stop-Process -Id $process.Id -Force
               $process.WaitForExit()
             }
-            if (-not $spawned) {
+            Get-Process -Name "llama-server" -ErrorAction SilentlyContinue | Stop-Process -Force
+            if (-not $spawned -or -not $aiReady) {
               if (Test-Path $log) { Get-Content $log }
               if (Test-Path $err) { Get-Content $err }
-              throw "Paper did not finish Igrok spawn within $timeoutSeconds seconds."
+              throw "Paper spawn or embedded AI self-test failed within $timeoutSeconds seconds."
             }
             return (Get-Content $log -Raw)
           }
@@ -359,7 +383,7 @@ jobs:
           '@ | Set-Content -Path "verify_memory.py" -Encoding UTF8
           python verify_memory.py
 
-          $second = Start-IgrokSmoke "server-windows-second.log" 60
+          $second = Start-IgrokSmoke "server-windows-second.log" 120
           if ($second -match "Error occurred while enabling Igrok|Could not load 'plugins/Igrok.jar'") {
             throw "Paper reported an Igrok plugin load error on the second startup."
           }
