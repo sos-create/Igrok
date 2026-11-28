@@ -47,6 +47,7 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
     private AgentMemory memory;
     private AgentSkillBook skills;
     private CognitiveNetwork cognition;
+    private LocalMinecraftMind localMind;
     private ChunkAreaManager chunkAreaManager;
     private BukkitTask respawnTask;
     private BukkitTask respawnWatchdogTask;
@@ -100,6 +101,8 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         skills.load();
         brain = new AgentBrain(this, memory);
         cognition = new CognitiveNetwork(new File(new File(getDataFolder(), "memory"), "cognition.yml"));
+        localMind = new LocalMinecraftMind(this);
+        localMind.start();
         brain.loadState(stateData);
         dialogue = new ChatDialogue(this);
         socialLife = new SocialLife(this);
@@ -129,6 +132,7 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         if (chunkAreaManager != null) chunkAreaManager.stop();
         if (skinFallbackTask != null) skinFallbackTask.cancel();
         if (dialogue != null) dialogue.shutdown();
+        if (localMind != null) localMind.close();
         if (brainTask != null) brainTask.cancel();
         if (stateSaveTask != null) stateSaveTask.cancel();
         if (cognitionSaveTask != null) cognitionSaveTask.cancel();
@@ -624,5 +628,6 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
     HouseBuilder houseBuilder() { return houseBuilder; }
     AgentBrain brain() { return brain; }
     CognitiveNetwork cognition() { return cognition; }
+    LocalMinecraftMind localMind() { return localMind; }
     AgentSkillBook skills() { return skills; }
 }
