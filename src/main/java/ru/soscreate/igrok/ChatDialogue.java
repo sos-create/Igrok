@@ -236,6 +236,8 @@ final class ChatDialogue implements Listener {
         Player sender = Bukkit.getPlayer(senderId);
         Player bot = plugin.controller().bukkitPlayer();
         if (sender == null || bot == null || sender.getWorld() != bot.getWorld()) return;
+        // A newer message supersedes any unfinished local-model interpretation.
+        localAiRequests.remove(senderId);
 
         String message = rawMessage.toLowerCase(Locale.ROOT);
         boolean activeConversation = isConversationSessionActive(senderId, System.currentTimeMillis());
