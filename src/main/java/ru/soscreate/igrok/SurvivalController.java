@@ -727,22 +727,22 @@ final class SurvivalController {
             if (craftResult(bot, Material.SHIELD)) return;
         }
         // Spend surplus iron on protection only after the iron pickaxe is secured.
-        if (pickTier >= 4 && count(bot, Material.IRON_INGOT) >= 8
+        if (pickTier >= 4 && count(bot, Material.IRON_INGOT) >= 8 + protectedProjectIron
                 && !hasInventoryItem(bot, Material.IRON_CHESTPLATE)
                 && bot.getInventory().getChestplate() == null) {
             if (craftResult(bot, Material.IRON_CHESTPLATE)) return;
         }
-        if (pickTier >= 4 && count(bot, Material.IRON_INGOT) >= 7
+        if (pickTier >= 4 && count(bot, Material.IRON_INGOT) >= 7 + protectedProjectIron
                 && !hasInventoryItem(bot, Material.IRON_LEGGINGS)
                 && bot.getInventory().getLeggings() == null) {
             if (craftResult(bot, Material.IRON_LEGGINGS)) return;
         }
-        if (pickTier >= 4 && count(bot, Material.IRON_INGOT) >= 5
+        if (pickTier >= 4 && count(bot, Material.IRON_INGOT) >= 5 + protectedProjectIron
                 && !hasInventoryItem(bot, Material.IRON_HELMET)
                 && bot.getInventory().getHelmet() == null) {
             if (craftResult(bot, Material.IRON_HELMET)) return;
         }
-        if (pickTier >= 4 && count(bot, Material.IRON_INGOT) >= 4
+        if (pickTier >= 4 && count(bot, Material.IRON_INGOT) >= 4 + protectedProjectIron
                 && !hasInventoryItem(bot, Material.IRON_BOOTS)
                 && bot.getInventory().getBoots() == null) {
             if (craftResult(bot, Material.IRON_BOOTS)) return;
@@ -852,7 +852,8 @@ final class SurvivalController {
             if (item != null && item.getType() == material) return true;
         for (ItemStack item : bot.getInventory().getArmorContents())
             if (item != null && item.getType() == material) return true;
-        return false;
+        ItemStack offhand = bot.getInventory().getItemInOffHand();
+        return offhand != null && offhand.getType() == material;
     }
 
     private int emptyStorageSlots(Player bot) {
