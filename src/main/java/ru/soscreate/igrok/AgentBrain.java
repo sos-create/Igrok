@@ -1905,7 +1905,8 @@ final class AgentBrain {
                 }
                 int y = groundY + 1;
                 Location candidate = new Location(bot.getWorld(), x + 0.5, y, z + 0.5);
-                if (navigator.canStandAt(candidate) && !isLearnedDanger(candidate)) {
+                if (navigator.canStandAt(candidate) && !isLearnedDanger(candidate)
+                        && !isLearnedFailedRoute(candidate)) {
                     exploreTarget = candidate;
                     break;
                 }
