@@ -123,6 +123,7 @@ final class LocalMinecraftMind implements AutoCloseable {
                                 "Minecraft Java 1.21.4, Paper. Ты находишься в игровом мире.");
                         if (check != null && !check.reply().isBlank()) {
                             plugin.getLogger().info("[Igrok] Локальная Minecraft-нейросеть прошла проверку ответа.");
+                            plugin.getLogger().info("[IgrokAI] SELF_TEST_OK");
                         } else {
                             warn("Модель запустилась, но не прошла проверку генерации. Диалог перейдёт на резервный разум.");
                         }
@@ -187,6 +188,7 @@ final class LocalMinecraftMind implements AutoCloseable {
                         completionEndpoint = completion;
                         ready = true;
                         plugin.getLogger().info("[Igrok] Локальная Minecraft-нейросеть готова (DPP-GPT V2.15 Pro 260M Q3, CPU, localhost).");
+                        plugin.getLogger().info("[IgrokAI] LOCAL_MODEL_READY");
                         return true;
                     }
                     Thread.sleep(500L);
