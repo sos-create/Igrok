@@ -266,7 +266,9 @@ final class MiniBrainNetwork {
 
     private boolean loadModel() {
         if (modelFile == null || !modelFile.isFile()) return false;
-        try (DataInputStream in = new DataInputStream(new BufferedInputStream(new FileInputStream(modelFile)))) {
+        boolean migratedLegacy = false;
+        try (DataInputStream in = new DataInputStream(
+                new BufferedInputStream(new FileInputStream(modelFile)))) {
             int version = in.readInt();
             long loadedSamples = in.readLong();
             if (version == FORMAT_VERSION) {
@@ -278,28 +280,25 @@ final class MiniBrainNetwork {
                 modelDirty = false;
                 return true;
             }
-            if (version == 4) {
-                initializeFreshWeights();
-                float[][] oldW1 = new float[480][128];
-                float[] oldB1 = new float[480];
-                float[][] oldW2 = new float[400][480];
-                float[] oldB2 = new float[400];
-                float[][] oldW3 = new float[8][400];
-                float[] oldB3 = new float[8];
-                read(in, oldW1); read(in, oldB1); read(in, oldW2);
-                read(in, oldB2); read(in, oldW3); read(in, oldB3);
-                if (in.read() != -1) throw new IOException("trailing legacy model data");
-                copyIntoExpanded(oldW1, oldB1, oldW2, oldB2, oldW3, oldB3);
-                samples = Math.max(0, loadedSamples);
-                initialized = true;
-                if (writeModelToDisk()) {
-                    org.bukkit.Bukkit.getLogger().info("[Igrok] Перенёс обучение модели 0.9.67 в новую нейросеть 30 МБ.");
-                } else {
-                    org.bukkit.Bukkit.getLogger().warning("[Igrok] Модель 0.9.67 загружена в память, но сохранение 30 МБ не удалось; исходный файл оставлен.");
-                }
-                return true;
-            }
-            throw new IOException("unsupported model version " + version);
+            if (version != 4) throw new IOException("unsupported model version " + version);
+
+            // Read the complete old file and close its stream before replacing it.
+            // Windows will otherwise reject moving/copying brain.bin while this
+            // process still has the old file open for reading.
+            initializeFreshWeights();
+            float[][] oldW1 = new float[480][128];
+            float[] oldB1 = new float[480];
+            float[][] oldW2 = new float[400][480];
+            float[] oldB2 = new float[400];
+            float[][] oldW3 = new float[8][400];
+            float[] oldB3 = new float[8];
+            read(in, oldW1); read(in, oldB1); read(in, oldW2);
+            read(in, oldB2); read(in, oldW3); read(in, oldB3);
+            if (in.read() != -1) throw new IOException("trailing legacy model data");
+            copyIntoExpanded(oldW1, oldB1, oldW2, oldB2, oldW3, oldB3);
+            samples = Math.max(0, loadedSamples);
+            initialized = true;
+            migratedLegacy = true;
         } catch (Exception error) {
             initialized = false;
             samples = 0;
@@ -312,6 +311,18 @@ final class MiniBrainNetwork {
                     + "копия оставлена, будет создана новая модель: " + error.getMessage());
             return false;
         }
+
+        if (migratedLegacy) {
+            // The old brain.bin input stream is now closed; Windows can replace it.
+            if (writeModelToDisk()) {
+                org.bukkit.Bukkit.getLogger().info("[Igrok] Перенёс обучение модели 0.9.67 в новую нейросеть 30 МБ.");
+            } else {
+                org.bukkit.Bukkit.getLogger().warning("[Igrok] Модель 0.9.67 загружена в память, "
+                        + "но сохранение 30 МБ не удалось; исходный файл оставлен.");
+            }
+            return true;
+        }
+        return false;
     }
 
     private void copyIntoExpanded(float[][] oldW1, float[] oldB1,
