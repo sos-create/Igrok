@@ -123,7 +123,7 @@ final class GoalPlanner {
 
         // Keep a valid ongoing plan unless a new option is meaningfully better.
         Goal previous = s.currentGoal() == null ? Goal.IDLE : s.currentGoal();
-        if (previous != Goal.FLEE && scores.containsKey(previous)) {
+        if (previous != Goal.FLEE && scores.getOrDefault(previous, 0.0) > 0.0) {
             scores.put(previous, scores.get(previous) + 0.10);
         }
 
