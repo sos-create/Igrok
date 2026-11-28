@@ -21,7 +21,10 @@ final class MiniBrainNetwork {
     static final int OUTPUTS = GoalPlanner.Goal.values().length;
     static final int FORMAT_VERSION = 5;
     static final long EXPECTED_MODEL_BYTES = 30_780_908L;
-    private static final long TRAINING_WARMUP = 500;
+    // The 0.9.67 migration preserved 321 real training samples. Let that
+    // existing experience contribute immediately while the rule-based teacher
+    // remains dominant and gradually increases neural influence as new outcomes arrive.
+    private static final long TRAINING_WARMUP = 320;
     private static final float LEARNING_RATE = 0.00035f, MAX_WEIGHT = 3.0f;
     private final File modelFile;
     private final float[][] w1 = new float[HIDDEN_1][INPUTS];
