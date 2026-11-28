@@ -256,8 +256,10 @@ final class AgentBrain {
             context.append(".\n");
         }
 
-        appendMindContext(context, "МОЁ СОСТОЯНИЕ: ",
-                state + ". " + decisionReason, 260);
+        appendMindContext(context, "МОЯ ТЕКУЩАЯ ЦЕЛЬ И ЕЁ ПРОГРЕСС: ",
+                goal.name() + "; " + state + ". " + decisionReason
+                        + "; добыто в текущей задаче: " + minedThisTask
+                        + "; цель добычи: " + miningMode, 320);
         appendMindContext(context, "МОЙ ХАРАКТЕР: ", personalityDescription(), 230);
         appendMindContext(context, "НАВЫКИ: ", skillSummary(), 300);
         appendMindContext(context, "МОИ БЛИЖАЙШИЕ ЦЕЛИ И РЕСУРСЫ: ",
@@ -1442,8 +1444,27 @@ final class AgentBrain {
                 && chosen != GoalPlanner.Goal.FLEE && chosen != GoalPlanner.Goal.DEFEND) {
             GoalPlanner.Goal neuralGoal = parseNeuralGoal(activeNeuralDecision.goal());
             if (neuralGoal != null) {
-                chosen = neuralGoal;
-                applyNeuralDecision(activeNeuralDecision);
+                boolean urgentFood = bot.getFoodLevel() <= 8 && !survival.hasFood(bot);
+                boolean currentTaskIsMakingProgress =
+                        (goal == GoalPlanner.Goal.MINE && miningTarget != null
+                                && tickCounter - lastTaskProgressTick < 160)
+                        || (goal == GoalPlanner.Goal.EXPLORE && exploreTarget != null
+                                && tickCounter - lastTaskProgressTick < 160)
+                        || (goal == GoalPlanner.Goal.HUNT && foodTarget != null
+                                && foodTarget.isValid() && !foodTarget.isDead())
+                        || (goal == GoalPlanner.Goal.SLEEP && bot.isSleeping());
+                if (currentTaskIsMakingProgress && neuralGoal != goal && !urgentFood) {
+                    // A human player does not abandon a working mine/route every few seconds.
+                    // Let the current task finish unless survival requires food immediately.
+                    chosen = goal;
+                    decisionReason = "Сохраняю текущую задачу: она приносит результат; нейросеть пересмотрит цель после завершения или остановки прогресса.";
+                    decisionConfidence = 0.90;
+                } else if (!urgentFood || neuralGoal == GoalPlanner.Goal.HUNT) {
+                    // Critical hunger without food overrides casual exploration/build plans.
+                    chosen = urgentFood ? GoalPlanner.Goal.HUNT : neuralGoal;
+                    applyNeuralDecision(new LocalMinecraftMind.GameDecision(
+                            chosen.name(), urgentFood ? "wood" : activeNeuralDecision.resource()));
+                }
             }
         } else if (tickCounter > neuralDecisionExpiresAtTick) {
             activeNeuralDecision = null;
