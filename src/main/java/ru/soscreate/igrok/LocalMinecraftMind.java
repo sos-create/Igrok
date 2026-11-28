@@ -43,14 +43,14 @@ final class LocalMinecraftMind implements AutoCloseable {
     record Answer(String reply) { }
 
     private static final String MODEL_RESOURCE =
-            "/embedded-ai/model/dpp-gptV2.1-flash-90m-q4_k_m.gguf";
+            "/embedded-ai/model/dpp-gptV2.15-pro-260m-Q3_K_M.gguf";
     private static final String LINUX_RUNTIME_RESOURCE =
             "/embedded-ai/runtime/llama-linux-x64.tar.gz";
     private static final String WINDOWS_RUNTIME_RESOURCE =
             "/embedded-ai/runtime/llama-windows-x64.zip";
-    private static final String MODEL_FILE = "dpp-gptV2.1-flash-90m-q4_k_m.gguf";
+    private static final String MODEL_FILE = "dpp-gptV2.15-pro-260m-Q3_K_M.gguf";
     private static final String MODEL_SHA256 =
-            "eca39079b13b8490da6fe1a86338c890c76ec98ebcdeabadc5bf428b62fd7326";
+            "291b93df763c850884639ce8a20370f67ccbedc2b9c5ab0109acf00d03b0b445";
     private static final String LINUX_RUNTIME_SHA256 =
             "8837fe8133ed9da785b83d694ebec67cee71bb7ccbfb507440c70d5694b6eff1";
     private static final String WINDOWS_RUNTIME_SHA256 =
@@ -186,7 +186,7 @@ final class LocalMinecraftMind implements AutoCloseable {
                     if (healthCheck(health)) {
                         completionEndpoint = completion;
                         ready = true;
-                        plugin.getLogger().info("[Igrok] Локальная Minecraft-нейросеть готова (DPP-GPT V2.1 Flash 93M, CPU, localhost).");
+                        plugin.getLogger().info("[Igrok] Локальная Minecraft-нейросеть готова (DPP-GPT V2.15 Pro 260M Q3, CPU, localhost).");
                         return true;
                     }
                     Thread.sleep(500L);
