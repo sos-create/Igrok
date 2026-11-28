@@ -601,7 +601,18 @@ final class AgentBrain {
                     .min(Comparator.comparingDouble(BlockPerception.Observation::distance))
                     .orElse(null);
             if (landmark != null) {
-                face(bot, landmark.location().add(0.5, 0.5, 0.5));
+                // Keep turning toward the landmark over subsequent ticks. A one-shot
+                // face() call only rotates a fraction of the required angle and then
+                // the idle loop would stop looking at the target.
+                Location lookAt = landmark.location().add(0.5, 0.5, 0.5);
+                double dx = lookAt.getX() - bot.getEyeLocation().getX();
+                double dy = lookAt.getY() - bot.getEyeLocation().getY();
+                double dz = lookAt.getZ() - bot.getEyeLocation().getZ();
+                double horizontal = Math.sqrt(dx * dx + dz * dz);
+                idleLookTargetYaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
+                idleLookTargetPitch = (float) -Math.toDegrees(Math.atan2(dy, horizontal));
+                idleLookTargetPitch = Math.max(-75.0F, Math.min(75.0F, idleLookTargetPitch));
+                idleLookTargetSet = true;
                 nextIdleLookTick = tickCounter + ThreadLocalRandom.current().nextInt(90, 161);
             } else {
                 idleLookTargetYaw = bot.getLocation().getYaw()
