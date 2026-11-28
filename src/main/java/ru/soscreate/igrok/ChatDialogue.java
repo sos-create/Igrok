@@ -197,9 +197,12 @@ final class ChatDialogue implements Listener {
         boolean senderIsNearby = false;
         for (Player online : Bukkit.getOnlinePlayers()) {
             if (online.getUniqueId().equals(bot.getUniqueId())
-                    || online.getGameMode() == org.bukkit.GameMode.SPECTATOR
                     || online.getWorld() != bot.getWorld()
                     || online.getLocation().distanceSquared(bot.getLocation()) > radiusSquared) continue;
+            // The owner may issue rescue instructions while spectating the bot.
+            // Other spectators do not open or hijack an ordinary conversation.
+            if (online.getGameMode() == org.bukkit.GameMode.SPECTATOR
+                    && !online.getUniqueId().equals(sender.getUniqueId())) continue;
             nearbyPlayers++;
             if (online.getUniqueId().equals(sender.getUniqueId())) senderIsNearby = true;
             if (nearbyPlayers > 1) return false;
