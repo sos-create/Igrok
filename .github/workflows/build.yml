@@ -68,7 +68,7 @@ jobs:
             echo "Paper process exited unexpectedly: $result"
             exit "$result"
           fi
-          grep -q "Igrok 0.9.61 survival player agent enabled" server.log
+          grep -Eq "Igrok [0-9]+[.][0-9]+[.][0-9]+ survival player agent enabled" server.log
           grep -q "Igrok spawned successfully" server.log
           if grep -E "Error occurred while enabling Igrok|Could not load 'plugins/Igrok.jar'|\[Igrok\] Ошибка в модуле" server.log; then
             echo "Igrok reported a runtime error during the smoke test."

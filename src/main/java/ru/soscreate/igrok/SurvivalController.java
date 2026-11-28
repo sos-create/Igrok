@@ -12,6 +12,7 @@ import org.bukkit.block.Chest;
 import org.bukkit.block.data.Ageable;
 import org.bukkit.block.data.BlockData;
 import org.bukkit.block.data.type.Bed;
+import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Animals;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.ExperienceOrb;
@@ -77,6 +78,31 @@ final class SurvivalController {
 
     SurvivalController(IgrokPlugin plugin) {
         this.plugin = plugin;
+    }
+
+    void saveState(YamlConfiguration data) {
+        if (knownCraftingTable == null || knownCraftingTable.getWorld() == null) {
+            data.set("survival.crafting-table.world", null);
+            return;
+        }
+        data.set("survival.crafting-table.world", knownCraftingTable.getWorld().getName());
+        data.set("survival.crafting-table.x", knownCraftingTable.getBlockX());
+        data.set("survival.crafting-table.y", knownCraftingTable.getBlockY());
+        data.set("survival.crafting-table.z", knownCraftingTable.getBlockZ());
+    }
+
+    void loadState(YamlConfiguration data) {
+        String worldName = data.getString("survival.crafting-table.world", "");
+        if (worldName.isBlank()) return;
+        World world = Bukkit.getWorld(worldName);
+        if (world == null) return;
+        int y = data.getInt("survival.crafting-table.y", world.getMinHeight());
+        if (y < world.getMinHeight() || y >= world.getMaxHeight()) return;
+        knownCraftingTable = new Location(world,
+                data.getInt("survival.crafting-table.x"),
+                y,
+                data.getInt("survival.crafting-table.z"));
+        nextCraftingTableScanTick = 0;
     }
 
     void setLearnedFoodCaution(boolean enabled) {
