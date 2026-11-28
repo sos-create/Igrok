@@ -225,7 +225,7 @@ jobs:
           memory += vi(0) * 6 + vi(0) * 5 + vi(0) * 25 + bytes([0])
           memory += vi(2) + bytes([1, 0]) + vl(1) + vi(2)
           (root / "memory/memory.dat").write_bytes(gzip.compress(bytes(memory)))
-          '@@ | Set-Content -Path "seed_windows.py" -Encoding UTF8
+          '@ | Set-Content -Path "seed_windows.py" -Encoding UTF8
           python seed_windows.py
           "eula=true" | Set-Content (Join-Path $runtime "eula.txt") -Encoding ASCII
           @(
