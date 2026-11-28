@@ -123,6 +123,15 @@ jobs:
           assert match, f"Malformed surface-spawn diagnostic: {surface}"
           dx, dz = abs(int(match.group(1))), abs(int(match.group(2)))
           assert max(dx, dz) <= 32, f"Igrok spawned too far from vanilla world spawn: {dx},{dz}"
+          spawn_line = next((line for line in log.splitlines() if "Igrok will use the official world respawn point:" in line), None)
+          bot_line = next((line for line in log.splitlines() if "Igrok spawned at world " in line), None)
+          assert spawn_line and bot_line, "Missing official spawn or actual bot spawn coordinates."
+          spawn_match = re.search(r"official world respawn point: \S+ (-?\d+) (-?\d+) (-?\d+)", spawn_line)
+          bot_match = re.search(r"Igrok spawned at world \S+ (-?\d+) (-?\d+) (-?\d+)", bot_line)
+          assert spawn_match and bot_match, "Could not parse spawn height diagnostics."
+          official_y, bot_y = int(spawn_match.group(2)), int(bot_match.group(2))
+          assert bot_y >= official_y - 4, f"Igrok spawned below the world-spawn height band: {bot_y} < {official_y}-4"
+          assert bot_y <= official_y + 97, f"Igrok spawned above the configured search height: {bot_y} > {official_y}+97"
           support = match.group(3)
           assert support not in {"WATER", "LAVA", "OAK_LEAVES", "BIRCH_LEAVES", "SPRUCE_LEAVES"}
           print(f"Safe world-spawn surface verified: offset={dx},{dz}, support={support}")
