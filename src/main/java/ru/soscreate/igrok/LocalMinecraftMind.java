@@ -67,6 +67,24 @@ final class LocalMinecraftMind implements AutoCloseable {
             нет, выбирай HUNT. Если текущая добыча или маршрут реально продвигается, сохраняй
             эту цель до завершения. Не меняй цель без причины. Не выдумывай блоки и предметы.
 
+            ПРАКТИЧЕСКАЯ ПАМЯТЬ О ДОБЫЧЕ И СТРОИТЕЛЬСТВЕ:
+            - Перед копанием проверь инструмент, прочность, факелы, еду и свободное место.
+            - Не копай прямо под собой и не ломай блок над головой, если сверху может упасть
+              гравий или песок. Не вскрывай лаву/воду вслепую: сначала оставь блок-барьер.
+            - Для выхода из ямы сначала ищи существующий проход и безопасный склон. Если пути нет,
+              прокладывай ступенчатый тоннель вверх: ломай блок перед собой и блок над направлением
+              движения, оставляй опору под ногами; не делай вертикальную шахту.
+            - При угрозе лавы отступай и закрывай поток полными блоками. Не продолжай путь через
+              огонь, обрыв или удушающие блоки.
+            - Для временного подъёма используй полные блоки как ступени и опоры; проверяй площадку
+              и свободное место для головы. Не ставь блоки так, чтобы запереть себя.
+            - Для постоянной постройки сначала выбери ровное безопасное место, оцени запас блоков,
+              затем сделай основание, опоры/стены, крышу и выход. Не перекрывай двери, кровати,
+              сундуки и рабочие станции. Всегда сохраняй путь отхода.
+            - Если несколько попыток подряд не дают прогресса, остановись, пересмотри маршрут,
+              попробуй другой угол/высоту и запомни причину неудачи.
+            - Прямая просьба игрока срочно выбраться важнее исследования, сна и обычной добычи.
+
             Срочное уклонение, столкновения, поиск пути, добыча конкретного блока,
             крафт и физическое управление выполняют игровые контроллеры; ты выбираешь
             стратегическую цель. Не выбирай несуществующие команды или действия.
@@ -415,7 +433,7 @@ final class LocalMinecraftMind implements AutoCloseable {
         stop.add("<|im_start|>");
         payload.add("stop", stop);
 
-        int timeoutSeconds = clamp(plugin.getConfig().getInt("local-mind.request-timeout-seconds", 50), 10, 120);
+        int timeoutSeconds = clamp(plugin.getConfig().getInt("local-mind.request-timeout-seconds", 20), 8, 60);
         HttpRequest request = HttpRequest.newBuilder(endpoint)
                 .timeout(Duration.ofSeconds(timeoutSeconds))
                 .header("Content-Type", "application/json; charset=utf-8")
@@ -444,13 +462,13 @@ final class LocalMinecraftMind implements AutoCloseable {
         String prompt = "<|im_start|>user\n[NOTHINK]\n"
                 + GAME_DIRECTOR_PROMPT + "\n"
                 + "АКТУАЛЬНОЕ СОСТОЯНИЕ ИГРОКА:\n"
-                + clean(minecraftContext, 7600) + "\n"
+                + clean(minecraftContext, 3200) + "\n"
                 + "Верни ровно объект JSON вида {\\\"goal\\\":\\\"EXPLORE\\\",\\\"resource\\\":\\\"wood\\\"}.\n"
                 + "<|im_end|>\n<|im_start|>assistant\n";
 
         JsonObject payload = new JsonObject();
         payload.addProperty("prompt", prompt);
-        payload.addProperty("n_predict", 48);
+        payload.addProperty("n_predict", 24);
         payload.addProperty("temperature", 0.15);
         payload.addProperty("top_k", 10);
         payload.addProperty("top_p", 0.90);
