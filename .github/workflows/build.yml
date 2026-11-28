@@ -55,7 +55,40 @@ jobs:
           with open("runtime/plugins/Igrok/agent-state.yml", "w", encoding="utf-8") as state:
               state.write("brain:\n  neural:\n    model-v2: \"" + encoded + "\"\n")
           PY
-          printf 'eula=true\n' > runtime/eula.txt
+
+          # Seed the exact version-1 shifted phrase table produced by the old loader bug.
+          # Phrase IDs in the player history and transition matrix must be shifted back.
+          import gzip, struct
+          def vi(value):
+              out = bytearray()
+              value = max(0, value)
+              while value & 0xFFFFFF80:
+                  out.append((value & 0x7f) | 0x80)
+                  value >>= 7
+              out.append(value)
+              return out
+          def vl(value):
+              out = bytearray()
+              value = max(0, value)
+              while value & 0xFFFFFFFFFFFFFF80:
+                  out.append((value & 0x7f) | 0x80)
+                  value >>= 7
+              out.append(value)
+              return out
+          def string(value):
+              data = value.encode("utf-8")
+              return vi(len(data)) + data
+          memory = bytearray(struct.pack(">I", 0x49474D34) + bytes([1]))
+          memory += vi(2) + string("<UNK>") + string("hello")
+          memory += vi(3) + vi(0) + vi(1) + vi(1) + vi(1) + vi(2)
+          memory += vi(1) + vi(2) + vi(2) + vi(3)
+          memory += vi(0) + vi(1)
+          memory += struct.pack(">QQ", 0, 0) + string("Tester") + bytes([0])
+          memory += vi(1) + vl(1) + vl(0) + bytes([0])
+          memory += vi(0) * 6 + vi(0) * 5 + vi(0) * 25 + bytes([0])
+          memory += vi(2) + bytes([1, 0]) + vl(1) + vi(2)
+          with open("runtime/plugins/Igrok/memory/memory.dat", "wb") as target:
+              target.write(gzip.compress(bytes(memory)))          printf 'eula=true\n' > runtime/eula.txt
           cat > runtime/server.properties <<'EOF'
           server-port=25565
           server-ip=127.0.0.1
@@ -71,7 +104,7 @@ jobs:
           EOF
           cd runtime
           set +e
-          timeout --signal=TERM 120s java -Xms512M -Xmx2G -jar paper.jar --nogui > server.log 2>&1
+          timeout --signal=TERM 60s java -Xms512M -Xmx2G -jar paper.jar --nogui > server.log 2>&1
           result=$?
           set -e
           cat server.log
@@ -98,14 +131,34 @@ jobs:
           echo "30 MB standalone neural policy verified: $MODEL_SIZE bytes"
           grep -q "321 примеров сохранено" server.log
           echo "Legacy 0.9.65 neural model migration into 30 MB policy verified"
+          grep -q "Исправлена старая таблица фраз memory.dat; история восстановлена" server.log
+          grep -q "Загружена компактная память: 1 профилей, 2 фраз" server.log
+          if grep -q "Ошибка чтения memory/memory.dat" server.log; then
+            echo "Recovered compact memory still reported a parsing error"
+            exit 1
+          fi
           if grep -q "model-v2:" plugins/Igrok/agent-state.yml; then
             echo "Legacy neural snapshot was not removed after migration"
             exit 1
           fi
+          # Restart the same world/plugin-data folder and ensure version 2 memory parses cleanly.
+          timeout --signal=TERM 35s java -Xms512M -Xmx2G -jar paper.jar --nogui > server-restart.log 2>&1
+          restart_result=$?
+          if [ "$restart_result" -ne 124 ] && [ "$restart_result" -ne 143 ] && [ "$restart_result" -ne 0 ]; then
+            cat server-restart.log
+            echo "Paper restart exited unexpectedly: $restart_result"
+            exit "$restart_result"
+          fi
+          grep -q "Загружена компактная память: 1 профилей, 2 фраз" server-restart.log
+          if grep -E "Ошибка чтения memory/memory.dat|Не удалось сохранить нейросеть|Перенёс обучение модели 0.9.67" server-restart.log; then
+            echo "Second startup detected a persistence problem or repeated neural migration"
+            exit 1
+          fi
+          grep -q "Igrok spawned successfully" server-restart.log
       - name: Upload Paper runtime log
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: Igrok-Paper-runtime-log
-          path: runtime/server.log
+          path: runtime/server*.log
           if-no-files-found: ignore
