@@ -29,14 +29,12 @@ final class IgrokServerPlayer extends ServerPlayer {
     }
 
     void restoreFakeListener() {
-        // PlayerList.placeNewPlayer installs its own ServerGamePacketListenerImpl
-        // into both ServerPlayer.connection and the underlying Connection.
-        // Replacing only the entity field leaves the old listener attached to the
-        // EmbeddedChannel. On shutdown that stale listener and Paper's PlayerList
-        // teardown both call PlayerList.remove(), retiring the same entity scheduler
-        // twice. Rebind BOTH references to the same idempotent fake listener.
+        // PlayerList.placeNewPlayer temporarily installs a normal listener.
+        // Restore the fake listener in the player and in the live PLAY protocol
+        // pipeline; changing only ServerPlayer.connection leaves the network
+        // Connection bound to the stale listener and causes duplicate removal.
         this.connection = fakeListener;
-        fakeListener.connection.setListener(fakeListener);
+        fakeListener.rebindPlayListener();
     }
 
     void setMovementIntent(double directionX, double directionZ, double speed) {
