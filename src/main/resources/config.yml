@@ -1,4 +1,4 @@
-# Igrok 0.9.70 configuration
+# Igrok 0.9.71 configuration
 # Optional Mojang account name whose signed player skin Igrok should use.
 # Leave empty to use the standard Steve/Alex fallback skin.
 skin-owner: ""
@@ -24,6 +24,10 @@ chat:
   listen-radius: 16
   # Autonomous speech is delivered only to players near Igrok, never server-wide.
   speech-radius: 20
+  # Routine status announcements (mining, movement, building and combat updates)
+  # are not sent to chat. Igrok only replies to player-initiated interactions.
+  action-announcements:
+    enabled: false
   ordinary-chat:
     enabled: true
     # A conversation remains open for this long after either side speaks.
