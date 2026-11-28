@@ -28,7 +28,9 @@ jobs:
       - name: Build plugin
         run: gradle clean build
       - name: Verify release version
-        run: grep -q "version: 0.9.72" src/main/resources/plugin.yml && grep -q 'version = "0.9.72"' build.gradle
+        run: |
+          grep -q "version: 0.9.73" src/main/resources/plugin.yml
+          grep -q 'version = "0.9.73"' build.gradle
       - name: Upload plugin
         uses: actions/upload-artifact@v4
         with:
@@ -122,6 +124,10 @@ jobs:
           grep -q "\[client-view=5, view=5, send-view=5, simulation=5," server.log
           if grep -E "Error occurred while enabling Igrok|Could not load 'plugins/Igrok.jar'|\[Igrok\] Ошибка в модуле" server.log; then
             echo "Igrok reported a runtime error during the smoke test."
+            exit 1
+          fi
+          if grep -E "Failed to parse chunk data|chunk data will be lost" server.log; then
+            echo "Paper failed to parse a chunk during the Igrok smoke test."
             exit 1
           fi
           MODEL="plugins/Igrok/neural/brain.bin"
@@ -281,6 +287,9 @@ jobs:
           if ($first -match "Error occurred while enabling Igrok|Could not load 'plugins/Igrok.jar'") {
             throw "Paper reported an Igrok plugin load error on first startup."
           }
+          if ($first -match "Failed to parse chunk data|chunk data will be lost") {
+            throw "Paper failed to parse a chunk during the first Windows startup."
+          }
 
           $model = Join-Path $runtime "plugins/Igrok/neural/brain.bin"
           if ((Get-Item $model).Length -ne 30780908) {
@@ -317,6 +326,9 @@ jobs:
           $second = Start-IgrokSmoke "server-windows-second.log" 60
           if ($second -match "Error occurred while enabling Igrok|Could not load 'plugins/Igrok.jar'") {
             throw "Paper reported an Igrok plugin load error on the second startup."
+          }
+          if ($second -match "Failed to parse chunk data|chunk data will be lost") {
+            throw "Paper failed to parse a chunk during the second Windows startup."
           }
           if (Get-ChildItem (Split-Path $memory) -Filter "memory.dat.corrupt-*" -ErrorAction SilentlyContinue) {
             throw "Repaired memory was rejected on the second Windows startup."

@@ -85,11 +85,18 @@ final class FakePlayerController {
 
             ClientInformation defaults = ClientInformation.createDefault();
             int playerChunkRadius = configuredPlayerChunkRadius();
+            // PlayerList initially attaches a joining player at the world's default
+            // spawn. Register with a small temporary client radius, then restore the
+            // requested five-chunk profile only after teleporting to Igrok's real spot.
+            ClientInformation registrationClientInfo = new ClientInformation(
+                    defaults.language(), 2, defaults.chatVisibility(), defaults.chatColors(),
+                    defaults.modelCustomisation(), defaults.mainHand(), defaults.textFilteringEnabled(),
+                    defaults.allowsListing(), defaults.particleStatus());
             ClientInformation playerClientInfo = new ClientInformation(
                     defaults.language(), playerChunkRadius, defaults.chatVisibility(), defaults.chatColors(),
                     defaults.modelCustomisation(), defaults.mainHand(), defaults.textFilteringEnabled(),
                     defaults.allowsListing(), defaults.particleStatus());
-            CommonListenerCookie cookie = new CommonListenerCookie(profile, 0, playerClientInfo, false);
+            CommonListenerCookie cookie = new CommonListenerCookie(profile, 0, registrationClientInfo, false);
 
             Connection networkConnection = new Connection(PacketFlow.SERVERBOUND);
             // PlayerList.placeNewPlayer expects an active channel. A bare Connection has
@@ -98,27 +105,33 @@ final class FakePlayerController {
             channel = new EmbeddedChannel(networkConnection);
             // Configure the same five-chunk client view as an ordinary player before
             // registration, because PlayerList immediately creates chunk tickets.
-            created = new IgrokServerPlayer(server, level, profile, networkConnection, playerClientInfo);
+            created = new IgrokServerPlayer(server, level, profile, networkConnection, registrationClientInfo);
             created.setPos(location.getX(), location.getY(), location.getZ());
             created.setYRot(location.getYaw());
             created.setXRot(location.getPitch());
             created.setYHeadRot(location.getYaw());
 
-            // Igrok is a registered ServerPlayer. Give Paper's native player chunk
-            // tracker a five-chunk view so terrain stays loaded as the NPC moves.
+            // PlayerList.placeNewPlayer briefly registers a new offline player at the
+            // world's default spawn before the saved NPC location is restored. Keep this
+            // transient registration radius small: otherwise Paper requests a full
+            // five-chunk square around the unrelated world spawn and can touch old,
+            // height-incompatible region data there. The client profile itself remains
+            // configured for five chunks; the final five-chunk tracker is applied below.
             Player bukkitBot = created.getBukkitEntity();
-            applyPlayerChunkDistances(bukkitBot);
+            applyPlayerChunkDistances(bukkitBot, 2);
             server.getPlayerList().placeNewPlayer(networkConnection, created, cookie);
             created.restoreFakeListener();
-            applyPlayerChunkDistances(bukkitBot);
-            // Paper's login registration may place a new offline player at the world's
-            // spawn position even though setPos was called before registration. Restore
-            // the already-validated target only after PlayerList has finished registration.
-            // The constructor carries the configured five-chunk ClientInformation.
+            // Move the registered player to its validated destination before expanding
+            // its chunk tracker. This prevents the temporary world-spawn area from being
+            // queued at the full player view distance.
             if (!created.teleportTo(level, location.getX(), location.getY(), location.getZ(),
                     java.util.Set.of(), location.getYaw(), location.getPitch(), false)) {
                 throw new IllegalStateException("Paper refused the validated Igrok spawn position");
             }
+            // Update both the client's requested radius and Paper's per-player
+            // tracking distances after the destination has been installed.
+            created.updateOptions(playerClientInfo);
+            applyPlayerChunkDistances(bukkitBot, playerChunkRadius);
             // Ordinary survival identity: no operator, creative mode, invulnerability or starter kit.
             bukkitBot.setOp(false);
             bukkitBot.setGameMode(GameMode.SURVIVAL);
@@ -181,11 +194,11 @@ final class FakePlayerController {
                 plugin.getConfig().getInt("chunks.player-view-distance", 5)));
     }
 
-    private void applyPlayerChunkDistances(Player player) {
-        int radius = configuredPlayerChunkRadius();
-        player.setViewDistance(radius);
-        player.setSendViewDistance(radius);
-        player.setSimulationDistance(radius);
+    private void applyPlayerChunkDistances(Player player, int radius) {
+        int safeRadius = Math.max(2, Math.min(12, radius));
+        player.setViewDistance(safeRadius);
+        player.setSendViewDistance(safeRadius);
+        player.setSimulationDistance(safeRadius);
     }
 
     void saveInventory() {
