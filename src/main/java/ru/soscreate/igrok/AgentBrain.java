@@ -2175,7 +2175,8 @@ final class AgentBrain {
             case "coal" -> name.endsWith("_COAL_ORE");
             case "iron" -> name.endsWith("_IRON_ORE");
             case "redstone" -> name.endsWith("_REDSTONE_ORE");
-            case "stone" -> name.equals("STONE") || name.equals("COBBLESTONE");
+            case "stone" -> name.equals("STONE") || name.equals("COBBLESTONE")
+                    || name.equals("DEEPSLATE") || name.equals("COBBLED_DEEPSLATE");
             default -> false;
         };
     }
