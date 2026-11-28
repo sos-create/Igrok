@@ -465,7 +465,14 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         // has deliberately placed the world spawn on a constructed platform.
         Location configured = new Location(world, baseX + 0.5, origin.getY(), baseZ + 0.5,
                 origin.getYaw(), origin.getPitch());
-        if (isSafeSpawn(configured)) return configured;
+        if (world.isChunkLoaded(baseX >> 4, baseZ >> 4)) {
+            int surfaceY = world.getHighestBlockAt(
+                    baseX, baseZ, HeightMap.MOTION_BLOCKING_NO_LEAVES).getY() + 1;
+            // Do not accept a configured Y deep below the actual top surface.
+            if (configured.getBlockY() >= surfaceY
+                    && configured.getBlockY() <= surfaceY + 2
+                    && isSafeSpawn(configured)) return configured;
+        }
 
         // Search outward in deterministic rings; the larger radius handles
         // spawn platforms, protected areas and terrain edited around world spawn.
