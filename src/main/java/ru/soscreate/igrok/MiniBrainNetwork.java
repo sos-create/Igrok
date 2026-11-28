@@ -29,14 +29,23 @@ final class MiniBrainNetwork {
     private final float[][] w3 = new float[OUTPUTS][HIDDEN_2];
     private final float[] b1 = new float[HIDDEN_1], b2 = new float[HIDDEN_2], b3 = new float[OUTPUTS];
     private long samples;
+    private boolean initialized;
+    private long lastTrainingMillis;
+    private long lastPredictionMillis;
+    private double[] cachedPrediction;
 
     MiniBrainNetwork(File modelFile) {
         this.modelFile = modelFile;
+        // Defer expensive random initialization/loading until the single explicit
+        // loadState call. The previous constructor + loadState path migrated twice.
+    }
+
+    private void initializeFreshWeights() {
         Random random = new Random(0x1A680068L);
         init(w1, random, (float) Math.sqrt(2.0 / INPUTS));
         init(w2, random, (float) Math.sqrt(2.0 / HIDDEN_1));
         init(w3, random, (float) Math.sqrt(2.0 / HIDDEN_2));
-        loadModel();
+        initialized = true;
     }
 
     private static void init(float[][] weights, Random random, float scale) {
@@ -50,16 +59,31 @@ final class MiniBrainNetwork {
         return isTrained() ? Math.min(0.18, 0.025 + (samples - TRAINING_WARMUP) / 8000.0 * 0.155) : 0.0;
     }
 
-    double[] predict(double[] input) {
+    synchronized double[] predict(double[] input) {
+        if (!initialized) return new double[OUTPUTS];
+        long now = System.currentTimeMillis();
+        // Rules handle immediate danger. A slightly stale learned preference is
+        // enough between deliberation intervals and avoids millions of multiplies/sec.
+        if (cachedPrediction != null && now - lastPredictionMillis < 3_000L) {
+            return cachedPrediction.clone();
+        }
         float[] x = normalize(input), a = activate(w1, b1, x), b = activate(w2, b2, a);
         double[] output = new double[OUTPUTS];
         for (int o = 0; o < OUTPUTS; o++) output[o] = sigmoid(dot(w3[o], b) + b3[o]);
-        return output;
+        cachedPrediction = output;
+        lastPredictionMillis = now;
+        return output.clone();
     }
 
     /** Online learning follows safe planner targets; hard survival rules stay outside the network. */
-    void learn(double[] input, double[] target) {
-        if (input == null || input.length != INPUTS || target == null || target.length != OUTPUTS) return;
+    synchronized void learn(double[] input, double[] target) {
+        if (!initialized || input == null || input.length != INPUTS
+                || target == null || target.length != OUTPUTS) return;
+        long now = System.currentTimeMillis();
+        // Full back-propagation over the 30 MB network is intentionally throttled.
+        // It is learning policy preferences, not steering movement every tick.
+        if (now - lastTrainingMillis < 15_000L) return;
+        lastTrainingMillis = now;
         float[] x = normalize(input), a = activate(w1, b1, x), b = activate(w2, b2, a);
         float[] output = new float[OUTPUTS], d3 = new float[OUTPUTS];
         float[] d2 = new float[HIDDEN_2], d1 = new float[HIDDEN_1];
@@ -98,7 +122,7 @@ final class MiniBrainNetwork {
         samples++;
     }
 
-    void learnFromReward(double[] input, int action, double reward) {
+    synchronized void learnFromReward(double[] input, int action, double reward) {
         if (input == null || input.length != INPUTS || action < 0 || action >= OUTPUTS) return;
         double[] current = predict(input), target = current.clone();
         target[action] = clamp(current[action] + clamp(reward, -1.0, 1.0) * 0.30, 0.0, 1.0);
@@ -133,38 +157,71 @@ final class MiniBrainNetwork {
         return Math.max(min, Math.min(max, value));
     }
 
-    void saveState(YamlConfiguration ignored) {
-        if (modelFile == null) return;
+    synchronized void saveState(YamlConfiguration ignored) {
+        if (modelFile == null || !initialized) return;
+        writeModelToDisk();
+    }
+
+    private boolean writeModelToDisk() {
         File parent = modelFile.getParentFile();
-        if (parent == null) return;
+        if (parent == null) return false;
         File temporary = new File(parent, modelFile.getName() + ".tmp");
         try {
-            if (!parent.exists() && !parent.mkdirs()) return;
+            if (!parent.exists() && !parent.mkdirs()) return false;
             try (DataOutputStream out = new DataOutputStream(new BufferedOutputStream(new FileOutputStream(temporary)))) {
                 out.writeInt(FORMAT_VERSION);
                 out.writeLong(samples);
                 write(out, w1); write(out, b1); write(out, w2); write(out, b2); write(out, w3); write(out, b3);
             }
-            try {
-                Files.move(temporary.toPath(), modelFile.toPath(), StandardCopyOption.REPLACE_EXISTING,
-                        StandardCopyOption.ATOMIC_MOVE);
-            } catch (java.nio.file.AtomicMoveNotSupportedException ignoredMove) {
-                Files.move(temporary.toPath(), modelFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
-            }
+            if (temporary.length() != EXPECTED_MODEL_BYTES)
+                throw new IOException("temporary neural model has unexpected size " + temporary.length());
+            replaceFileWithWindowsFallback(temporary, modelFile);
+            if (modelFile.length() != EXPECTED_MODEL_BYTES)
+                throw new IOException("saved neural model size verification failed");
+            return true;
         } catch (IOException error) {
             org.bukkit.Bukkit.getLogger().warning("[Igrok] Не удалось сохранить нейросеть: " + error.getMessage());
+            return false;
+        }
+    }
+
+    private static void replaceFileWithWindowsFallback(File temporary, File destination) throws IOException {
+        IOException firstFailure;
+        try {
+            Files.move(temporary.toPath(), destination.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            return;
+        } catch (IOException error) {
+            firstFailure = error;
+        }
+        try {
+            Files.move(temporary.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            return;
+        } catch (IOException ignored) {
+            // A Windows file scanner may briefly deny rename; try a direct overwrite copy.
+        }
+        try {
+            Files.copy(temporary.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            if (Files.size(destination.toPath()) != Files.size(temporary.toPath()))
+                throw new IOException("copied neural model size mismatch");
+            Files.deleteIfExists(temporary.toPath());
+        } catch (IOException copyFailure) {
+            copyFailure.addSuppressed(firstFailure);
+            throw copyFailure;
         }
     }
 
     void loadState(YamlConfiguration legacyState) {
-        if (modelFile != null && modelFile.isFile()) {
-            loadModel();
-            return;
-        }
+        if (initialized) return;
+        if (modelFile != null && modelFile.isFile() && loadModel()) return;
+
+        initializeFreshWeights();
         if (legacyState != null) {
             String encoded = legacyState.getString("brain.neural.model-v2");
-            if (encoded != null && !encoded.isBlank() && migrateLegacyModel(encoded)) {
-                legacyState.set("brain.neural.model-v2", null);
+            if (encoded != null && !encoded.isBlank()) {
+                // Keep the legacy snapshot in agent-state.yml until its new binary
+                // replacement has been verified on disk.
+                migrateLegacyModel(encoded);
                 return;
             }
         }
@@ -187,28 +244,36 @@ final class MiniBrainNetwork {
             if (in.read() != -1) return false;
             copyIntoExpanded(oldW1, oldB1, oldW2, oldB2, oldW3, oldB3);
             samples = Math.max(0, oldSamples);
-            saveState(null);
+            initialized = true;
+            if (!writeModelToDisk()) {
+                org.bukkit.Bukkit.getLogger().warning("[Igrok] Старое обучение перенесено в память процесса, "
+                        + "но файл 30 МБ пока не сохранён. Исходный снимок в agent-state.yml оставлен.");
+                return false;
+            }
             org.bukkit.Bukkit.getLogger().info("[Igrok] Перенёс обучение старой нейросети в модель 30 МБ; "
                     + samples + " примеров сохранено.");
-            return modelFile != null && modelFile.isFile() && modelFile.length() == EXPECTED_MODEL_BYTES;
+            return true;
         } catch (Exception error) {
             org.bukkit.Bukkit.getLogger().warning("[Igrok] Не удалось перенести старую нейросеть: " + error.getMessage());
             return false;
         }
     }
 
-    private void loadModel() {
-        if (modelFile == null || !modelFile.isFile()) return;
+    private boolean loadModel() {
+        if (modelFile == null || !modelFile.isFile()) return false;
         try (DataInputStream in = new DataInputStream(new BufferedInputStream(new FileInputStream(modelFile)))) {
             int version = in.readInt();
             long loadedSamples = in.readLong();
             if (version == FORMAT_VERSION) {
                 read(in, w1); read(in, b1); read(in, w2); read(in, b2); read(in, w3); read(in, b3);
-                if (in.read() != -1) throw new IOException("trailing model data");
+                if (in.read() != -1 || modelFile.length() != EXPECTED_MODEL_BYTES)
+                    throw new IOException("neural model length mismatch");
                 samples = Math.max(0, loadedSamples);
-                return;
+                initialized = true;
+                return true;
             }
             if (version == 4) {
+                initializeFreshWeights();
                 float[][] oldW1 = new float[480][128];
                 float[] oldB1 = new float[480];
                 float[][] oldW2 = new float[400][480];
@@ -220,16 +285,26 @@ final class MiniBrainNetwork {
                 if (in.read() != -1) throw new IOException("trailing legacy model data");
                 copyIntoExpanded(oldW1, oldB1, oldW2, oldB2, oldW3, oldB3);
                 samples = Math.max(0, loadedSamples);
-                saveState(null);
-                org.bukkit.Bukkit.getLogger().info("[Igrok] Перенёс обучение модели 0.9.67 в новую нейросеть 30 МБ.");
-                return;
+                initialized = true;
+                if (writeModelToDisk()) {
+                    org.bukkit.Bukkit.getLogger().info("[Igrok] Перенёс обучение модели 0.9.67 в новую нейросеть 30 МБ.");
+                } else {
+                    org.bukkit.Bukkit.getLogger().warning("[Igrok] Модель 0.9.67 загружена в память, но сохранение 30 МБ не удалось; исходный файл оставлен.");
+                }
+                return true;
             }
             throw new IOException("unsupported model version " + version);
         } catch (Exception error) {
+            initialized = false;
             samples = 0;
-            org.bukkit.Bukkit.getLogger().warning("[Igrok] Файл нейросети повреждён или несовместим; создаю новую модель: "
-                    + error.getMessage());
-            saveState(null);
+            File backup = new File(modelFile.getParentFile(), modelFile.getName()
+                    + ".corrupt-" + System.currentTimeMillis());
+            try {
+                Files.copy(modelFile.toPath(), backup.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException ignored) { }
+            org.bukkit.Bukkit.getLogger().warning("[Igrok] Файл нейросети повреждён или несовместим; "
+                    + "копия оставлена, будет создана новая модель: " + error.getMessage());
+            return false;
         }
     }
 
