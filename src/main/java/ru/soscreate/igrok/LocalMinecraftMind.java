@@ -120,10 +120,18 @@ final class LocalMinecraftMind implements AutoCloseable {
         if (!enabled()) return;
         try {
             worker.execute(() -> {
-                if (ensureOllama()) {
-                    plugin.getLogger().info("[Igrok] Локальный AI-сервис Ollama доступен; модель: " + modelName());
-                } else {
-                    warn("Ollama не запущен. Установите Ollama или запустите его вручную; обычный режим Игрока продолжит работать.");
+                try {
+                    if (ensureOllama()) {
+                        if (modelAvailable()) {
+                            plugin.getLogger().info("[Igrok] Локальный Minecraft AI готов; модель: " + modelName());
+                        } else {
+                            warn("Ollama запущен, но модель не найдена. Один раз выполните: ollama pull " + modelName());
+                        }
+                    } else {
+                        warn("Ollama не запущен. Установите Ollama или запустите его вручную; обычный режим Игрока продолжит работать.");
+                    }
+                } catch (RuntimeException error) {
+                    warn("Не удалось проверить локальный AI: " + shortError(error));
                 }
             });
         } catch (RejectedExecutionException ignored) {
@@ -188,6 +196,7 @@ final class LocalMinecraftMind implements AutoCloseable {
         payload.addProperty("model", modelName());
         payload.add("messages", messages);
         payload.addProperty("stream", false);
+        payload.addProperty("think", false);
         payload.addProperty("format", "json");
         payload.addProperty("keep_alive", clean(plugin.getConfig().getString("local-mind.keep-alive", "10m"), 16));
         payload.add("options", options);
@@ -260,6 +269,25 @@ final class LocalMinecraftMind implements AutoCloseable {
             }
         }
         return probe(endpoint);
+    }
+
+    private boolean modelAvailable() {
+        try {
+            URI chatEndpoint = endpoint();
+            URI show = URI.create(chatEndpoint.getScheme() + "://" + chatEndpoint.getHost()
+                    + ":" + effectivePort(chatEndpoint) + "/api/show");
+            JsonObject body = new JsonObject();
+            body.addProperty("model", modelName());
+            HttpRequest request = HttpRequest.newBuilder(show)
+                    .timeout(Duration.ofSeconds(5))
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(body.toString(), StandardCharsets.UTF_8))
+                    .build();
+            HttpResponse<Void> response = http.send(request, HttpResponse.BodyHandlers.discarding());
+            return response.statusCode() == 200;
+        } catch (Exception ignored) {
+            return false;
+        }
     }
 
     private boolean probe(URI chatEndpoint) {
