@@ -214,46 +214,65 @@ final class AgentBrain {
      * No Bukkit object is passed to the background worker.
      */
     String localMindContext(UUID playerId, String question) {
-        StringBuilder context = new StringBuilder(6000);
+        StringBuilder context = new StringBuilder(3600);
         Player bot = plugin.controller().bukkitPlayer();
-        context.append(MinecraftKnowledgeBase.contextFor(question)).append("\n");
+
+        appendMindContext(context, "ЗНАНИЯ MINECRAFT: ",
+                MinecraftKnowledgeBase.contextFor(question), 760);
+
         Material mentioned = BlockKnowledge.findMaterialMention(question == null ? "" : question);
         if (mentioned != null) {
-            context.append(MinecraftKnowledgeBase.materialFacts(mentioned)).append("\n");
-            context.append("Рецепт по данным текущего сервера: ")
-                    .append(recipeExplanation(mentioned)).append("\n");
+            appendMindContext(context, "МАТЕРИАЛ: ",
+                    MinecraftKnowledgeBase.materialFacts(mentioned), 180);
+            appendMindContext(context, "РЕЦЕПТ СЕРВЕРА: ",
+                    recipeExplanation(mentioned), 320);
         }
-        context.append("МОЁ СОСТОЯНИЕ: ").append(state).append(". Причина текущего решения: ")
-                .append(decisionReason).append("\n");
-        context.append("МОЙ ХАРАКТЕР: ").append(personalityDescription()).append("\n");
-        context.append("МОИ НАВЫКИ И ДОСТУПНЫЕ РЕЦЕПТЫ: ").append(skillSummary()).append("\n");
-        context.append("МОЙ ТЕКУЩИЙ ПЛАН И НЕОБХОДИМЫЕ РЕСУРСЫ: ")
-                .append(craftingPlanSummary()).append("\n");
+
         if (bot != null && bot.isOnline()) {
-            context.append("МОЁ НАБЛЮДЕНИЕ ЗА МИРОМ: ").append(worldObservation()).append("\n");
-            context.append("МОЁ ЗДОРОВЬЕ: ").append(String.format(Locale.ROOT, "%.1f", bot.getHealth()))
-                    .append("/").append(String.format(Locale.ROOT, "%.1f", bot.getMaxHealth()))
-                    .append("; голод: ").append(bot.getFoodLevel()).append("/20")
-                    .append("; опыт: ").append(bot.getLevel()).append("\n");
-            context.append("МОЙ ИНВЕНТАРЬ: ");
+            appendMindContext(context, "ЧТО ВИЖУ: ", worldObservation(), 720);
+            context.append("ЗДОРОВЬЕ ").append(String.format(Locale.ROOT, "%.0f", bot.getHealth()))
+                    .append("/").append(String.format(Locale.ROOT, "%.0f", bot.getMaxHealth()))
+                    .append("; голод ").append(bot.getFoodLevel()).append("/20; опыт ")
+                    .append(bot.getLevel()).append(".\n");
+            context.append("ИНВЕНТАРЬ: ");
             boolean first = true;
+            int shown = 0;
             for (org.bukkit.inventory.ItemStack stack : bot.getInventory().getStorageContents()) {
                 if (stack == null || stack.getType().isAir()) continue;
                 if (!first) context.append(", ");
                 first = false;
                 context.append(BlockPerception.russianName(stack.getType())).append(" x").append(stack.getAmount());
-                if (context.length() > 7800) break;
+                shown++;
+                if (shown >= 16) break;
             }
             if (first) context.append("пуст");
-            context.append("\n");
+            context.append(".\n");
         }
+
+        appendMindContext(context, "МОЁ СОСТОЯНИЕ: ",
+                state + ". " + decisionReason, 260);
+        appendMindContext(context, "МОЙ ХАРАКТЕР: ", personalityDescription(), 230);
+        appendMindContext(context, "НАВЫКИ: ", skillSummary(), 300);
+        appendMindContext(context, "МОИ БЛИЖАЙШИЕ ЦЕЛИ И РЕСУРСЫ: ",
+                craftingPlanSummary(), 400);
+
         if (playerId != null) {
-            context.append("ОТНОШЕНИЕ К ИГРОКУ: ").append(memory.playerSummary(playerId)).append("\n");
-            context.append("ПОСЛЕДНИЙ РАЗГОВОР: ").append(memory.conversationSummary(playerId, 8)).append("\n");
-            context.append("ЧТО Я ЗАМЕТИЛ В ЕГО ИГРЕ: ").append(memory.learnedBehavior(playerId)).append("\n");
+            appendMindContext(context, "ОТНОШЕНИЕ К ИГРОКУ: ", memory.playerSummary(playerId), 180);
+            appendMindContext(context, "НАША ПОСЛЕДНЯЯ БЕСЕДА: ",
+                    memory.conversationSummary(playerId, 3), 420);
+            appendMindContext(context, "ЧТО ЗНАЮ О ЕГО СТИЛЕ ИГРЫ: ",
+                    memory.learnedBehavior(playerId), 220);
         }
         String result = context.toString();
-        return result.length() <= 12_000 ? result : result.substring(0, 12_000);
+        return result.length() <= 3300 ? result : result.substring(0, 3300);
+    }
+
+    private static void appendMindContext(StringBuilder target, String label, String value, int maxChars) {
+        if (value == null || value.isBlank() || target.length() >= 3300) return;
+        String clean = value.replaceAll("[\\p{Cntrl}&&[^\\n\\t]]", " ")
+                .replaceAll("\\s+", " ").trim();
+        if (clean.length() > maxChars) clean = clean.substring(0, maxChars);
+        target.append(label).append(clean).append("\\n");
     }
 
     String craftingPlanSummary() {
