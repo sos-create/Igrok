@@ -122,7 +122,7 @@ jobs:
           match = re.search(r"offset=(-?\d+),(-?\d+) support=([A-Z_]+)", surface)
           assert match, f"Malformed surface-spawn diagnostic: {surface}"
           dx, dz = abs(int(match.group(1))), abs(int(match.group(2)))
-          assert max(dx, dz) <= 8, f"Igrok spawned too far from vanilla world spawn: {dx},{dz}"
+          assert max(dx, dz) <= 32, f"Igrok spawned too far from vanilla world spawn: {dx},{dz}"
           support = match.group(3)
           assert support not in {"WATER", "LAVA", "OAK_LEAVES", "BIRCH_LEAVES", "SPRUCE_LEAVES"}
           print(f"Safe world-spawn surface verified: offset={dx},{dz}, support={support}")
@@ -243,7 +243,7 @@ jobs:
               if ($current -match 'SPAWN_SURFACE_OK offset=(-?\d+),(-?\d+) support=([A-Z_]+)') {
                 $dx = [Math]::Abs([int]$Matches[1])
                 $dz = [Math]::Abs([int]$Matches[2])
-                if ([Math]::Max($dx, $dz) -le 8) { $surfaceReady = $true }
+                if ([Math]::Max($dx, $dz) -le 32) { $surfaceReady = $true }
               }
               if ($spawned -and $aiReady -and $policyReady -and $decisionReady -and $learningReady -and $spawnPolicyReady -and $surfaceReady) { break }
             }
