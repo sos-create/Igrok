@@ -34,6 +34,7 @@ final class MiniBrainNetwork {
         init(w2,r,(float)Math.sqrt(2.0/HIDDEN_1));
         init(w3,r,(float)Math.sqrt(2.0/HIDDEN_2));
         loadModel();
+        if (modelFile != null && !modelFile.isFile()) saveState(null);
     }
     private static void init(float[][] w,Random r,float scale) {
         for(float[] row:w) for(int i=0;i<row.length;i++) row[i]=(r.nextFloat()*2f-1f)*scale;
