@@ -43,14 +43,14 @@ final class LocalMinecraftMind implements AutoCloseable {
     record Answer(String reply) { }
 
     private static final String MODEL_RESOURCE =
-            "/embedded-ai/model/dpp-gpt-v2.0-flash-q4_K_M.gguf";
+            "/embedded-ai/model/dpp-gptV2.1-flash-90m-q4_k_m.gguf";
     private static final String LINUX_RUNTIME_RESOURCE =
             "/embedded-ai/runtime/llama-linux-x64.tar.gz";
     private static final String WINDOWS_RUNTIME_RESOURCE =
             "/embedded-ai/runtime/llama-windows-x64.zip";
-    private static final String MODEL_FILE = "dpp-gpt-v2.0-flash-q4_K_M.gguf";
+    private static final String MODEL_FILE = "dpp-gptV2.1-flash-90m-q4_k_m.gguf";
     private static final String MODEL_SHA256 =
-            "f10712abb0b63b5007c769a1e00f6db0e4a24918a99ba6d2dd01f14719fc9f7f";
+            "eca39079b13b8490da6fe1a86338c890c76ec98ebcdeabadc5bf428b62fd7326";
     private static final String LINUX_RUNTIME_SHA256 =
             "8837fe8133ed9da785b83d694ebec67cee71bb7ccbfb507440c70d5694b6eff1";
     private static final String WINDOWS_RUNTIME_SHA256 =
@@ -186,7 +186,7 @@ final class LocalMinecraftMind implements AutoCloseable {
                     if (healthCheck(health)) {
                         completionEndpoint = completion;
                         ready = true;
-                        plugin.getLogger().info("[Igrok] Локальная Minecraft-нейросеть готова (DPP-GPT 135M, CPU, localhost).");
+                        plugin.getLogger().info("[Igrok] Локальная Minecraft-нейросеть готова (DPP-GPT V2.1 Flash 93M, CPU, localhost).");
                         return true;
                     }
                     Thread.sleep(500L);
@@ -270,10 +270,11 @@ final class LocalMinecraftMind implements AutoCloseable {
                 "--model", model.toAbsolutePath().toString(),
                 "--host", "127.0.0.1",
                 "--port", Integer.toString(port),
-                "--ctx-size", "1024",
+                "--ctx-size", Integer.toString(clamp(plugin.getConfig().getInt("local-mind.context-tokens", 4096), 2048, 4096)),
                 "--threads", Integer.toString(threads),
                 "--threads-batch", Integer.toString(threads),
                 "--batch-size", "128",
+                "--no-webui",
                 "--ubatch-size", "64"
         );
         builder.directory(executable.getParent().toFile());
@@ -303,8 +304,8 @@ final class LocalMinecraftMind implements AutoCloseable {
         int outputTokens = clamp(plugin.getConfig().getInt("local-mind.response-tokens", 128), 48, 180);
         double temperature = clamp(plugin.getConfig().getDouble("local-mind.temperature", 0.30), 0.1, 0.8);
         String prompt = "<|im_start|>user\n"
-                + ROLE_PROMPT + "\n"
-                + "ИГРОВОЙ КОНТЕКСТ:\n" + clean(context, 2700) + "\n"
+                + "[NOTHINK]\n" + ROLE_PROMPT + "\n"
+                + "ИГРОВОЙ КОНТЕКСТ:\n" + clean(context, 3300) + "\n"
                 + "СОБЕСЕДНИК: " + clean(playerName, 48) + "\n"
                 + "СООБЩЕНИЕ: " + clean(message, 240) + "\n"
                 + "ОТВЕТ ИГРОКА:\n"
