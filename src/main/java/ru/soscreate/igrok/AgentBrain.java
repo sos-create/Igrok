@@ -1833,10 +1833,11 @@ final class AgentBrain {
         int configuredRadius = Math.max(6, Math.min(12,
                 plugin.getConfig().getInt("brain.mining.search-radius", 10)
                         + Math.min(2, miningSkill / 4)));
-        // Better miners can search a little farther, while ore scans remain tightly bounded.
+        // Ore veins are rarely exposed within an 8-block bubble. Search a wider
+        // area of already-loaded chunks; never force-load chunks just to prospect.
         int radius = miningMode.equals("coal") || miningMode.equals("iron")
                 || miningMode.equals("redstone")
-                ? Math.min(8, configuredRadius + awarenessSkill / 5) : configuredRadius;
+                ? Math.min(20, configuredRadius + 8 + awarenessSkill / 3) : configuredRadius;
         Block best = null;
         double bestDistance = Double.POSITIVE_INFINITY;
         boolean woodMode = miningMode.equals("wood");
