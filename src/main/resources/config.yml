@@ -56,12 +56,12 @@ brain:
     search-radius: 10
     scan-interval-ticks: 20
     break-ticks: 28
-    blocks-per-order: 4
+    blocks-per-order: 12
     prospecting:
       enabled: true
-      max-tunnels-per-order: 3
-      max-blocks-per-order: 24
-      max-steps-per-tunnel: 8
+      max-tunnels-per-order: 4
+      max-blocks-per-order: 48
+      max-steps-per-tunnel: 12
     # Automatic priorities: survival > iron upgrades > wood/stone/coal > exploration.
 
 autonomy:
