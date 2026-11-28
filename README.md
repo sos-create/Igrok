@@ -1,25 +1,25 @@
-# Igrok 0.9.77
+# Igrok 0.9.80
 
 Paper 1.21.4 server-side player agent (Java 21). Igrok is a lightweight autonomous survival agent built around a fake server-side Player, collision-aware pathfinding with learned obstacle avoidance and jump planning, utility-based goals, associative cognition and compact persistent memory.
 
-### Embedded local Minecraft AI (0.9.77)
+### Embedded local Minecraft AI (0.9.80)
 
-**No Ollama, Python, model download, or separate AI installation is required.** Put the single `Igrok-0.9.77.jar` into the Paper 1.21.4 `plugins` folder and start the server. On Windows x64 and Linux x64, Igrok automatically extracts the model and matching CPU runtime to `plugins/Igrok/embedded-ai/`, starts the local inference process on `127.0.0.1`, waits for it to become ready, and runs a short self-test. This startup work is asynchronous and does not block the Paper tick thread.
+**No Ollama, Python, model download, or separate AI installation is required.** Put the single `Igrok-0.9.80.jar` into the Paper 1.21.4 `plugins` folder and start the server. On Windows x64 and Linux x64, Igrok automatically extracts the model and matching CPU runtime to `plugins/Igrok/embedded-ai/`, starts the local inference process on `127.0.0.1`, waits for it to become ready, and runs a short self-test. This startup work is asynchronous and does not block the Paper tick thread.
 
 The JAR contains:
 - DPP-GPT V2.15 Pro 260M, Q3_K_M, Russian/English/French, 259M parameters and 4096-token context. The quantized weight file is about 130 MB. The model card describes 11.8 billion pre-training tokens and more than 16.5 million instruction-tuning tokens.
 - llama.cpp b12835 CPU runtime archives for Windows x64 and Linux x64.
 - Minecraft-focused Russian instructions, a compact reference pack, and the live context assembled from Paper: visible blocks/entities, the bot's inventory and health, server recipes, current goals, skills, personality and remembered conversations.
 
-The model is compactly quantized to keep the complete cross-platform JAR below 200 MB. It is a general multilingual dialogue model, **not a model trained exclusively on Minecraft**. Minecraft specialization comes from the embedded instructions and reference knowledge plus the actual server state/recipe data. It can make mistakes; the existing deterministic brain remains responsible for autonomous survival and decisions, while the language model supplies natural-language dialogue. If the native runtime or model fails to start, the plugin logs the reason and falls back to the built-in dialogue. It does not erase or replace `brain.bin`, `memory.dat`, `skills.yml` or the agent state.
+The model is compactly quantized to keep the complete cross-platform JAR below 200 MB. It is a general multilingual dialogue model, **not a model trained exclusively on Minecraft**. Minecraft specialization comes from the embedded instructions and reference knowledge plus the actual server state/recipe data. It can make mistakes, and the 260M model is not a human-level Minecraft player. In 0.9.80 the same embedded model is no longer limited to chat: at a configurable interval it receives a bounded snapshot of the bot's current position, nearby visible blocks/entities, health, hunger, inventory, skills, active task, crafting needs and recent lessons, then chooses a strategic gameplay goal (`MINE`, `EXPLORE`, `HUNT`, `SLEEP` or `IDLE`) and a mining resource where relevant. The chosen goal is passed into the real survival controllers, which execute movement, mining, combat, crafting and building using Minecraft physics and server recipes. Hard survival checks and player-issued follow/stop orders take priority over the model; malformed or unavailable model output falls back to the local learned policy. This is a hybrid neural-led agent, not direct neural control of every movement tick and not online fine-tuning of the large language model's weights. Its ongoing development comes from persistent experiences, saved failed routes/death lessons, skill progression and the small reward-trained policy network. If the native runtime or model fails to start, the plugin logs the reason and uses the policy fallback. It does not erase or replace `brain.bin`, `memory.dat`, `skills.yml` or the agent state.
 
 Inference runs locally on CPU, uses a configurable small thread count, and listens only on loopback. No cloud AI endpoint is contacted. The first startup extracts the embedded assets once; subsequent starts reuse the verified files.
 
-Configure under `local-mind` in `plugins/Igrok/config.yml`. Set `enabled: false` to disable the embedded model and keep the existing algorithmic brain/dialogue.
+Configure under `local-mind` in `plugins/Igrok/config.yml`. Set `enabled: false` to disable model dialogue and neural-led strategic decisions; the learned local policy remains as a fallback.
 
 Third-party notices and license texts for the model and llama.cpp are packaged in the JAR under `embedded-ai/licenses/`. The runtime downloads are pinned to checksums in `.github/scripts/download-embedded-ai.py`.
 
-# Autonomous survival loop
+# Autonomous survival and neural-led strategic loop
 
 - Chooses between collecting resources, exploring, hunting for food, sleeping, fighting nearby hostiles, following a player or resting.
 - Uses its own inventory: picks up nearby item drops and experience, eats suitable food, selects tools from the full inventory and equips better armor when available.
