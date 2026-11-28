@@ -36,6 +36,7 @@ final class MiniBrainNetwork {
     private boolean modelDirty;
     private long lastTrainingMillis;
     private long lastPredictionMillis;
+    private double[] cachedInput;
     private double[] cachedPrediction;
     // One bounded pending outcome sample: feedback is queued instead of silently
     // discarded when the 15-second back-propagation throttle is active.
@@ -74,12 +75,15 @@ final class MiniBrainNetwork {
         long now = System.currentTimeMillis();
         // Rules handle immediate danger. A slightly stale learned preference is
         // enough between deliberation intervals and avoids millions of multiplies/sec.
-        if (cachedPrediction != null && now - lastPredictionMillis < 3_000L) {
+        if (cachedPrediction != null && cachedInput != null
+                && java.util.Arrays.equals(cachedInput, input)
+                && now - lastPredictionMillis < 3_000L) {
             return cachedPrediction.clone();
         }
         float[] x = normalize(input), a = activate(w1, b1, x), b = activate(w2, b2, a);
         double[] output = new double[OUTPUTS];
         for (int o = 0; o < OUTPUTS; o++) output[o] = sigmoid(dot(w3[o], b) + b3[o]);
+        cachedInput = input.clone();
         cachedPrediction = output;
         lastPredictionMillis = now;
         return output.clone();
@@ -96,13 +100,17 @@ final class MiniBrainNetwork {
         if (now - lastTrainingMillis < 15_000L) return;
         lastTrainingMillis = now;
 
-        trainSample(input, target);
+        // Train exactly one example per 15-second window. When a real outcome
+        // is waiting, it takes priority over the generic teacher snapshot; this
+        // avoids two consecutive full-network back-propagation passes.
         if (pendingRewardInput != null && pendingRewardTarget != null) {
             double[] rewardInput = pendingRewardInput;
             double[] rewardTarget = pendingRewardTarget;
             pendingRewardInput = null;
             pendingRewardTarget = null;
             trainSample(rewardInput, rewardTarget);
+        } else {
+            trainSample(input, target);
         }
     }
 
@@ -197,6 +205,7 @@ final class MiniBrainNetwork {
             trainSample(pendingRewardInput, pendingRewardTarget);
             pendingRewardInput = null;
             pendingRewardTarget = null;
+            lastTrainingMillis = System.currentTimeMillis();
         }
         if (!modelDirty && modelFile.isFile()) return;
         writeModelToDisk();
