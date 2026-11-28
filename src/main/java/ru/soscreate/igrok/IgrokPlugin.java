@@ -48,6 +48,9 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
     private CognitiveNetwork cognition;
     private ChunkAreaManager chunkAreaManager;
     private BukkitTask respawnTask;
+    private BukkitTask respawnWatchdogTask;
+    private boolean spawnPending;
+    private boolean hasEverSpawned;
     private BukkitTask brainTask;
     private BukkitTask memorySaveTask;
     private BukkitTask stateSaveTask;
@@ -95,6 +98,10 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         stateSaveTask = Bukkit.getScheduler().runTaskTimer(this, () -> runSafely("state-save", this::savePersistentState), 600L, 600L);
         cognitionSaveTask = Bukkit.getScheduler().runTaskTimer(this, () -> runSafely("cognition-save", cognition::save), 6000L, 6000L);
         inventorySaveTask = Bukkit.getScheduler().runTaskTimer(this, () -> runSafely("inventory-save", controller::saveInventory), 6000L, 6000L);
+        // A fake ServerPlayer does not have a real client lifecycle. Watchdog
+        // catches missed death/removal transitions and restores the agent safely.
+        respawnWatchdogTask = Bukkit.getScheduler().runTaskTimer(this,
+                () -> runSafely("respawn-watchdog", this::checkBotRespawn), 40L, 20L);
 
         if (getConfig().getBoolean("auto-spawn", true)) {
             Bukkit.getScheduler().runTask(this, this::spawnWithConfiguredSkin);
@@ -105,6 +112,7 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
     @Override
     public void onDisable() {
         if (respawnTask != null) respawnTask.cancel();
+        if (respawnWatchdogTask != null) respawnWatchdogTask.cancel();
         if (chunkAreaManager != null) chunkAreaManager.stop();
         if (skinFallbackTask != null) skinFallbackTask.cancel();
         if (dialogue != null) dialogue.shutdown();
@@ -242,12 +250,15 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
      */
     private void loadSpawnChunk(Location target, boolean fallbackToWorldSpawn) {
         if (target == null || target.getWorld() == null || !isEnabled()) return;
+        if (spawnPending) return;
+        spawnPending = true;
         World world = target.getWorld();
         int chunkX = target.getBlockX() >> 4;
         int chunkZ = target.getBlockZ() >> 4;
         world.getChunkAtAsync(chunkX, chunkZ, true).whenComplete((chunk, error) -> {
             if (!isEnabled()) return;
             Bukkit.getScheduler().runTask(this, () -> {
+                spawnPending = false;
                 if (!isEnabled() || controller.isSpawned()) return;
                 if (error != null || chunk == null) {
                     getLogger().warning("Could not asynchronously load Igrok spawn chunk at "
@@ -265,6 +276,7 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
                     getLogger().severe("Igrok spawn failed after the target chunk was loaded; see the preceding error.");
                     return;
                 }
+                hasEverSpawned = true;
                 getLogger().info("Igrok spawned successfully in loaded chunk " + chunkX + ", " + chunkZ + ".");
                 // A construction paused for combat must be rebound to the new
                 // fake-player entity before the general saved-state restore runs.
@@ -551,13 +563,30 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         // it temporarily waits for the replacement player and rebinds its navigator.
         savePersistentState();
         if (!getConfig().getBoolean("auto-respawn", true)) return;
-        if (respawnTask != null) respawnTask.cancel();
+        scheduleBotRespawn();
+    }
+
+    /** Retries a missed death event or an unexpectedly removed fake player. */
+    private void checkBotRespawn() {
+        if (!getConfig().getBoolean("auto-respawn", true) || !hasEverSpawned
+                || respawnTask != null || spawnPending || controller == null) return;
+        Player bot = controller.bukkitPlayer();
+        if (bot != null && bot.isValid() && !bot.isDead()) return;
+        getLogger().warning("[Igrok] Обнаружено отсутствие живого NPC; запускаю восстановление.");
+        scheduleBotRespawn();
+    }
+
+    private void scheduleBotRespawn() {
+        if (!isEnabled() || respawnTask != null || spawnPending) return;
         respawnTask = Bukkit.getScheduler().runTaskLater(this, () -> {
-            controller.remove();
-            // Respawn near the last safe saved position first. If that chunk or
-            // the location is unusable, loadSpawnChunk falls back to world spawn.
-            if (!spawnAtSavedLocation()) spawnAtDefaultWorldSpawn();
             respawnTask = null;
+            if (!isEnabled() || spawnPending) return;
+            Player current = controller == null ? null : controller.bukkitPlayer();
+            if (current != null && current.isValid() && !current.isDead()) return;
+            if (controller != null) controller.remove();
+            // First return to the saved location; chunk loading is asynchronous.
+            // If that location is unavailable, loadSpawnChunk falls back to world spawn.
+            if (!spawnAtSavedLocation()) spawnAtDefaultWorldSpawn();
         }, 40L);
     }
 
