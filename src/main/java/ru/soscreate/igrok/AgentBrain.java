@@ -12,6 +12,7 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.util.Vector;
 import org.bukkit.configuration.file.YamlConfiguration;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -29,7 +30,7 @@ final class AgentBrain {
     private final IgrokPlugin plugin;
     private final AgentPersonality personality;
     private final AgentMemory memory;
-    private final GoalPlanner planner = new GoalPlanner();
+    private final GoalPlanner planner;
     private final Map<UUID, Long> lastInteractionReplyAt = new HashMap<>();
     private final Map<UUID, Long> lastAttackReplyAt = new HashMap<>();
     private final Map<UUID, Long> lastAttackPenaltyAt = new HashMap<>();
@@ -113,6 +114,7 @@ final class AgentBrain {
     AgentBrain(IgrokPlugin plugin, AgentMemory memory) {
         this.plugin = plugin;
         this.memory = memory;
+        this.planner = new GoalPlanner(new File(new File(plugin.getDataFolder(), "neural"), "brain.bin"));
         this.survival = new SurvivalController(plugin);
         this.weatherShelter = new WeatherShelterRoutine(plugin);
         String name = plugin.getConfig().getString("bot-name", "Igrok");
