@@ -105,6 +105,56 @@ final class BlockKnowledge {
         putMaterialAlias(names, "рудой железа", Material.IRON_ORE);
         putMaterialAlias(names, "досок", Material.OAK_PLANKS);
         putMaterialAlias(names, "железа", Material.IRON_INGOT);
+        // Complete the common tool, weapon and workstation names so Russian
+        // questions resolve to an exact Material and then to the live server recipe.
+        putMaterialAlias(names, "золотая кирка", Material.GOLDEN_PICKAXE);
+        putMaterialAlias(names, "алмазная кирка", Material.DIAMOND_PICKAXE);
+        putMaterialAlias(names, "незеритовая кирка", Material.NETHERITE_PICKAXE);
+        putMaterialAlias(names, "железный топор", Material.IRON_AXE);
+        putMaterialAlias(names, "деревянный топор", Material.WOODEN_AXE);
+        putMaterialAlias(names, "золотой топор", Material.GOLDEN_AXE);
+        putMaterialAlias(names, "алмазный топор", Material.DIAMOND_AXE);
+        putMaterialAlias(names, "незеритовый топор", Material.NETHERITE_AXE);
+        putMaterialAlias(names, "деревянная лопата", Material.WOODEN_SHOVEL);
+        putMaterialAlias(names, "каменная лопата", Material.STONE_SHOVEL);
+        putMaterialAlias(names, "железная лопата", Material.IRON_SHOVEL);
+        putMaterialAlias(names, "алмазная лопата", Material.DIAMOND_SHOVEL);
+        putMaterialAlias(names, "деревянная мотыга", Material.WOODEN_HOE);
+        putMaterialAlias(names, "каменная мотыга", Material.STONE_HOE);
+        putMaterialAlias(names, "железная мотыга", Material.IRON_HOE);
+        putMaterialAlias(names, "алмазная мотыга", Material.DIAMOND_HOE);
+        putMaterialAlias(names, "деревянный меч", Material.WOODEN_SWORD);
+        putMaterialAlias(names, "каменный меч", Material.STONE_SWORD);
+        putMaterialAlias(names, "железный меч", Material.IRON_SWORD);
+        putMaterialAlias(names, "золотой меч", Material.GOLDEN_SWORD);
+        putMaterialAlias(names, "алмазный меч", Material.DIAMOND_SWORD);
+        putMaterialAlias(names, "незеритовый меч", Material.NETHERITE_SWORD);
+        putMaterialAlias(names, "железная броня", Material.IRON_CHESTPLATE);
+        putMaterialAlias(names, "алмазная броня", Material.DIAMOND_CHESTPLATE);
+        putMaterialAlias(names, "золотая броня", Material.GOLDEN_CHESTPLATE);
+        putMaterialAlias(names, "незеритовая броня", Material.NETHERITE_CHESTPLATE);
+        putMaterialAlias(names, "железная кираса", Material.IRON_CHESTPLATE);
+        putMaterialAlias(names, "алмазная кираса", Material.DIAMOND_CHESTPLATE);
+        putMaterialAlias(names, "железные нагрудник", Material.IRON_CHESTPLATE);
+        putMaterialAlias(names, "золотой слиток", Material.GOLD_INGOT);
+        putMaterialAlias(names, "медный слиток", Material.COPPER_INGOT);
+        putMaterialAlias(names, "незеритовый слиток", Material.NETHERITE_INGOT);
+        putMaterialAlias(names, "осколок незерита", Material.NETHERITE_SCRAP);
+        putMaterialAlias(names, "алмазный блок", Material.DIAMOND_BLOCK);
+        putMaterialAlias(names, "блок железа", Material.IRON_BLOCK);
+        putMaterialAlias(names, "блок золота", Material.GOLD_BLOCK);
+        putMaterialAlias(names, "редстоун", Material.REDSTONE);
+        putMaterialAlias(names, "компаратор", Material.COMPARATOR);
+        putMaterialAlias(names, "кнопка", Material.STONE_BUTTON);
+        putMaterialAlias(names, "рычаг", Material.LEVER);
+        putMaterialAlias(names, "люк", Material.OAK_TRAPDOOR);
+        putMaterialAlias(names, "булыжная стена", Material.COBBLESTONE_WALL);
+        putMaterialAlias(names, "плита", Material.STONE_SLAB);
+        putMaterialAlias(names, "ступени", Material.STONE_STAIRS);
+        putMaterialAlias(names, "факелы", Material.TORCH);
+        putMaterialAlias(names, "верстак", Material.CRAFTING_TABLE);
+        putMaterialAlias(names, "печка", Material.FURNACE);
+        putMaterialAlias(names, "сундуки", Material.CHEST);
         return java.util.Collections.unmodifiableMap(names);
     }
 
