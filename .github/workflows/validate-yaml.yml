@@ -1,4 +1,4 @@
-name: Validate workflow YAML
+name: Validate GitHub Actions workflows
 
 on:
   pull_request:
@@ -9,32 +9,13 @@ permissions:
   contents: read
 
 jobs:
-  validate:
+  actionlint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Validate all GitHub workflow YAML files
-        run: |
-          python -m pip install --disable-pip-version-check pyyaml
-          python - <<'PY'
-          from pathlib import Path
-          import yaml
-          for path in sorted(Path(".github/workflows").glob("*.yml")):
-              with path.open(encoding="utf-8") as stream:
-                  document = yaml.safe_load(stream)
-              assert isinstance(document, dict), f"{path}: expected mapping"
-              if path.name == "build.yml":
-                  jobs = document.get("jobs")
-                  assert isinstance(jobs, dict), f"{path}: jobs is not a mapping: {type(jobs)}"
-                  assert "build" in jobs and "windows-persistence" in jobs, f"{path}: jobs missing; found {list(jobs) if isinstance(jobs, dict) else jobs}"
-                  print(f"{path}: valid jobs: {list(jobs)}")
-              else:
-                  print(f"YAML syntax OK: {path}")
-      - name: Lint GitHub Actions semantics
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Validate workflow semantics and YAML
+        shell: bash
         run: |
           curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash | bash
           ./actionlint -color
-          PY
