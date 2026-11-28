@@ -48,8 +48,9 @@ jobs:
           python3 - <<'PY'
           import base64, gzip, struct
           data = bytearray(struct.pack(">i", 2) + struct.pack(">q", 321))
+          zero = struct.pack(">f", 0.0)
           for count in (448 * 64, 448, 256 * 448, 256, 8 * 256, 8):
-              data.extend(struct.pack(">" + "f" * count, *([0.0] * count)))
+              data.extend(zero * count)
           encoded = base64.b64encode(gzip.compress(bytes(data))).decode("ascii")
           with open("runtime/plugins/Igrok/agent-state.yml", "w", encoding="utf-8") as state:
               state.write("brain:\n  neural:\n    model-v2: \"" + encoded + "\"\n")
