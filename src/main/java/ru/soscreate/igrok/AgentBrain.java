@@ -21,6 +21,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Main autonomous decision loop. Perception and planning run at a low frequency;
@@ -31,6 +33,11 @@ final class AgentBrain {
     private final AgentPersonality personality;
     private final AgentMemory memory;
     private final GoalPlanner planner;
+    private final AtomicBoolean neuralDecisionPending = new AtomicBoolean();
+    private final AtomicReference<LocalMinecraftMind.GameDecision> completedNeuralDecision = new AtomicReference<>();
+    private LocalMinecraftMind.GameDecision activeNeuralDecision;
+    private int neuralDecisionExpiresAtTick;
+    private int nextNeuralDecisionTick;
     private final Map<UUID, Long> lastInteractionReplyAt = new HashMap<>();
     private final Map<UUID, Long> lastAttackReplyAt = new HashMap<>();
     private final Map<UUID, Long> lastAttackPenaltyAt = new HashMap<>();
@@ -255,6 +262,13 @@ final class AgentBrain {
         appendMindContext(context, "НАВЫКИ: ", skillSummary(), 300);
         appendMindContext(context, "МОИ БЛИЖАЙШИЕ ЦЕЛИ И РЕСУРСЫ: ",
                 craftingPlanSummary(), 400);
+        String lessons = lastLesson;
+        if (!learnedFailedRoutes.isEmpty()) {
+            lessons += " Неудачные маршруты, куда не следует слепо возвращаться: "
+                    + String.join("; ", learnedFailedRoutes.subList(
+                            Math.max(0, learnedFailedRoutes.size() - 3), learnedFailedRoutes.size()));
+        }
+        appendMindContext(context, "МОИ УРОКИ ПОСЛЕ ОШИБОК: ", lessons, 360);
 
         if (playerId != null) {
             appendMindContext(context, "ОТНОШЕНИЕ К ИГРОКУ: ", memory.playerSummary(playerId), 180);
@@ -1201,6 +1215,82 @@ final class AgentBrain {
         return false;
     }
 
+    private void requestNeuralDecision() {
+        LocalMinecraftMind mind = plugin.localMind();
+        if (mind == null || !mind.enabled() || tickCounter < nextNeuralDecisionTick
+                || !neuralDecisionPending.compareAndSet(false, true)) return;
+
+        int interval = Math.max(100,
+                plugin.getConfig().getInt("brain.neural-decision-interval-ticks", 200));
+        nextNeuralDecisionTick = tickCounter + interval;
+        // Capture all Bukkit/world data synchronously. The worker receives only text.
+        String context = localMindContext(null, "Выбери следующую самостоятельную цель для выживания.");
+        mind.chooseGameAction(context).whenComplete((decision, error) -> {
+            neuralDecisionPending.set(false);
+            if (error == null && decision != null) completedNeuralDecision.set(decision);
+        });
+    }
+
+    private GoalPlanner.Goal parseNeuralGoal(String value) {
+        if (value == null) return null;
+        return switch (value.trim().toUpperCase(Locale.ROOT)) {
+            case "MINE" -> GoalPlanner.Goal.MINE;
+            case "EXPLORE" -> GoalPlanner.Goal.EXPLORE;
+            case "HUNT" -> GoalPlanner.Goal.HUNT;
+            case "SLEEP" -> GoalPlanner.Goal.SLEEP;
+            case "IDLE" -> GoalPlanner.Goal.IDLE;
+            default -> null;
+        };
+    }
+
+    private void applyNeuralDecision(LocalMinecraftMind.GameDecision decision) {
+        GoalPlanner.Goal selected = parseNeuralGoal(decision.goal());
+        if (selected == null) return;
+        String resource = decision.resource() == null ? "wood"
+                : decision.resource().toLowerCase(Locale.ROOT);
+        if (!java.util.Set.of("wood", "stone", "coal", "iron", "redstone").contains(resource)) {
+            resource = "wood";
+        }
+
+        if (selected == GoalPlanner.Goal.MINE) {
+            if (!miningRequested || !miningMode.equals(resource)) {
+                miningMode = resource;
+                miningRequested = true;
+                minedThisTask = 0;
+                miningTarget = null;
+                miningTicks = 0;
+                resetProspectingForNewOrder();
+                nextSearchTick = 0;
+            }
+            explorationRequested = false;
+            exploreTarget = null;
+        } else {
+            miningRequested = false;
+            miningTarget = null;
+            miningTicks = 0;
+            miningTargetProspecting = false;
+            resetProspectingForNewOrder();
+            nextSearchTick = 0;
+            if (selected == GoalPlanner.Goal.EXPLORE) {
+                if (exploreTarget == null) explorationRequested = true;
+            } else {
+                explorationRequested = false;
+                exploreTarget = null;
+            }
+        }
+
+        goal = selected;
+        state = "Самостоятельная цель выбрана локальной нейросетью: " + selected.name();
+        decisionReason = switch (selected) {
+            case MINE -> "Нейросеть решила добывать " + resource + " с учётом текущих потребностей и запасов.";
+            case EXPLORE -> "Нейросеть решила исследовать местность и искать полезные ресурсы или безопасный маршрут.";
+            case HUNT -> "Нейросеть решила добыть пищу, оценивая голод и имеющиеся запасы.";
+            case SLEEP -> "Нейросеть решила искать кровать и восстановиться ночью.";
+            default -> "Нейросеть решила передохнуть и осмотреться перед следующим действием.";
+        };
+        decisionConfidence = 0.82;
+    }
+
     private void chooseGoal(Player bot) {
         double health = bot.getHealth();
         double maxHealth = bot.getMaxHealth();
@@ -1332,6 +1422,31 @@ final class AgentBrain {
         if (chosen != GoalPlanner.Goal.FLEE && attackRequested && threat != null) {
             chosen = GoalPlanner.Goal.DEFEND;
             decisionReason = "Запрошена защита, а противник обнаружен; риск проверен правилом безопасности.";
+        }
+
+        // The embedded language model is the primary strategic controller for
+        // voluntary play. The small policy network remains a safe fallback when
+        // local inference is unavailable; urgent survival and player orders above
+        // are never overridden by a language-model suggestion.
+        requestNeuralDecision();
+        LocalMinecraftMind.GameDecision incomingNeuralDecision = completedNeuralDecision.getAndSet(null);
+        if (incomingNeuralDecision != null) {
+            activeNeuralDecision = incomingNeuralDecision;
+            neuralDecisionExpiresAtTick = tickCounter + Math.max(400,
+                    plugin.getConfig().getInt("brain.neural-decision-interval-ticks", 200) * 3);
+            plugin.getLogger().info("[IgrokAI] Локальная нейросеть выбрала цель "
+                    + incomingNeuralDecision.goal() + " (ресурс: " + incomingNeuralDecision.resource() + ").");
+        }
+        if (activeNeuralDecision != null && tickCounter <= neuralDecisionExpiresAtTick
+                && !manualOrderActive && followed == null && !attackRequested
+                && chosen != GoalPlanner.Goal.FLEE && chosen != GoalPlanner.Goal.DEFEND) {
+            GoalPlanner.Goal neuralGoal = parseNeuralGoal(activeNeuralDecision.goal());
+            if (neuralGoal != null) {
+                chosen = neuralGoal;
+                applyNeuralDecision(activeNeuralDecision);
+            }
+        } else if (tickCounter > neuralDecisionExpiresAtTick) {
+            activeNeuralDecision = null;
         }
 
         // Construction evolves into new projects only after the first shelter
