@@ -29,8 +29,8 @@ jobs:
         run: gradle clean build
       - name: Verify release version
         run: |
-          grep -q "version: 0.9.74" src/main/resources/plugin.yml
-          grep -q 'version = "0.9.74"' build.gradle
+          grep -q "version: 0.9.75" src/main/resources/plugin.yml
+          grep -q 'version = "0.9.75"' build.gradle
       - name: Upload plugin
         uses: actions/upload-artifact@v4
         with:
