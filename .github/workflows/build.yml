@@ -221,7 +221,8 @@ jobs:
               if ($current -match "Igrok spawned successfully") { $spawned = $true }
               if ($current -match "\[IgrokAI\] SELF_TEST_OK") { $aiReady = $true }
               if ($current -match "\[IgrokAI\] GAME_POLICY_SELF_TEST_OK") { $policyReady = $true }
-              if ($spawned -and $aiReady -and $policyReady) { break }
+              if ($current -match "Локальная нейросеть выбрала цель") { $decisionReady = $true }
+              if ($spawned -and $aiReady -and $policyReady -and $decisionReady) { break }
             }
           }
           $process.Refresh()
