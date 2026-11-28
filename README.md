@@ -1,4 +1,4 @@
-# Igrok 0.9.62
+# Igrok 0.9.63
 
 Paper 1.21.4 server-side player agent (Java 21). Igrok is a lightweight autonomous survival agent built around a fake server-side Player, collision-aware pathfinding with learned obstacle avoidance and jump planning, utility-based goals, associative cognition and compact persistent memory.
 
@@ -134,3 +134,8 @@ Repeated identical dialogue replies are replaced with a distinct non-question re
 - If Igrok dies while building, the plugin saves the current block cursor and world position before replacing the fake player. The builder task is not cancelled; it waits for the respawned player and rebinds its navigator.
 - Automatic respawn first tries the last saved location and searches for safe ground there. If that chunk or position cannot be used, it falls back to the configured world spawn.
 - Builder recovery uses a 60-second wall-clock timeout so low build speeds, chunk loading and server lag do not consume the retry window too quickly.
+
+
+## Компактная нейросеть (0.9.63)
+
+Добавлена встроенная сеть 17-16-8: 424 обучаемых параметра (около 3,3 КБ в формате double). Она обучается во время игры методом обратного распространения ошибки на примерах, которые формирует существующий GoalPlanner. После 40 примеров её оценка влияет на выбор цели с весом 15%; критические правила выживания остаются безусловными. Сеть не управляет Bukkit напрямую: маршруты, добычу, крафт и бой выполняют специализированные алгоритмы. Веса и число примеров сохраняются в agent-state.yml.
