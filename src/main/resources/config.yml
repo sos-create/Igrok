@@ -59,9 +59,10 @@ brain:
     blocks-per-order: 12
     prospecting:
       enabled: true
-      max-tunnels-per-order: 4
-      max-blocks-per-order: 48
-      max-steps-per-tunnel: 12
+      max-tunnels-per-order: 2
+      max-blocks-per-order: 96
+      max-steps-per-tunnel: 48
+      max-blocks-per-tunnel: 96
     # Automatic priorities: survival > iron upgrades > wood/stone/coal > exploration.
 
 autonomy:
