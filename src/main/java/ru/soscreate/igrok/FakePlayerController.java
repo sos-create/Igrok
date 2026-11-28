@@ -118,7 +118,7 @@ final class FakePlayerController {
             // height-incompatible region data there. The client profile itself remains
             // configured for five chunks; the final five-chunk tracker is applied below.
             Player bukkitBot = created.getBukkitEntity();
-            applyPlayerChunkDistances(bukkitBot, 2);
+            applyPlayerChunkDistances(bukkitBot, playerChunkRadius);
             server.getPlayerList().placeNewPlayer(networkConnection, created, cookie);
             created.restoreFakeListener();
             // Move the registered player to its validated destination before expanding
