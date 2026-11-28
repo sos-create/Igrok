@@ -41,9 +41,20 @@ jobs:
           echo "5ee4f542f628a14c644410b08c94ea42e772ef4d29fe92973636b6813d4eaffc  paper-1.21.4-232.jar" | sha256sum -c -
       - name: Boot a clean Paper server with Igrok
         run: |
-          mkdir -p runtime/plugins
+          mkdir -p runtime/plugins/Igrok
           cp paper-1.21.4-232.jar runtime/paper.jar
           cp build/libs/Igrok-*.jar runtime/plugins/Igrok.jar
+          # Seed a valid 0.9.65 legacy policy snapshot so CI verifies migration.
+          python3 - <<'PY'
+          import base64, gzip, struct
+          data = bytearray(struct.pack(">i", 2) + struct.pack(">q", 321))
+          zero = struct.pack(">f", 0.0)
+          for count in (448 * 64, 448, 256 * 448, 256, 8 * 256, 8):
+              data.extend(zero * count)
+          encoded = base64.b64encode(gzip.compress(bytes(data))).decode("ascii")
+          with open("runtime/plugins/Igrok/agent-state.yml", "w", encoding="utf-8") as state:
+              state.write("brain:\n  neural:\n    model-v2: \"" + encoded + "\"\n")
+          PY
           printf 'eula=true\n' > runtime/eula.txt
           cat > runtime/server.properties <<'EOF'
           server-port=25565
@@ -85,6 +96,12 @@ jobs:
             exit 1
           fi
           echo "Standalone neural model verified: $MODEL_SIZE bytes"
+          grep -q "321 обучающих примеров сохранено" server.log
+          echo "Legacy 0.9.65 neural model migration verified"
+          if grep -q "model-v2:" plugins/Igrok/agent-state.yml; then
+            echo "Legacy neural snapshot was not removed after migration"
+            exit 1
+          fi
       - name: Upload Paper runtime log
         if: always()
         uses: actions/upload-artifact@v4
