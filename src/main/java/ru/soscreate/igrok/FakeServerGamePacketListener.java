@@ -20,6 +20,18 @@ final class FakeServerGamePacketListener extends ServerGamePacketListenerImpl {
 
     @Override public void tick() { }
 
+    /**
+     * Rebind the actual Connection listener after PlayerList.placeNewPlayer has
+     * installed its temporary listener. In 1.21.4 the PLAY protocol is registry-
+     * aware, so use the server's RegistryAccess when rebuilding the inbound state.
+     */
+    void rebindPlayListener() {
+        connection.transitionInbound(
+                net.minecraft.network.protocol.game.GameProtocols.SERVERBOUND_TEMPLATE.bind(
+                        net.minecraft.network.RegistryFriendlyByteBuf.decorator(server.registryAccess())),
+                this);
+    }
+
     /** Player death, plugin shutdown and server shutdown can all request disconnect.
      * Retiring the same Paper entity scheduler twice throws Already retired. */
     @Override
