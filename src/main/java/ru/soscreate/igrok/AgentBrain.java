@@ -82,6 +82,7 @@ final class AgentBrain {
     private boolean pausedByPlayer;
     private org.bukkit.entity.Animals foodTarget;
     private int nextHuntAttackTick;
+    private boolean rewardedSleepSession;
     private int nextBuildAttemptTick;
     private int nextIdleLookTick;
     private float idleLookTargetYaw;
@@ -842,7 +843,7 @@ final class AgentBrain {
             survival.deferHunt(tickCounter);
             foodTarget = null;
             goal = GoalPlanner.Goal.IDLE;
-            navigator.stop();
+            if (navigator != null) navigator.stop();
             state = "Пища добыта; возвращаюсь к обычным делам";
             decisionReason = "Охота завершилась успешно. Запомнил, что выбранный способ добычи еды сработал.";
         } else if (goal == GoalPlanner.Goal.DEFEND && threat == killed) {
@@ -850,7 +851,7 @@ final class AgentBrain {
             threat = null;
             attackRequested = false;
             goal = GoalPlanner.Goal.IDLE;
-            navigator.stop();
+            if (navigator != null) navigator.stop();
             state = "Угроза устранена";
             decisionReason = "Защита сработала: противник побеждён, возвращаюсь к самостоятельным делам.";
         }
@@ -1457,6 +1458,7 @@ final class AgentBrain {
 
     private void sleep(Player bot) {
         if (!survival.isNight(bot)) {
+            rewardedSleepSession = false;
             if (bot.isSleeping()) {
                 try { bot.wakeup(false); } catch (IllegalStateException ignored) { }
             }
@@ -1466,6 +1468,10 @@ final class AgentBrain {
             return;
         }
         if (survival.sleepTick(bot, navigator, tickCounter)) {
+            if (bot.isSleeping() && !rewardedSleepSession) {
+                planner.rewardLastDecision(0.18);
+                rewardedSleepSession = true;
+            }
             state = bot.isSleeping() ? "Сплю и восстанавливаю силы" : "Ищу место для сна";
             return;
         }
