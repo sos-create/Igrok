@@ -315,7 +315,7 @@ final class BlockPerception {
                 || name.equals("BEETROOTS") || name.equals("NETHER_WART")
                 || name.equals("COCOA") || name.equals("PUMPKIN_STEM") || name.equals("MELON_STEM")
                 || name.equals("SWEET_BERRY_BUSH") || name.equals("SUGAR_CANE")
-                || name.equals("BAMBOO") || name.equals("CACTUS") || name.equals("SWEET_BERRY_BUSH")
+                || name.equals("BAMBOO") || name.equals("CACTUS")
                 || name.equals("PISTON") || name.equals("STICKY_PISTON") || name.equals("OBSERVER")
                 || name.equals("REPEATER") || name.equals("COMPARATOR") || name.equals("REDSTONE_WIRE")
                 || name.equals("REDSTONE_BLOCK") || name.equals("REDSTONE_TORCH")
