@@ -209,6 +209,53 @@ final class AgentBrain {
         return survival.recipeExplanation(output);
     }
 
+    /**
+     * Build a bounded, main-thread snapshot for the local language model.
+     * No Bukkit object is passed to the background worker.
+     */
+    String localMindContext(UUID playerId, String question) {
+        StringBuilder context = new StringBuilder(6000);
+        Player bot = plugin.controller().bukkitPlayer();
+        context.append(MinecraftKnowledgeBase.contextFor(question)).append("\n");
+        Material mentioned = BlockKnowledge.findMaterialMention(question == null ? "" : question);
+        if (mentioned != null) {
+            context.append(MinecraftKnowledgeBase.materialFacts(mentioned)).append("\n");
+            context.append("Рецепт по данным текущего сервера: ")
+                    .append(recipeExplanation(mentioned)).append("\n");
+        }
+        context.append("МОЁ СОСТОЯНИЕ: ").append(state).append(". Причина текущего решения: ")
+                .append(decisionReason).append("\n");
+        context.append("МОЙ ХАРАКТЕР: ").append(personalityDescription()).append("\n");
+        context.append("МОИ НАВЫКИ И ДОСТУПНЫЕ РЕЦЕПТЫ: ").append(skillSummary()).append("\n");
+        context.append("МОЙ ТЕКУЩИЙ ПЛАН И НЕОБХОДИМЫЕ РЕСУРСЫ: ")
+                .append(craftingPlanSummary()).append("\n");
+        if (bot != null && bot.isOnline()) {
+            context.append("МОЁ НАБЛЮДЕНИЕ ЗА МИРОМ: ").append(worldObservation()).append("\n");
+            context.append("МОЁ ЗДОРОВЬЕ: ").append(String.format(Locale.ROOT, "%.1f", bot.getHealth()))
+                    .append("/").append(String.format(Locale.ROOT, "%.1f", bot.getMaxHealth()))
+                    .append("; голод: ").append(bot.getFoodLevel()).append("/20")
+                    .append("; опыт: ").append(bot.getLevel()).append("\n");
+            context.append("МОЙ ИНВЕНТАРЬ: ");
+            boolean first = true;
+            for (org.bukkit.inventory.ItemStack stack : bot.getInventory().getStorageContents()) {
+                if (stack == null || stack.getType().isAir()) continue;
+                if (!first) context.append(", ");
+                first = false;
+                context.append(BlockPerception.russianName(stack.getType())).append(" x").append(stack.getAmount());
+                if (context.length() > 7800) break;
+            }
+            if (first) context.append("пуст");
+            context.append("\n");
+        }
+        if (playerId != null) {
+            context.append("ОТНОШЕНИЕ К ИГРОКУ: ").append(memory.playerSummary(playerId)).append("\n");
+            context.append("ПОСЛЕДНИЙ РАЗГОВОР: ").append(memory.conversationSummary(playerId, 8)).append("\n");
+            context.append("ЧТО Я ЗАМЕТИЛ В ЕГО ИГРЕ: ").append(memory.learnedBehavior(playerId)).append("\n");
+        }
+        String result = context.toString();
+        return result.length() <= 12_000 ? result : result.substring(0, 12_000);
+    }
+
     String craftingPlanSummary() {
         return survival.craftingPlanSummary(plugin.controller().bukkitPlayer());
     }
