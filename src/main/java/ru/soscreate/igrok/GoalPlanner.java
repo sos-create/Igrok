@@ -259,8 +259,8 @@ final class GoalPlanner {
         // 128-191: hashed inventory vocabulary. All Bukkit Materials can affect the policy.
         for (ItemStack item : storage) {
             if (item == null || item.getType().isAir()) continue;
-            int bucket = 128 + (item.getType().ordinal() & 63);
-            v[bucket] = clamp(v[bucket] + item.getAmount() / 64.0, 0, 1);
+            int bucketIndex = 128 + (item.getType().ordinal() & 63);
+            v[bucketIndex] = clamp(v[bucketIndex] + item.getAmount() / 64.0, 0, 1);
         }
 
         // 192-223: explicit project and progression resources.
