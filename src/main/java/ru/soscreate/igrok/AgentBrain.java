@@ -1453,17 +1453,24 @@ final class AgentBrain {
                         || (goal == GoalPlanner.Goal.HUNT && foodTarget != null
                                 && foodTarget.isValid() && !foodTarget.isDead())
                         || (goal == GoalPlanner.Goal.SLEEP && bot.isSleeping());
-                if (currentTaskIsMakingProgress && neuralGoal != goal && !urgentFood) {
+                boolean urgentRest = chosen == GoalPlanner.Goal.SLEEP && survival.isNight(bot);
+                if (urgentFood) {
+                    // The survival planner has already verified that no food is carried
+                    // and that hunting is due; do not let a casual LLM choice cause starvation.
+                    chosen = GoalPlanner.Goal.HUNT;
+                    applyNeuralDecision(new LocalMinecraftMind.GameDecision("HUNT", "wood"));
+                } else if (urgentRest) {
+                    // Keep the planner's verified night-rest choice when a bed is available.
+                    chosen = GoalPlanner.Goal.SLEEP;
+                } else if (currentTaskIsMakingProgress && neuralGoal != goal) {
                     // A human player does not abandon a working mine/route every few seconds.
-                    // Let the current task finish unless survival requires food immediately.
+                    // Let the current task finish unless survival requires a new task.
                     chosen = goal;
                     decisionReason = "Сохраняю текущую задачу: она приносит результат; нейросеть пересмотрит цель после завершения или остановки прогресса.";
                     decisionConfidence = 0.90;
-                } else if (!urgentFood || neuralGoal == GoalPlanner.Goal.HUNT) {
-                    // Critical hunger without food overrides casual exploration/build plans.
-                    chosen = urgentFood ? GoalPlanner.Goal.HUNT : neuralGoal;
-                    applyNeuralDecision(new LocalMinecraftMind.GameDecision(
-                            chosen.name(), urgentFood ? "wood" : activeNeuralDecision.resource()));
+                } else {
+                    chosen = neuralGoal;
+                    applyNeuralDecision(activeNeuralDecision);
                 }
             }
         } else if (tickCounter > neuralDecisionExpiresAtTick) {
