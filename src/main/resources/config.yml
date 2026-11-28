@@ -75,9 +75,10 @@ autonomy:
   refuse-all-player-orders: false
   # TNT and ignition blocks are hard-banned in code, not configurable.
 
-# Igrok chunk streaming. Keeps nearby terrain available without loading a
-# complete 17x17 square at once.
+# Player-style chunk loading around Igrok through Paper's ServerPlayer tracker.
+# Minimum player view distance is five chunks; configurable up to twelve.
 chunks:
+  player-view-distance: 5
   enabled: false
   view-radius: 8
   active-radius: 1
