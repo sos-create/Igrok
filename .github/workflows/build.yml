@@ -212,7 +212,7 @@ jobs:
             if (Test-Path $log) {
               $current = Get-Content $log -Raw -ErrorAction SilentlyContinue
               if ($current -match "Igrok spawned successfully") { $spawned = $true }
-              if ($current -match "\\[IgrokAI\\] SELF_TEST_OK") { $aiReady = $true }
+              if ($current -match "\[IgrokAI\] SELF_TEST_OK") { $aiReady = $true }
               if ($spawned -and $aiReady) { break }
             }
           }
@@ -228,7 +228,7 @@ jobs:
             if (Test-Path $err) { Get-Content $err }
             throw "Paper spawn or embedded AI self-test did not finish within 240 seconds."
           }
-          if ($output -notmatch "\\[IgrokAI\\] LOCAL_MODEL_READY") {
+          if ($output -notmatch "\[IgrokAI\] LOCAL_MODEL_READY") {
             throw "Embedded native runtime was not reported ready."
           }
           if ($output -match "Error occurred while enabling Igrok|Could not load 'plugins/Igrok.jar'|Failed to parse chunk data|chunk data will be lost") {
