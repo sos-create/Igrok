@@ -85,11 +85,18 @@ final class FakePlayerController {
 
             ClientInformation defaults = ClientInformation.createDefault();
             int playerChunkRadius = configuredPlayerChunkRadius();
+            // PlayerList initially attaches a joining player at the world's default
+            // spawn. Register with a small temporary client radius, then restore the
+            // requested five-chunk profile only after teleporting to Igrok's real spot.
+            ClientInformation registrationClientInfo = new ClientInformation(
+                    defaults.language(), 2, defaults.chatVisibility(), defaults.chatColors(),
+                    defaults.modelCustomisation(), defaults.mainHand(), defaults.textFilteringEnabled(),
+                    defaults.allowsListing(), defaults.particleStatus());
             ClientInformation playerClientInfo = new ClientInformation(
                     defaults.language(), playerChunkRadius, defaults.chatVisibility(), defaults.chatColors(),
                     defaults.modelCustomisation(), defaults.mainHand(), defaults.textFilteringEnabled(),
                     defaults.allowsListing(), defaults.particleStatus());
-            CommonListenerCookie cookie = new CommonListenerCookie(profile, 0, playerClientInfo, false);
+            CommonListenerCookie cookie = new CommonListenerCookie(profile, 0, registrationClientInfo, false);
 
             Connection networkConnection = new Connection(PacketFlow.SERVERBOUND);
             // PlayerList.placeNewPlayer expects an active channel. A bare Connection has
@@ -98,7 +105,7 @@ final class FakePlayerController {
             channel = new EmbeddedChannel(networkConnection);
             // Configure the same five-chunk client view as an ordinary player before
             // registration, because PlayerList immediately creates chunk tickets.
-            created = new IgrokServerPlayer(server, level, profile, networkConnection, playerClientInfo);
+            created = new IgrokServerPlayer(server, level, profile, networkConnection, registrationClientInfo);
             created.setPos(location.getX(), location.getY(), location.getZ());
             created.setYRot(location.getYaw());
             created.setXRot(location.getPitch());
@@ -121,7 +128,10 @@ final class FakePlayerController {
                     java.util.Set.of(), location.getYaw(), location.getPitch(), false)) {
                 throw new IllegalStateException("Paper refused the validated Igrok spawn position");
             }
-            applyPlayerChunkDistances(bukkitBot, configuredPlayerChunkRadius());
+            // Update both the client's requested radius and Paper's per-player
+            // tracking distances after the destination has been installed.
+            created.updateOptions(playerClientInfo);
+            applyPlayerChunkDistances(bukkitBot, playerChunkRadius);
             // Ordinary survival identity: no operator, creative mode, invulnerability or starter kit.
             bukkitBot.setOp(false);
             bukkitBot.setGameMode(GameMode.SURVIVAL);
