@@ -7,15 +7,26 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.network.DisconnectionDetails;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Fake packet listener: no socket exists, so outgoing packets must not accumulate. */
 final class FakeServerGamePacketListener extends ServerGamePacketListenerImpl {
+    private final AtomicBoolean disconnectHandled = new AtomicBoolean();
     FakeServerGamePacketListener(MinecraftServer server, Connection connection, ServerPlayer player,
                                  CommonListenerCookie cookie) {
         super(server, connection, player, cookie);
     }
 
     @Override public void tick() { }
+
+    /** Player death, plugin shutdown and server shutdown can all request disconnect.
+     * Retiring the same Paper entity scheduler twice throws Already retired. */
+    @Override
+    public void onDisconnect(DisconnectionDetails details) {
+        if (!disconnectHandled.compareAndSet(false, true)) return;
+        super.onDisconnect(details);
+    }
 
     @Override
     public void send(Packet<?> packet) { }
