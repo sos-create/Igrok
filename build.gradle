@@ -4,7 +4,7 @@ plugins {
 }
 
 group = "ru.soscreate"
-version = "0.9.75"
+version = "0.9.76"
 
 java {
     toolchain { languageVersion = JavaLanguageVersion.of(21) }
@@ -17,6 +17,7 @@ repositories {
 
 dependencies {
     paperweight.paperDevBundle("1.21.4-R0.1-SNAPSHOT")
+    compileOnly("com.google.code.gson:gson:2.11.0")
 }
 
 tasks {
