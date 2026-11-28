@@ -18,6 +18,20 @@ final class GoalPlanner {
     enum Goal { IDLE, FLEE, DEFEND, FOLLOW, MINE, HUNT, SLEEP, EXPLORE }
 
     private final MiniBrainNetwork neural = new MiniBrainNetwork();
+    private double[] lastFeatures;
+    private Goal lastExecutedGoal = Goal.IDLE;
+
+    /** Called after all survival/autonomy overrides, so feedback matches the action actually run. */
+    void recordExecutedDecision(Goal goal) {
+        if (goal != null && lastFeatures != null) lastExecutedGoal = goal;
+    }
+
+    /** Feed success/failure observed in the world back into the policy network. */
+    void rewardLastDecision(double reward) {
+        if (lastFeatures != null && lastExecutedGoal != null) {
+            neural.learnFromReward(lastFeatures, lastExecutedGoal.ordinal(), reward);
+        }
+    }
     void saveState(org.bukkit.configuration.file.YamlConfiguration data) { neural.saveState(data); }
     void loadState(org.bukkit.configuration.file.YamlConfiguration data) { neural.loadState(data); }
 
