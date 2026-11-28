@@ -1,32 +1,23 @@
-# Igrok 0.9.76
+# Igrok 0.9.77
 
 Paper 1.21.4 server-side player agent (Java 21). Igrok is a lightweight autonomous survival agent built around a fake server-side Player, collision-aware pathfinding with learned obstacle avoidance and jump planning, utility-based goals, associative cognition and compact persistent memory.
 
-### Local Minecraft AI (0.9.76)
+### Embedded local Minecraft AI (0.9.77)
 
-Igrok can use an LLM running on the **same machine as the Paper server** through the local Ollama API. The LLM is used for Minecraft-focused conversation and understanding natural-language requests; it is never called from the server tick or movement loop.
+**No Ollama, Python, model download, or separate AI installation is required.** Put the single `Igrok-0.9.77.jar` into the Paper 1.21.4 `plugins` folder and start the server. On Windows x64 and Linux x64, Igrok automatically extracts the model and matching CPU runtime to `plugins/Igrok/embedded-ai/`, starts the local inference process on `127.0.0.1`, waits for it to become ready, and runs a short self-test. This startup work is asynchronous and does not block the Paper tick thread.
 
-### One-time setup
+The JAR contains:
+- DPP-GPT V2.1 Flash 90M, Q4_K_M, Russian/English/French, 93M parameters and 4096-token context. The quantized weight file is about 76.7 MB.
+- llama.cpp b12835 CPU runtime archives for Windows x64 and Linux x64.
+- Minecraft-focused Russian instructions, a compact reference pack, and the live context assembled from Paper: visible blocks/entities, the bot's inventory and health, server recipes, current goals, skills, personality and remembered conversations.
 
-1. Install Ollama on the server machine: https://ollama.com/download
-2. Download the quantized model once:
-   ```bash
-   ollama pull hf.co/ggml-org/Qwen3.5-4B-GGUF:Q4_K_M
-   ```
-   The Q4_K_M model file is approximately 2.8 GB. Allow additional RAM for inference and the context cache.
-3. Keep Ollama available locally. Igrok attempts to start `ollama serve` automatically if the local API is not already running.
-4. Leave the `local-mind` section in `plugins/Igrok/config.yml` enabled. The default endpoint is `http://127.0.0.1:11434/api/chat`.
+The model is deliberately tiny to keep the complete cross-platform JAR below 200 MB. It is a general multilingual dialogue model, **not a model trained exclusively on Minecraft**. Minecraft specialization comes from the embedded instructions and reference knowledge plus the actual server state/recipe data. It can make mistakes; the existing deterministic brain remains responsible for autonomous survival and decisions, while the language model supplies natural-language dialogue. If the native runtime or model fails to start, the plugin logs the reason and falls back to the built-in dialogue. It does not erase or replace `brain.bin`, `memory.dat`, `skills.yml` or the agent state.
 
-### What the local model does
+Inference runs locally on CPU, uses a configurable small thread count, and listens only on loopback. No cloud AI endpoint is contacted. The first startup extracts the embedded assets once; subsequent starts reuse the verified files.
 
-- Receives a bounded snapshot of the live world observation, current health/food, inventory, personality, skills, current goal, crafting plan, server recipes, and the recent conversation.
-- Gets Minecraft-only instructions and compact reference knowledge for survival, tool tiers, mobs, farms, dimensions, redstone, and construction. Material names and recipes are supplemented from the actual Paper server.
-- Produces a reply or one of the limited intents already supported by Igrok. Explicit actions still pass through existing permissions, autonomy/refusal checks, and the safe builder/navigation systems. The model cannot run console commands or place/break blocks directly.
-- Runs on one background worker with a small bounded queue and request timeout. If Ollama/model is unavailable, the previous algorithmic dialogue remains the fallback and the game loop continues.
+Configure under `local-mind` in `plugins/Igrok/config.yml`. Set `enabled: false` to disable the embedded model and keep the existing algorithmic brain/dialogue.
 
-The Qwen weights are a general multilingual model, **not a Minecraft fine-tune**. Minecraft specialization is provided by the system instructions and retrieval of live Minecraft/server knowledge. This keeps the model replaceable without retraining and avoids falsely claiming that the weights were trained only on Minecraft. No chat or world context is sent to a cloud API by this integration; the configured endpoint is restricted to loopback.
-
-To disable the LLM and use only the built-in brain, set `local-mind.enabled: false`. To prevent the plugin from starting Ollama itself, set `local-mind.auto-start: false`.
+Third-party notices and license texts for the model and llama.cpp are packaged in the JAR under `embedded-ai/licenses/`. The runtime downloads are pinned to checksums in `.github/scripts/download-embedded-ai.py`.
 
 # Autonomous survival loop
 
