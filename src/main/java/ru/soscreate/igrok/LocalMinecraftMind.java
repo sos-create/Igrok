@@ -435,12 +435,12 @@ final class LocalMinecraftMind implements AutoCloseable {
         URI endpoint = completionEndpoint;
         if (!ready || endpoint == null) return null;
 
-        String prompt = "<|im_start|>user\\n[NOTHINK]\\n"
-                + GAME_DIRECTOR_PROMPT + "\\n"
-                + "АКТУАЛЬНОЕ СОСТОЯНИЕ ИГРОКА:\\n"
-                + clean(minecraftContext, 3300) + "\\n"
-                + "Верни ровно объект JSON вида {\\\"goal\\\":\\\"EXPLORE\\\",\\\"resource\\\":\\\"wood\\\"}.\\n"
-                + "<|im_end|>\\n<|im_start|>assistant\\n";
+        String prompt = "<|im_start|>user\n[NOTHINK]\n"
+                + GAME_DIRECTOR_PROMPT + "\n"
+                + "АКТУАЛЬНОЕ СОСТОЯНИЕ ИГРОКА:\n"
+                + clean(minecraftContext, 3300) + "\n"
+                + "Верни ровно объект JSON вида {\\\"goal\\\":\\\"EXPLORE\\\",\\\"resource\\\":\\\"wood\\\"}.\n"
+                + "<|im_end|>\n<|im_start|>assistant\n";
 
         JsonObject payload = new JsonObject();
         payload.addProperty("prompt", prompt);
