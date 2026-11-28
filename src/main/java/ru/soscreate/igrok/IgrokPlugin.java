@@ -445,6 +445,7 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
             memory.observeAction(killer.getUniqueId(), "combat");
             cognition.observeBehavior("combat");
             if (controller != null && controller.isBot(killer) && skills != null) {
+                if (brain != null) brain.onMobKilled(event.getEntity());
                 skills.gain("combat", 3);
                 skills.gain("survival", 1);
                 if (event.getEntity() instanceof Monster) skills.gain("melee_combat", 2);

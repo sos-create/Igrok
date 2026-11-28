@@ -21,7 +21,10 @@ final class MiniBrainNetwork {
     static final int OUTPUTS = GoalPlanner.Goal.values().length;
     static final int FORMAT_VERSION = 5;
     static final long EXPECTED_MODEL_BYTES = 30_780_908L;
-    private static final long TRAINING_WARMUP = 500;
+    // The 0.9.67 migration preserved 321 real training samples. Let that
+    // existing experience contribute immediately while the rule-based teacher
+    // remains dominant and gradually increases neural influence as new outcomes arrive.
+    private static final long TRAINING_WARMUP = 320;
     private static final float LEARNING_RATE = 0.00035f, MAX_WEIGHT = 3.0f;
     private final File modelFile;
     private final float[][] w1 = new float[HIDDEN_1][INPUTS];
@@ -34,6 +37,10 @@ final class MiniBrainNetwork {
     private long lastTrainingMillis;
     private long lastPredictionMillis;
     private double[] cachedPrediction;
+    // One bounded pending outcome sample: feedback is queued instead of silently
+    // discarded when the 15-second back-propagation throttle is active.
+    private double[] pendingRewardInput;
+    private double[] pendingRewardTarget;
 
     MiniBrainNetwork(File modelFile) {
         this.modelFile = modelFile;
@@ -84,9 +91,22 @@ final class MiniBrainNetwork {
                 || target == null || target.length != OUTPUTS) return;
         long now = System.currentTimeMillis();
         // Full back-propagation over the 30 MB network is intentionally throttled.
-        // It is learning policy preferences, not steering movement every tick.
+        // One queued outcome sample may share this interval, never creating an
+        // unbounded training backlog or more frequent training bursts.
         if (now - lastTrainingMillis < 15_000L) return;
         lastTrainingMillis = now;
+
+        trainSample(input, target);
+        if (pendingRewardInput != null && pendingRewardTarget != null) {
+            double[] rewardInput = pendingRewardInput;
+            double[] rewardTarget = pendingRewardTarget;
+            pendingRewardInput = null;
+            pendingRewardTarget = null;
+            trainSample(rewardInput, rewardTarget);
+        }
+    }
+
+    private void trainSample(double[] input, double[] target) {
         float[] x = normalize(input), a = activate(w1, b1, x), b = activate(w2, b2, a);
         float[] output = new float[OUTPUTS], d3 = new float[OUTPUTS];
         float[] d2 = new float[HIDDEN_2], d1 = new float[HIDDEN_1];
@@ -128,10 +148,17 @@ final class MiniBrainNetwork {
     }
 
     synchronized void learnFromReward(double[] input, int action, double reward) {
-        if (input == null || input.length != INPUTS || action < 0 || action >= OUTPUTS) return;
-        double[] current = predict(input), target = current.clone();
+        if (!initialized || input == null || input.length != INPUTS
+                || action < 0 || action >= OUTPUTS) return;
+        double[] current = predict(input);
+        double[] target = current.clone();
         target[action] = clamp(current[action] + clamp(reward, -1.0, 1.0) * 0.30, 0.0, 1.0);
-        learn(input, target);
+
+        // Keep only the most recent real-world outcome until the next permitted
+        // training interval. This makes success/failure feedback reliable while
+        // bounding RAM usage and preserving the existing CPU throttle.
+        pendingRewardInput = input.clone();
+        pendingRewardTarget = target;
     }
 
     private static float[] normalize(double[] input) {
@@ -163,7 +190,15 @@ final class MiniBrainNetwork {
     }
 
     synchronized void saveState(YamlConfiguration ignored) {
-        if (modelFile == null || !initialized || !modelDirty && modelFile.isFile()) return;
+        if (modelFile == null || !initialized) return;
+        // Persist the latest bounded outcome feedback on periodic save/shutdown
+        // even when the regular 15-second training window has not elapsed.
+        if (pendingRewardInput != null && pendingRewardTarget != null) {
+            trainSample(pendingRewardInput, pendingRewardTarget);
+            pendingRewardInput = null;
+            pendingRewardTarget = null;
+        }
+        if (!modelDirty && modelFile.isFile()) return;
         writeModelToDisk();
     }
 

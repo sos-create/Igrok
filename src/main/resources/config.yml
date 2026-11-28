@@ -1,4 +1,4 @@
-# Igrok 0.9.69 configuration
+# Igrok 0.9.70 configuration
 # Optional Mojang account name whose signed player skin Igrok should use.
 # Leave empty to use the standard Steve/Alex fallback skin.
 skin-owner: ""
@@ -12,6 +12,11 @@ life:
     enabled: true
     search-radius: 8
     scan-interval-ticks: 100
+  farming:
+    enabled: true
+    radius: 6
+    # Checks existing nearby farmland/soul sand; never loads extra chunks.
+    scan-interval-ticks: 200
 
 chat:
   enabled: true

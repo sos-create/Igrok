@@ -99,9 +99,31 @@ final class GoalPlanner {
                 : Math.max(0.0, curiosity - 0.72) * 0.45;
         scores.put(Goal.EXPLORE, exploreScore);
 
+        // HUNT and SLEEP are real policy outputs too. Previously the autonomous
+        // planner selected them, but their supervised targets stayed at zero,
+        // teaching the neural policy that these useful survival actions were wrong.
+        boolean carryingFood = hasFoodInInventory(bot);
+        if (bot != null && !carryingFood && bot.getFoodLevel() <= 8) {
+            scores.put(Goal.HUNT, 0.96);
+        } else if (bot != null && !carryingFood && bot.getFoodLevel() <= 12) {
+            scores.put(Goal.HUNT, 0.78);
+        } else {
+            scores.put(Goal.HUNT, 0.0);
+        }
+
+        boolean night = bot != null && bot.getWorld().getTime() >= 12500
+                && bot.getWorld().getTime() <= 23500;
+        if (bot != null && bot.isSleeping()) {
+            scores.put(Goal.SLEEP, 0.98);
+        } else if (night && hasBedInInventory(bot)) {
+            scores.put(Goal.SLEEP, 0.82);
+        } else {
+            scores.put(Goal.SLEEP, 0.0);
+        }
+
         // Keep a valid ongoing plan unless a new option is meaningfully better.
         Goal previous = s.currentGoal() == null ? Goal.IDLE : s.currentGoal();
-        if (previous != Goal.FLEE && scores.containsKey(previous)) {
+        if (previous != Goal.FLEE && scores.getOrDefault(previous, 0.0) > 0.0) {
             scores.put(previous, scores.get(previous) + 0.10);
         }
 
@@ -346,6 +368,23 @@ final class GoalPlanner {
             if (item != null && !item.getType().isAir() && item.getType().isBlock()
                     && item.getType().isSolid()) count += item.getAmount();
         return count;
+    }
+
+    private static boolean hasFoodInInventory(Player bot) {
+        if (bot == null) return false;
+        for (ItemStack item : bot.getInventory().getStorageContents()) {
+            if (item != null && !item.getType().isAir() && isFood(item.getType().name())) return true;
+        }
+        return false;
+    }
+
+    private static boolean hasBedInInventory(Player bot) {
+        if (bot == null) return false;
+        for (ItemStack item : bot.getInventory().getStorageContents()) {
+            if (item != null && !item.getType().isAir()
+                    && item.getType().name().endsWith("_BED")) return true;
+        }
+        return false;
     }
 
     private static boolean isFood(String name) {

@@ -211,8 +211,18 @@ final class SurvivalController {
             nextFurnaceTick = tick + 200;
         }
         if (tick >= nextFarmTick) {
-            harvestNearbyCrops(bot);
-            nextFarmTick = tick + 200;
+            if (plugin.getConfig().getBoolean("life.farming.enabled", true)) {
+                int farmInterval = Math.max(40, plugin.getConfig().getInt(
+                        "life.farming.scan-interval-ticks", 200));
+                int farmRadius = Math.max(2, Math.min(10,
+                        plugin.getConfig().getInt("life.farming.radius", 6)));
+                if (!harvestNearbyCrops(bot, farmRadius)) {
+                    plantNearbyCrops(bot, farmRadius);
+                }
+                nextFarmTick = tick + farmInterval;
+            } else {
+                nextFarmTick = tick + 200;
+            }
         }
         if (tick >= nextTorchTick) {
             placeTorchInDarkArea(bot);
@@ -965,7 +975,7 @@ final class SurvivalController {
                 || name.equals("RAW_COPPER")) keep = 16;
         else if (material == Material.WHEAT || material == Material.WHEAT_SEEDS
                 || material == Material.CARROT || material == Material.POTATO
-                || material == Material.BEETROOT_SEEDS) keep = 16;
+                || material == Material.BEETROOT_SEEDS || material == Material.NETHER_WART) keep = 16;
 
         // Never store ingredients that the active blueprint still needs.
         // A cabin can require more than the generic 32-plank reserve.
@@ -1036,10 +1046,9 @@ final class SurvivalController {
         return true;
     }
 
-    private void harvestNearbyCrops(Player bot) {
+    private boolean harvestNearbyCrops(Player bot, int radius) {
         World world = bot.getWorld();
         Location origin = bot.getLocation();
-        int radius = 6;
         for (int x = origin.getBlockX() - radius; x <= origin.getBlockX() + radius; x++) {
             for (int z = origin.getBlockZ() - radius; z <= origin.getBlockZ() + radius; z++) {
                 if (!world.isChunkLoaded(x >> 4, z >> 4)) continue;
@@ -1063,18 +1072,75 @@ final class SurvivalController {
                     BlockPlaceEvent event = new BlockPlaceEvent(crop, crop.getState(), soil,
                             new ItemStack(seed), bot, true, EquipmentSlot.HAND);
                     Bukkit.getPluginManager().callEvent(event);
-                    if (event.isCancelled() || !event.canBuild()) continue;
-                    BlockData newData = cropType.createBlockData();
-                    if (newData instanceof Ageable replanted) replanted.setAge(0);
-                    crop.setBlockData(newData, false);
-                    consumeOne(bot, seed);
-                    return;
+                    if (!event.isCancelled() && event.canBuild()) {
+                        BlockData newData = cropType.createBlockData();
+                        if (newData instanceof Ageable replanted) replanted.setAge(0);
+                        crop.setBlockData(newData, false);
+                        consumeOne(bot, seed);
+                    }
+                    return true;
                 }
             }
         }
+        return false;
     }
 
-    private Material replantItem(Material crop) {
+    /**
+     * Tends an existing farm without terraforming: only empty crop spaces directly
+     * above farmland or soul sand may be planted, and only with seeds already owned.
+     * One plant per scan keeps the routine bounded and lets normal Minecraft growth run.
+     */
+    private boolean plantNearbyCrops(Player bot, int radius) {
+        World world = bot.getWorld();
+        Location origin = bot.getLocation();
+        for (int x = origin.getBlockX() - radius; x <= origin.getBlockX() + radius; x++) {
+            for (int z = origin.getBlockZ() - radius; z <= origin.getBlockZ() + radius; z++) {
+                if (!world.isChunkLoaded(x >> 4, z >> 4)) continue;
+                for (int y = origin.getBlockY() - 2; y <= origin.getBlockY() + 2; y++) {
+                    if (y <= world.getMinHeight() || y >= world.getMaxHeight() - 1) continue;
+                    Block soil = world.getBlockAt(x, y, z);
+                    Material soilType = soil.getType();
+                    if (soilType != Material.FARMLAND && soilType != Material.SOUL_SAND) continue;
+                    Block crop = soil.getRelative(BlockFace.UP);
+                    if (!crop.getType().isAir()) continue;
+
+                    Material cropType = soilType == Material.SOUL_SAND
+                            ? (count(bot, Material.NETHER_WART) > 0 ? Material.NETHER_WART : null)
+                            : chooseCropToPlant(bot);
+                    if (cropType == null) continue;
+                    Material seed = plantingItem(cropType);
+                    ItemStack seedStack = firstItem(bot, seed);
+                    if (seedStack == null) continue;
+                    Location center = crop.getLocation().add(0.5, 0.5, 0.5);
+                    if (bot.getEyeLocation().distanceSquared(center) > 4.5 * 4.5
+                            || !BlockPerception.canSee(bot.getEyeLocation(), crop, 4.5)) continue;
+
+                    BlockPlaceEvent event = new BlockPlaceEvent(crop, crop.getState(), soil,
+                            seedStack.clone(), bot, true, EquipmentSlot.HAND);
+                    Bukkit.getPluginManager().callEvent(event);
+                    if (event.isCancelled() || !event.canBuild()) continue;
+
+                    BlockData data = cropType.createBlockData();
+                    if (data instanceof Ageable age) age.setAge(0);
+                    crop.setBlockData(data, false);
+                    consumeOne(bot, seed);
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private Material chooseCropToPlant(Player bot) {
+        // Prefer a sustainable seed crop first, then the food plants the bot carries.
+        if (count(bot, Material.WHEAT_SEEDS) > 0) return Material.WHEAT;
+        if (count(bot, Material.CARROT) > 0) return Material.CARROTS;
+        if (count(bot, Material.POTATO) > 0) return Material.POTATOES;
+        if (count(bot, Material.BEETROOT_SEEDS) > 0) return Material.BEETROOTS;
+        return null;
+    }
+
+    private Material plantingItem(Material crop) {
         return switch (crop) {
             case WHEAT -> Material.WHEAT_SEEDS;
             case CARROTS -> Material.CARROT;
@@ -1083,6 +1149,10 @@ final class SurvivalController {
             case NETHER_WART -> Material.NETHER_WART;
             default -> null;
         };
+    }
+
+    private Material replantItem(Material crop) {
+        return plantingItem(crop);
     }
 
     private boolean placeFurnace(Player bot) {
