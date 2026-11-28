@@ -482,6 +482,7 @@ final class AgentBrain {
                 || lastTaskPosition.getWorld() != bot.getWorld()
                 || lastTaskPosition.distanceSquared(bot.getLocation()) >= 1.0;
         if (minedSomething || changedPosition) {
+            planner.rewardLastDecision(0.10);
             if (changedPosition && lastTaskPosition != null
                     && lastTaskPosition.getWorld() == bot.getWorld()
                     && lastTaskPosition.distanceSquared(bot.getLocation()) >= 1.0) {
@@ -501,6 +502,7 @@ final class AgentBrain {
         // No movement and no mined blocks for 8 seconds is a real stall, not a long task.
         if (tickCounter - lastTaskProgressTick < 160) return;
         taskRecoveryAttempts++;
+        planner.rewardLastDecision(-0.30);
         navigator.stop();
         if (goal == GoalPlanner.Goal.IDLE && idleWanderTarget != null) {
             rememberFailedRoute(idleWanderTarget);
@@ -1008,6 +1010,7 @@ final class AgentBrain {
     }
 
     void learnFromDeath(Location deathLocation, String damageCause, String killerType) {
+        planner.rewardLastDecision(-0.80);
         String cause = damageCause == null ? "UNKNOWN" : damageCause.toUpperCase(Locale.ROOT);
         String killer = killerType == null ? "" : killerType.toUpperCase(Locale.ROOT);
         boolean locationWasDangerous = cause.equals("FALL") || cause.equals("LAVA")
@@ -1272,6 +1275,8 @@ final class AgentBrain {
             navigator.stop();
             goal = chosen;
         }
+        planner.recordExecutedDecision(chosen);
+
         if (chosen == GoalPlanner.Goal.EXPLORE && exploreTarget == null && !explorationRequested) {
             explorationRequested = true;
             nextExploreTick = tickCounter + 20 * (18 + (int) (personality.patience() * 25));
