@@ -67,12 +67,14 @@ final class AgentNavigator {
 
     private int pathSearchBudget() {
         int level = skills == null ? 0 : skills.level("navigation");
-        return 450 + Math.min(10, level) * 150;
+        // Keep synchronous A* work predictable. If the bounded search cannot find
+        // a full route, moveTo() falls back to safe local steering and retries later.
+        return 160 + Math.min(80, Math.max(0, level) * 8);
     }
 
     private int pathRadius() {
         int level = skills == null ? 0 : skills.level("navigation");
-        return 20 + Math.min(10, level);
+        return 16 + Math.min(8, Math.max(0, level) / 2);
     }
 
     boolean moveTo(Location destination) {
