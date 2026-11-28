@@ -375,7 +375,7 @@ final class LocalMinecraftMind implements AutoCloseable {
     }
 
     private void startProcess(Path executable, Path model, int port) throws IOException {
-        int threads = clamp(plugin.getConfig().getInt("local-mind.threads", 2), 1, 8);
+        int threads = 1; // Keep the embedded inference process from competing with Paper for CPU time.
         ProcessBuilder builder = new ProcessBuilder(
                 executable.toAbsolutePath().toString(),
                 "--model", model.toAbsolutePath().toString(),
