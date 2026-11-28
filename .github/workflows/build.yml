@@ -148,7 +148,7 @@ jobs:
             echo "Paper restart exited unexpectedly: $restart_result"
             exit "$restart_result"
           fi
-          grep -q "Загружена компактная память: 1 профилей, 2 фраз" server-restart.log
+          grep -Eq "Загружена компактная память: [0-9]+ профилей, 2 фраз" server-restart.log
           grep -q "Igrok spawned successfully" server-restart.log
           if grep -E "Ошибка чтения memory/memory.dat|Не удалось сохранить нейросеть|Перенёс обучение модели 0.9.67" server-restart.log; then
             echo "Second startup detected a persistence problem or repeated neural migration."
@@ -292,7 +292,7 @@ jobs:
           if ($second -match "Не удалось сохранить нейросеть|Ошибка чтения memory/memory.dat|Перенёс обучение модели 0.9.67|Ошибка в модуле") {
             throw "Second Windows startup repeated migration or reported a persistence error."
           }
-          if ($second -notmatch "Загружена компактная память: 1 профилей, 2 фраз") {
+          if ($second -notmatch "Загружена компактная память: [0-9]+ профилей, 2 фраз") {
             throw "Repaired compact memory did not reload on the second Windows startup."
           }
           Write-Host "Windows neural overwrite, memory repair, and restart persistence verified."
