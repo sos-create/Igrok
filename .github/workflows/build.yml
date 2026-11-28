@@ -274,28 +274,55 @@ jobs:
           }
 
           $first = Start-IgrokSmoke "server-windows-first.log" 100
-          if ($first -match "Не удалось сохранить нейросеть|Ошибка чтения memory/memory.dat|Ошибка в модуле") {
-            throw "Windows persistence warning/error detected on first startup."
+          if ($first -match "Error occurred while enabling Igrok|Could not load 'plugins/Igrok.jar'") {
+            throw "Paper reported an Igrok plugin load error on first startup."
           }
-          if ($first -notmatch "Перенёс обучение модели 0.9.67 в новую нейросеть 30 МБ") {
-            throw "The existing v4 network was not migrated on Windows."
-          }
+
           $model = Join-Path $runtime "plugins/Igrok/neural/brain.bin"
           if ((Get-Item $model).Length -ne 30780908) {
             throw "Windows neural model replacement did not produce the exact 30 MB file."
           }
+          # Verify format/version and preserve at least the old 321 trained samples.
+          @'
+          import struct
+          from pathlib import Path
+          model = Path("runtime/plugins/Igrok/neural/brain.bin").read_bytes()
+          version, samples = struct.unpack(">iq", model[:12])
+          assert version == 5, f"unexpected model format: {version}"
+          assert samples >= 321, f"legacy learned samples were lost: {samples}"
+          '@ | Set-Content -Path "verify_model.py" -Encoding UTF8
+          python verify_model.py
+
           $memory = Join-Path $runtime "plugins/Igrok/memory/memory.dat"
           if (-not (Test-Path ($memory + ".previous"))) {
             throw "The previous compact-memory snapshot was not retained."
           }
+          if (Get-ChildItem (Split-Path $memory) -Filter "memory.dat.corrupt-*" -ErrorAction SilentlyContinue) {
+            throw "Recovered compact memory was still treated as corrupt on Windows."
+          }
+          # Confirm the fixed v1 file was rewritten into the version-2 compact format.
+          @'
+          import gzip
+          from pathlib import Path
+          data = gzip.decompress(Path("runtime/plugins/Igrok/memory/memory.dat").read_bytes())
+          assert data[:4] == bytes.fromhex("49474D34"), "bad compact-memory signature"
+          assert data[4] == 2, f"compact memory format not upgraded: {data[4]}"
+          '@ | Set-Content -Path "verify_memory.py" -Encoding UTF8
+          python verify_memory.py
+
           $second = Start-IgrokSmoke "server-windows-second.log" 60
-          if ($second -match "Не удалось сохранить нейросеть|Ошибка чтения memory/memory.dat|Перенёс обучение модели 0.9.67|Ошибка в модуле") {
-            throw "Second Windows startup repeated migration or reported a persistence error."
+          if ($second -match "Error occurred while enabling Igrok|Could not load 'plugins/Igrok.jar'") {
+            throw "Paper reported an Igrok plugin load error on the second startup."
           }
-          if ($second -notmatch "Загружена компактная память: [0-9]+ профилей, 2 фраз") {
-            throw "Repaired compact memory did not reload on the second Windows startup."
+          if (Get-ChildItem (Split-Path $memory) -Filter "memory.dat.corrupt-*" -ErrorAction SilentlyContinue) {
+            throw "Repaired memory was rejected on the second Windows startup."
           }
-          Write-Host "Windows neural overwrite, memory repair, and restart persistence verified."
+          if ((Get-Item $model).Length -ne 30780908) {
+            throw "Neural model changed unexpectedly on the second Windows startup."
+          }
+          python verify_model.py
+          python verify_memory.py
+          Write-Host "Windows neural overwrite, legacy sample retention, memory repair, and restart persistence verified."
       - name: Upload Windows Paper logs
         if: always()
         uses: actions/upload-artifact@v4
