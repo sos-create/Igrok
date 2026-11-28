@@ -117,6 +117,8 @@ final class ChatDialogue implements Listener {
             lastConversationAt.entrySet().removeIf(entry -> now - entry.getValue() > 600_000L);
         }
 
+        // A newly accepted message cancels a reply that is still being generated.
+        localAiRequests.remove(senderId);
         PendingMessage pending = pendingMessages.get(senderId);
         if (pending != null) {
             // In ordinary-chat mode only a lone nearby player may open a session.
