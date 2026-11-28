@@ -336,18 +336,9 @@ final class ChatDialogue implements Listener {
                         sendReply(senderId, fallbackReply);
                         return;
                     }
-                    if ("refuse".equals(answer.intent())) {
-                        sendReply(senderId, answer.reply());
-                        return;
-                    }
-                    double minConfidence = Math.max(0.50,
-                            Math.min(0.99, plugin.getConfig().getDouble("local-mind.minimum-confidence", 0.80)));
-                    if (answer.explicitOrder() && answer.confidence() >= minConfidence
-                            && !"chat".equals(answer.intent())) {
-                        handleAction(recipient, answer.intent(), thought, true, answer.reply());
-                    } else {
-                        sendReply(senderId, answer.reply());
-                    }
+                    // The language model only writes dialogue. Action recognition and
+                    // execution remain in CognitiveNetwork and the existing safety gates.
+                    sendReply(senderId, answer.reply());
                 });
             } catch (IllegalPluginAccessException ignored) {
                 // The server is shutting down.
