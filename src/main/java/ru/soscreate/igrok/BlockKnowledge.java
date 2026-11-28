@@ -135,7 +135,14 @@ final class BlockKnowledge {
         putMaterialAlias(names, "незеритовая броня", Material.NETHERITE_CHESTPLATE);
         putMaterialAlias(names, "железная кираса", Material.IRON_CHESTPLATE);
         putMaterialAlias(names, "алмазная кираса", Material.DIAMOND_CHESTPLATE);
-        putMaterialAlias(names, "железные нагрудник", Material.IRON_CHESTPLATE);
+        putMaterialAlias(names, "железный нагрудник", Material.IRON_CHESTPLATE);
+        putMaterialAlias(names, "нагрудник", Material.IRON_CHESTPLATE);
+        putMaterialAlias(names, "железный шлем", Material.IRON_HELMET);
+        putMaterialAlias(names, "шлем", Material.IRON_HELMET);
+        putMaterialAlias(names, "поножи", Material.IRON_LEGGINGS);
+        putMaterialAlias(names, "железные поножи", Material.IRON_LEGGINGS);
+        putMaterialAlias(names, "ботинки", Material.IRON_BOOTS);
+        putMaterialAlias(names, "железные ботинки", Material.IRON_BOOTS);
         putMaterialAlias(names, "золотой слиток", Material.GOLD_INGOT);
         putMaterialAlias(names, "медный слиток", Material.COPPER_INGOT);
         putMaterialAlias(names, "незеритовый слиток", Material.NETHERITE_INGOT);
