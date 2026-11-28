@@ -47,7 +47,7 @@ jobs:
           with zipfile.ZipFile(sys.argv[1]) as jar:
               names = set(jar.namelist())
           required = {
-              "embedded-ai/model/dpp-gptV2.1-flash-90m-q4_k_m.gguf",
+              "embedded-ai/model/dpp-gptV2.15-pro-260m-Q3_K_M.gguf",
               "embedded-ai/runtime/llama-linux-x64.tar.gz",
               "embedded-ai/runtime/llama-windows-x64.zip",
               "embedded-ai/licenses/THIRD-PARTY-NOTICES.txt",
@@ -238,7 +238,7 @@ jobs:
           with zipfile.ZipFile(jar) as archive:
               names = set(archive.namelist())
               required = {
-                  "embedded-ai/model/dpp-gptV2.1-flash-90m-q4_k_m.gguf",
+                  "embedded-ai/model/dpp-gptV2.15-pro-260m-Q3_K_M.gguf",
                   "embedded-ai/runtime/llama-linux-x64.tar.gz",
                   "embedded-ai/runtime/llama-windows-x64.zip",
                   "embedded-ai/licenses/THIRD-PARTY-NOTICES.txt",
