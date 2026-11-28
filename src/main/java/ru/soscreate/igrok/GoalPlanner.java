@@ -255,7 +255,97 @@ final class GoalPlanner {
         String[] biomeGroups = {"ocean","forest","plains","desert","taiga","swamp","mountain","jungle",
                 "savanna","snow","river","beach","nether","end"};
         for (int i=0;i<biomeGroups.length;i++) v[114+i]=biome.contains(biomeGroups[i])?1:0;
+
+        // 128-191: hashed inventory vocabulary. All Bukkit Materials can affect the policy.
+        for (ItemStack item : storage) {
+            if (item == null || item.getType().isAir()) continue;
+            int bucket = 128 + (item.getType().ordinal() & 63);
+            v[bucket] = clamp(v[bucket] + item.getAmount() / 64.0, 0, 1);
+        }
+
+        // 192-223: explicit project and progression resources.
+        Material[] keyMaterials = {
+                Material.OAK_LOG, Material.SPRUCE_LOG, Material.BIRCH_LOG, Material.JUNGLE_LOG,
+                Material.ACACIA_LOG, Material.DARK_OAK_LOG, Material.MANGROVE_LOG, Material.CHERRY_LOG,
+                Material.OAK_PLANKS, Material.COBBLESTONE, Material.STONE, Material.COAL,
+                Material.CHARCOAL, Material.RAW_IRON, Material.IRON_INGOT, Material.IRON_ORE,
+                Material.DEEPSLATE_IRON_ORE, Material.REDSTONE, Material.REDSTONE_ORE, Material.DIAMOND,
+                Material.DIAMOND_ORE, Material.GOLD_INGOT, Material.RAW_GOLD, Material.COPPER_INGOT,
+                Material.RAW_COPPER, Material.STICK, Material.TORCH, Material.BREAD,
+                Material.COOKED_BEEF, Material.WHEAT, Material.WHEAT_SEEDS, Material.SHIELD
+        };
+        for (int i = 0; i < keyMaterials.length; i++)
+            v[192 + i] = clamp(inventoryCount(bot, keyMaterials[i]) / 32.0, 0, 1);
+
+        // 224-255: equipment, inventory pressure and local world context.
+        v[224] = bestToolTier(bot, "PICKAXE") / 6.0;
+        v[225] = bestToolTier(bot, "AXE") / 6.0;
+        v[226] = bestToolTier(bot, "SWORD") / 6.0;
+        v[227] = java.util.Arrays.stream(bot.getInventory().getArmorContents())
+                .filter(item -> item != null && !item.getType().isAir()).count() / 4.0;
+        v[228] = occupied / (double) Math.max(1, storage.length);
+        v[229] = 1.0 - v[228];
+        v[230] = clamp(countFood(storage) / 32.0, 0, 1);
+        v[231] = clamp(countSolidBlocks(storage) / 64.0, 0, 1);
+        v[232] = clamp(inventoryCount(bot, Material.TORCH) / 32.0, 0, 1);
+        v[233] = table ? 1 : 0; v[234] = furnace ? 1 : 0; v[235] = bed ? 1 : 0;
+        v[236] = bucket ? 1 : 0; v[237] = boat ? 1 : 0; v[238] = rod ? 1 : 0;
+        v[239] = bow ? 1 : 0; v[240] = arrows ? 1 : 0;
+        v[241] = bot.isInWater() ? 1 : 0;
+        v[242] = clamp(bot.getHealth() / Math.max(1.0, bot.getMaxHealth()), 0, 1);
+        v[243] = bot.getFoodLevel() / 20.0;
+        v[244] = clamp((double) bot.getRemainingAir() / Math.max(1, bot.getMaximumAir()), 0, 1);
+        v[245] = time >= 12500 && time <= 23500 ? 1 : 0;
+        v[246] = world.hasStorm() ? 1 : 0;
+        v[247] = world.isThundering() ? 1 : 0;
+        v[248] = world.getEnvironment() == World.Environment.NETHER ? 1 : 0;
+        v[249] = world.getEnvironment() == World.Environment.THE_END ? 1 : 0;
+        v[250] = clamp(bot.getVelocity().setY(0).length() / 0.4, 0, 1);
+        v[251] = clamp(bot.getVelocity().getY() / 0.6, -1, 1);
+        v[252] = bot.getLocation().getBlock().getLightLevel() / 15.0;
+        v[253] = clamp(world.getTemperature(bot.getLocation().getBlockX(), bot.getLocation().getBlockZ()), 0, 1);
+        v[254] = clamp(bot.getNearbyEntities(12, 6, 12).stream()
+                .filter(entity -> entity instanceof org.bukkit.entity.Monster && entity.isValid() && !entity.isDead())
+                .count() / 8.0, 0, 1);
+        v[255] = clamp(bot.getNearbyEntities(12, 6, 12).stream()
+                .filter(entity -> entity instanceof org.bukkit.entity.Animals && entity.isValid() && !entity.isDead())
+                .count() / 8.0, 0, 1);
         return v;
+    }
+
+    private static int inventoryCount(Player bot, Material material) {
+        int count = 0;
+        for (ItemStack item : bot.getInventory().getStorageContents())
+            if (item != null && item.getType() == material) count += item.getAmount();
+        return count;
+    }
+
+    private static int bestToolTier(Player bot, String suffix) {
+        int best = 0;
+        for (ItemStack item : bot.getInventory().getStorageContents()) {
+            if (item == null || !item.getType().name().endsWith("_" + suffix)) continue;
+            String name = item.getType().name();
+            int tier = name.startsWith("NETHERITE_") ? 6 : name.startsWith("DIAMOND_") ? 5
+                    : name.startsWith("IRON_") ? 4 : name.startsWith("STONE_") ? 3
+                    : name.startsWith("GOLDEN_") ? 2 : 1;
+            best = Math.max(best, tier);
+        }
+        return best;
+    }
+
+    private static int countFood(ItemStack[] items) {
+        int count = 0;
+        for (ItemStack item : items)
+            if (item != null && !item.getType().isAir() && isFood(item.getType().name())) count += item.getAmount();
+        return count;
+    }
+
+    private static int countSolidBlocks(ItemStack[] items) {
+        int count = 0;
+        for (ItemStack item : items)
+            if (item != null && !item.getType().isAir() && item.getType().isBlock()
+                    && item.getType().isSolid()) count += item.getAmount();
+        return count;
     }
 
     private static boolean isFood(String name) {
