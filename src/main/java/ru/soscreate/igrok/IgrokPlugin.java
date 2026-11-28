@@ -70,6 +70,11 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
     @Override
     public void onEnable() {
         saveDefaultConfig();
+        getConfig().addDefault("world-height.enabled", true);
+        getConfig().addDefault("world-height.world", "world");
+        getConfig().addDefault("world-height.min-y", -176);
+        getConfig().addDefault("world-height.height", 496);
+        getConfig().addDefault("world-height.logical-height", 384);
         getConfig().addDefault("chunks.enabled", false);
         getConfig().addDefault("chunks.player-view-distance", 5);
         getConfig().addDefault("chunks.view-radius", 8);
@@ -88,8 +93,10 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
             getConfig().set("brain.mining.prospecting.max-steps-per-tunnel", 48);
         if (!getConfig().contains("brain.mining.prospecting.max-blocks-per-tunnel"))
             getConfig().set("brain.mining.prospecting.max-blocks-per-tunnel", 96);
-        // Explicit non-default server-owner settings are preserved.
+        // Apply the existing expanded Overworld bounds at STARTUP, before Paper
+        // constructs chunks from region files.
         saveConfig();
+        new ExpandedWorldHeight(this).register();
         stateFile = new File(getDataFolder(), "agent-state.yml");
         stateData = YamlConfiguration.loadConfiguration(stateFile);
         controller = new FakePlayerController(this);
