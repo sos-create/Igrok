@@ -16,6 +16,7 @@ import java.util.EnumMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.StringJoiner;
 
@@ -99,7 +100,7 @@ final class RecipeKnowledge {
      */
     String knowledgeContext(String question, int maxChars) {
         if (!loaded) return "Реестр рецептов сервера ещё загружается.";
-        int limit = Math.max(300, Math.min(2600, maxChars));
+        int limit = Math.max(300, Math.min(4600, maxChars));
         String q = question == null ? "" : question.toLowerCase(java.util.Locale.ROOT).replace('ё', 'е');
         StringBuilder out = new StringBuilder(limit);
         append(out, "РЕЕСТР РЕЦЕПТОВ: " + registeredRecipeCount + " рецептов сервера, "
@@ -109,6 +110,15 @@ final class RecipeKnowledge {
                 + "коптильня — для еды; камнерез преобразует каменные материалы; кузнечный стол использует "
                 + "шаблон, основу и добавку. Проверяй точную станцию и все ингредиенты до расходования вещей.\n",
                 limit);
+
+        if (contains(q, "все рецепты", "все рецепты", "полный список", "каталог рецептов",
+                "все крафты", "список крафтов", "какие крафты", "какие рецепты")) {
+            append(out, "КАТАЛОГ РЕЗУЛЬТАТОВ РЕЦЕПТОВ, сгруппированный по станции: "
+                    + allRecipeIndex(Math.min(3700, limit - out.length())) + "\\n"
+                    + "Это полный индекс доступных результатов в сжатом виде. Для любого конкретного результата "
+                    + "можно запросить точные ингредиенты, их альтернативы, количество и станцию отдельно.", limit);
+            return out.toString();
+        }
 
         Material focus = BlockKnowledge.findMaterialMention(question);
         if (focus != null && knowsRecipeFor(focus)) {
@@ -121,6 +131,13 @@ final class RecipeKnowledge {
             appendRecipes(out, List.of(Material.PISTON, Material.STICKY_PISTON, Material.REDSTONE_BLOCK,
                     Material.REPEATER, Material.COMPARATOR, Material.OBSERVER, Material.DISPENSER,
                     Material.DROPPER, Material.HOPPER), limit);
+        } else if (contains(q, "кирк", "топор", "лопат", "моты", "инструмент", "добыч")) {
+            appendRecipes(out, List.of(Material.WOODEN_PICKAXE, Material.STONE_PICKAXE,
+                    Material.IRON_PICKAXE, Material.GOLDEN_PICKAXE, Material.DIAMOND_PICKAXE,
+                    Material.NETHERITE_PICKAXE, Material.WOODEN_AXE, Material.STONE_AXE,
+                    Material.IRON_AXE, Material.DIAMOND_AXE, Material.WOODEN_SHOVEL,
+                    Material.IRON_SHOVEL, Material.IRON_HOE, Material.SHEARS,
+                    Material.FISHING_ROD, Material.FLINT_AND_STEEL), limit);
         } else if (contains(q, "брон", "оруж", "меч", "щит", "бой", "экип")) {
             appendRecipes(out, List.of(Material.WOODEN_SWORD, Material.STONE_SWORD, Material.IRON_SWORD,
                     Material.SHIELD, Material.IRON_HELMET, Material.IRON_CHESTPLATE,
@@ -144,6 +161,28 @@ final class RecipeKnowledge {
         append(out, "Если нужного предмета нет в этом кратком списке, запроси его точный рецепт по названию: "
                 + "реестр хранит также альтернативные варианты ингредиентов и рецепты datapack-ов.", limit);
         return out.toString();
+    }
+
+    private String allRecipeIndex(int maxChars) {
+        int budget = Math.max(200, Math.min(3700, maxChars));
+        Map<String, LinkedHashSet<Material>> grouped = new LinkedHashMap<>();
+        for (Recipe recipe : allRecipes) {
+            ItemStack result = recipe.getResult();
+            if (result == null || result.getType().isAir()) continue;
+            grouped.computeIfAbsent(stationFor(recipe), ignored -> new LinkedHashSet<>()).add(result.getType());
+        }
+        StringBuilder index = new StringBuilder(budget);
+        grouped.forEach((station, outputs) -> {
+            if (index.length() >= budget) return;
+            StringJoiner names = new StringJoiner(", ");
+            outputs.stream().map(BlockPerception::russianName).forEach(names::add);
+            append(index, "\\n" + station + ": " + names + ".", budget);
+        });
+        if (index.length() >= budget) {
+            index.setLength(Math.max(0, budget - 18));
+            index.append("... список сокращён");
+        }
+        return index.toString();
     }
 
     private void appendRecipes(StringBuilder out, List<Material> outputs, int limit) {
