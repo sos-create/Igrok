@@ -18,6 +18,20 @@ final class GoalPlanner {
     enum Goal { IDLE, FLEE, DEFEND, FOLLOW, MINE, HUNT, SLEEP, EXPLORE }
 
     private final MiniBrainNetwork neural = new MiniBrainNetwork();
+    private double[] lastFeatures;
+    private Goal lastExecutedGoal = Goal.IDLE;
+
+    /** Called after all survival/autonomy overrides, so feedback matches the action actually run. */
+    void recordExecutedDecision(Goal goal) {
+        if (goal != null && lastFeatures != null) lastExecutedGoal = goal;
+    }
+
+    /** Feed success/failure observed in the world back into the policy network. */
+    void rewardLastDecision(double reward) {
+        if (lastFeatures != null && lastExecutedGoal != null) {
+            neural.learnFromReward(lastFeatures, lastExecutedGoal.ordinal(), reward);
+        }
+    }
     void saveState(org.bukkit.configuration.file.YamlConfiguration data) { neural.saveState(data); }
     void loadState(org.bukkit.configuration.file.YamlConfiguration data) { neural.loadState(data); }
 
@@ -90,7 +104,9 @@ final class GoalPlanner {
         if (neural.isTrained()) {
             for (Goal candidate : Goal.values()) {
                 int index = candidate.ordinal();
-                scores.put(candidate, clamp(teacherScores[index] * 0.85 + learnedScores[index] * 0.15, 0.0, 1.0));
+                double influence = neural.influence();
+                scores.put(candidate, clamp(teacherScores[index] * (1.0 - influence)
+                        + learnedScores[index] * influence, 0.0, 1.0));
             }
         }
         neural.learn(features, teacherScores);
@@ -127,14 +143,31 @@ final class GoalPlanner {
 
     private static double[] features(Situation s) {
         double health = clamp(s.health() / Math.max(1.0, s.maxHealth()), 0.0, 1.0);
+        double lowHealth = 1.0 - health;
         double distance = Double.isFinite(s.threatDistance()) ? Math.max(0.0, s.threatDistance()) : 14.0;
         double danger = s.threatVisible() ? clamp(1.0 - distance / 14.0, 0.0, 1.0) : 0.0;
-        double[] v = new double[17];
+        double bravery = clamp(s.bravery(),0,1), curiosity=clamp(s.curiosity(),0,1);
+        double[] v = new double[MiniBrainNetwork.INPUTS];
         v[0]=health; v[1]=s.threatVisible()?1:0; v[2]=danger;
         v[3]=s.followRequested()?1:0; v[4]=s.miningRequested()?1:0;
         v[5]=s.explorationRequested()?1:0; v[6]=s.attackRequested()?1:0;
-        v[7]=clamp(s.bravery(),0,1); v[8]=clamp(s.curiosity(),0,1);
-        Goal current=s.currentGoal()==null?Goal.IDLE:s.currentGoal(); v[9+current.ordinal()]=1;
+        v[7]=bravery; v[8]=curiosity;
+        Goal current=s.currentGoal()==null?Goal.IDLE:s.currentGoal();
+        for(Goal g:Goal.values()) v[9+g.ordinal()]=(current==g?1:0);
+        for(Goal g:Goal.values()) {
+            double active=current==g?1.0:0.0;
+            int n=g.ordinal();
+            v[17+n]=active*health; v[25+n]=active*danger;
+            v[33+n]=active*curiosity; v[41+n]=active*(s.threatVisible()?1.0:0.0);
+        }
+        v[49]=health*bravery; v[50]=health*curiosity;
+        v[51]=danger*bravery; v[52]=danger*curiosity;
+        v[53]=lowHealth*(s.threatVisible()?1:0); v[54]=lowHealth*danger;
+        v[55]=v[3]*danger; v[56]=v[4]*danger; v[57]=v[5]*danger;
+        v[58]=v[6]*health; v[59]=v[6]*lowHealth;
+        v[60]=v[5]*curiosity; v[61]=v[4]*curiosity;
+        v[62]=v[3]*curiosity;
+        v[63]=(v[3]+v[4]+v[5]+v[6]==0)?1.0:0.0;
         return v;
     }
 
