@@ -61,8 +61,6 @@ final class HouseBuilder {
     private boolean pausedForCombat;
     private int resumeAttempts;
     private long resumeGeneration;
-    private long lastBuilderMessageAtMillis;
-    private String lastBuilderMessageFingerprint = "";
 
     private record ChunkCoordinate(int x, int z) { }
 
@@ -251,7 +249,6 @@ final class HouseBuilder {
             int interval = Math.max(1, plugin.getConfig().getInt("building.block-interval-ticks", 2));
             task = Bukkit.getScheduler().runTaskTimer(plugin, this::runPlacementSafely, 20L, interval);
         }
-        say("Я продолжил строительство с того места, где остановился.");
     }
 
     private void failResume(String reason) {
@@ -497,7 +494,6 @@ final class HouseBuilder {
         plan.clear();
         workStandPosition = null;
         if (navigator != null) navigator.stop();
-        if (announce) say("Остановил строительство. Уже поставленные блоки оставлены на месте.");
     }
 
     private void choosePalette() {
@@ -780,7 +776,9 @@ final class HouseBuilder {
 
     private void stopForSafety(String message) {
         cancel(false);
-        say(message + " Уже поставленные блоки не удалял.");
+        if (message != null && !message.isBlank()) {
+            plugin.getLogger().warning("[Igrok] Construction stopped for safety: " + message);
+        }
     }
 
     private void finish() {
@@ -797,14 +795,6 @@ final class HouseBuilder {
         workStandPosition = null;
         if (navigator != null) navigator.stop();
         plugin.skills().gain("building", 4);
-        String completedName = switch (projectType) {
-            case "watchtower" -> "смотровую башню";
-            case "workshop" -> "мастерскую";
-            case "piston_lab" -> "испытательный стенд с поршневым механизмом";
-            default -> "убежище";
-        };
-        say("Готово! Я построил " + completedName + " из " + placed
-                + " блоков, используя собственные ресурсы. Это новый опыт для моих строительных навыков.");
     }
 
     private Location findSite(Location anchor) {
@@ -1023,31 +1013,4 @@ final class HouseBuilder {
         return Material.matchMaterial(name);
     }
 
-    private void say(String message) {
-        if (message == null || message.isBlank()) return;
-        Player speaker = actor;
-        if (speaker == null || !speaker.isOnline()) speaker = plugin.controller().bukkitPlayer();
-        if (speaker == null || !speaker.isOnline()) return;
-
-        long now = System.currentTimeMillis();
-        String fingerprint = message.trim().toLowerCase(java.util.Locale.ROOT);
-        if (fingerprint.equals(lastBuilderMessageFingerprint)
-                && now - lastBuilderMessageAtMillis < 60_000L) return;
-        if (now - lastBuilderMessageAtMillis < 3_500L) return;
-
-        double radius = Math.max(4.0, plugin.getConfig().getDouble("chat.speech-radius", 20.0));
-        double radiusSquared = radius * radius;
-        boolean delivered = false;
-        for (Player recipient : Bukkit.getOnlinePlayers()) {
-            if (recipient.getUniqueId().equals(speaker.getUniqueId())
-                    || recipient.getWorld() != speaker.getWorld()
-                    || recipient.getLocation().distanceSquared(speaker.getLocation()) > radiusSquared) continue;
-            recipient.sendMessage("§6Igrok§7: §f" + message);
-            delivered = true;
-        }
-        if (delivered) {
-            lastBuilderMessageFingerprint = fingerprint;
-            lastBuilderMessageAtMillis = now;
-        }
-    }
 }

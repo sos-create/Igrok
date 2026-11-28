@@ -1,4 +1,4 @@
-# Igrok 0.9.70
+# Igrok 0.9.71
 
 Paper 1.21.4 server-side player agent (Java 21). Igrok is a lightweight autonomous survival agent built around a fake server-side Player, collision-aware pathfinding with learned obstacle avoidance and jump planning, utility-based goals, associative cognition and compact persistent memory.
 
@@ -26,6 +26,7 @@ Paper 1.21.4 server-side player agent (Java 21). Igrok is a lightweight autonomo
 
 - Strategic choices keep a short novelty history. When several useful options are close, the agent temporarily avoids repeating the same activity and rotates between exploration, resource gathering, crafting and optional projects.
 - The novelty penalty is bounded and cannot override urgent food/safety decisions or a clearly better task.
+- The neural decision cache is keyed by the complete feature snapshot, so a prediction for an earlier location/health/inventory state is never reused for an unrelated state. Reward feedback stores the exact feature snapshot of the selected goal; one back-propagation pass is allowed per 15-second window.
 - Expensive inventory and blueprint scans are reused for up to two seconds. Critical hunger bypasses the cache, and combat/navigation continue on their own faster loop.
 
 ## Decision and cognition
@@ -62,6 +63,7 @@ This is an algorithmic simulation. It does not provide human-level intelligence,
 - When several players are nearby, Igrok does not intrude on their conversation unless directly addressed or already in a conversation with that player.
 - Player requests are expressed in ordinary chat; the bot may accept or refuse them.
 - Igrok does not greet players first, request items, invite anyone to explore or suggest joint activities. He keeps pursuing his own survival, crafting, resource and exploration goals.
+- Routine activity narration is disabled: Igrok does not announce mining progress, travel, combat status, or construction progress/completion in public chat. Direct replies to a player-initiated conversation or interaction remain enabled and are sent only to that player.
 - Conversation begins when a player addresses Igrok or starts ordinary chat with him. Gift pickup can trigger a brief thank-you because the player initiated that interaction.
 - Player gifts are recognized when Igrok actually picks up an item thrown by that player. Gift events, conversations and negative actions change the persistent per-player relationship record.
 - There is no ambient unsolicited speech or invitation scheduler. Social memory and trust still change through player conversations and gifts.
