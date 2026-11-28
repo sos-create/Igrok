@@ -312,10 +312,24 @@ final class MiniBrainNetwork {
         if (network.pendingRewards.size() != MAX_PENDING_REWARDS) return false;
         network.enqueueReward(priorityInput, target, 0.8);
         if (network.pendingRewards.size() != MAX_PENDING_REWARDS) return false;
-        ReplaySample strongest = network.pollHighestPriorityReward();
+        // A malformed experience is ignored instead of contaminating the model.
+        double[] invalid = new double[INPUTS];
+        invalid[3] = Double.NaN;
+        network.enqueueReward(invalid, target, 1.0);
+        if (network.pendingRewards.size() != MAX_PENDING_REWARDS) return false;
+
+        // The bounded replay set must survive the same YAML persistence path used
+        // by agent-state.yml, without forcing a training pass during saving.
+        YamlConfiguration persisted = new YamlConfiguration();
+        network.persistReplay(persisted);
+        MiniBrainNetwork restored = new MiniBrainNetwork(null);
+        restored.restoreReplay(persisted);
+        if (restored.pendingRewards.size() != MAX_PENDING_REWARDS) return false;
+
+        ReplaySample strongest = restored.pollHighestPriorityReward();
         return strongest != null && strongest.priority == 1.0
                 && strongest.input.length == INPUTS && strongest.target.length == OUTPUTS
-                && network.pendingRewards.size() == MAX_PENDING_REWARDS - 1;
+                && restored.pendingRewards.size() == MAX_PENDING_REWARDS - 1;
     }
 
     private static float[] normalize(double[] input) {
