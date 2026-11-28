@@ -1,8 +1,8 @@
 name: Igrok
-version: 0.9.77
+version: 0.9.78
 main: ru.soscreate.igrok.IgrokPlugin
 api-version: '1.21'
-load: POSTWORLD
+load: STARTUP
 authors: [sos-create]
 description: Local Minecraft AI companion with autonomous survival, personality, memory, dialogue, crafting, building, combat and exploration.
 
