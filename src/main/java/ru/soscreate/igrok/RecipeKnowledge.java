@@ -111,10 +111,10 @@ final class RecipeKnowledge {
                 + "шаблон, основу и добавку. Проверяй точную станцию и все ингредиенты до расходования вещей.\n",
                 limit);
 
-        if (contains(q, "все рецепты", "все рецепты", "полный список", "каталог рецептов",
+        if (contains(q, "все рецепты", "список рецептов", "полный список", "каталог рецептов",
                 "все крафты", "список крафтов", "какие крафты", "какие рецепты")) {
             append(out, "КАТАЛОГ РЕЗУЛЬТАТОВ РЕЦЕПТОВ, сгруппированный по станции: "
-                    + allRecipeIndex(Math.min(3700, limit - out.length())) + "\\n"
+                    + allRecipeIndex(Math.min(3700, limit - out.length())) + "\n"
                     + "Это полный индекс доступных результатов в сжатом виде. Для любого конкретного результата "
                     + "можно запросить точные ингредиенты, их альтернативы, количество и станцию отдельно.", limit);
             return out.toString();
@@ -176,7 +176,7 @@ final class RecipeKnowledge {
             if (index.length() >= budget) return;
             StringJoiner names = new StringJoiner(", ");
             outputs.stream().map(BlockPerception::russianName).forEach(names::add);
-            append(index, "\\n" + station + ": " + names + ".", budget);
+            append(index, "\n" + station + ": " + names + ".", budget);
         });
         if (index.length() >= budget) {
             index.setLength(Math.max(0, budget - 18));
