@@ -118,7 +118,7 @@ final class FakePlayerController {
             // height-incompatible region data there. The client profile itself remains
             // configured for five chunks; the final five-chunk tracker is applied below.
             Player bukkitBot = created.getBukkitEntity();
-            applyPlayerChunkDistances(bukkitBot, 2);
+            applyPlayerChunkDistances(bukkitBot, playerChunkRadius);
             server.getPlayerList().placeNewPlayer(networkConnection, created, cookie);
             created.restoreFakeListener();
             // Move the registered player to its validated destination before expanding
@@ -131,6 +131,10 @@ final class FakePlayerController {
             // Update both the client's requested radius and Paper's per-player
             // tracking distances after the destination has been installed.
             created.updateOptions(playerClientInfo);
+            // PlayerList may replace/rebind the Bukkit wrapper while registering the
+            // embedded ServerPlayer. Always apply Paper's per-player tracker settings
+            // through the wrapper obtained after registration.
+            bukkitBot = created.getBukkitEntity();
             applyPlayerChunkDistances(bukkitBot, playerChunkRadius);
             // Ordinary survival identity: no operator, creative mode, invulnerability or starter kit.
             bukkitBot.setOp(false);
