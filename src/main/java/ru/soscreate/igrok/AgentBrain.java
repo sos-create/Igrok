@@ -116,6 +116,14 @@ final class AgentBrain {
     private String lastLesson = "Пока не было смертельных ошибок.";
     private Location failedMiningTarget;
     private int failedMiningTargetUntilTick;
+    // Incremental ore scan state: never read tens of thousands of blocks in one tick.
+    private World miningSearchWorld;
+    private int miningSearchOriginX, miningSearchOriginY, miningSearchOriginZ;
+    private int miningSearchRadius, miningSearchMinY, miningSearchMaxY;
+    private int miningSearchX, miningSearchZ, miningSearchY;
+    private Block miningSearchBest;
+    private double miningSearchBestDistance;
+    private boolean miningSearchPending;
 
     AgentBrain(IgrokPlugin plugin, AgentMemory memory) {
         this.plugin = plugin;
@@ -1766,6 +1774,10 @@ final class AgentBrain {
             } else {
                 miningTarget = findMiningTarget(bot);
                 miningTargetProspecting = false;
+                if (miningTarget == null && miningSearchPending) {
+                    state = "Постепенно проверяю загруженные блоки вокруг себя";
+                    return;
+                }
                 if (miningTarget == null) {
                     miningTarget = findProspectingTarget(bot);
                     miningTargetProspecting = miningTarget != null;
@@ -2100,71 +2112,107 @@ final class AgentBrain {
     private Block findMiningTarget(Player bot) {
         World world = bot.getWorld();
         Location origin = bot.getLocation();
+        if (!miningSearchPending || miningSearchWorld != world
+                || Math.abs(origin.getBlockX() - miningSearchOriginX) > 3
+                || Math.abs(origin.getBlockY() - miningSearchOriginY) > 3
+                || Math.abs(origin.getBlockZ() - miningSearchOriginZ) > 3) {
+            beginMiningSearch(bot);
+        }
+
+        int processed = 0;
+        // Hard per-tick budget. The full scan is spread across many brain pulses.
+        final int budget = Math.max(128, Math.min(768,
+                plugin.getConfig().getInt("brain.mining.scan-block-budget-per-tick", 384)));
+        while (miningSearchX <= miningSearchOriginX + miningSearchRadius && processed < budget) {
+            int dx = miningSearchX - miningSearchOriginX;
+            int dz = miningSearchZ - miningSearchOriginZ;
+            int x = miningSearchX, z = miningSearchZ, y = miningSearchY;
+            miningSearchY++;
+            if (miningSearchY > miningSearchMaxY) {
+                miningSearchY = miningSearchMinY;
+                miningSearchZ++;
+                if (miningSearchZ > miningSearchOriginZ + miningSearchRadius) {
+                    miningSearchZ = miningSearchOriginZ - miningSearchRadius;
+                    miningSearchX++;
+                }
+            }
+            processed++;
+            if ((double) dx * dx + (double) dz * dz > miningSearchBestDistance
+                    && miningSearchBest != null) continue;
+            if ((double) dx * dx + (double) dz * dz
+                    > (miningSearchRadius + 2.0) * (miningSearchRadius + 2.0)) continue;
+            if (!world.isChunkLoaded(x >> 4, z >> 4)) continue;
+            Block block = world.getBlockAt(x, y, z);
+            Material type = block.getType();
+            if (!isWantedResource(type)) continue;
+            if (tickCounter < failedMiningTargetUntilTick && failedMiningTarget != null
+                    && failedMiningTarget.getWorld() == world
+                    && failedMiningTarget.getBlockX() == x
+                    && failedMiningTarget.getBlockY() == y
+                    && failedMiningTarget.getBlockZ() == z) continue;
+            boolean undergroundOre = miningMode.equals("coal")
+                    || miningMode.equals("iron") || miningMode.equals("redstone");
+            if (!undergroundOre && y < miningSearchOriginY - 1) continue;
+            Location center = block.getLocation().add(0.5, 0.5, 0.5);
+            double distance = center.distanceSquared(new Location(world,
+                    miningSearchOriginX + 0.5, miningSearchOriginY + 1.62, miningSearchOriginZ + 0.5));
+            if (distance >= miningSearchBestDistance
+                    || distance > (miningSearchRadius + 2.0) * (miningSearchRadius + 2.0)) continue;
+            if (!BlockPerception.canSee(new Location(world,
+                    miningSearchOriginX + 0.5, miningSearchOriginY + 1.62, miningSearchOriginZ + 0.5),
+                    block, miningSearchRadius + 2.0)) continue;
+            if (miningMode.equals("wood") && !hasNearbyLeaves(block)) continue;
+            miningSearchBest = block;
+            miningSearchBestDistance = distance;
+        }
+
+        if (miningSearchX <= miningSearchOriginX + miningSearchRadius) {
+            miningSearchPending = true;
+            return null;
+        }
+        Block result = miningSearchBest;
+        clearMiningSearch();
+        return result;
+    }
+
+    private void beginMiningSearch(Player bot) {
+        clearMiningSearch();
+        World world = bot.getWorld();
+        Location origin = bot.getLocation();
         int miningSkill = plugin.skills().level("mining");
         int awarenessSkill = plugin.skills().level("awareness");
         int configuredRadius = Math.max(6, Math.min(12,
                 plugin.getConfig().getInt("brain.mining.search-radius", 10)
                         + Math.min(2, miningSkill / 4)));
-        // Ore veins are rarely exposed within an 8-block bubble. Search a wider
-        // area of already-loaded chunks; never force-load chunks just to prospect.
-        int radius = miningMode.equals("coal") || miningMode.equals("iron")
-                || miningMode.equals("redstone")
+        int radius = miningMode.equals("coal") || miningMode.equals("iron") || miningMode.equals("redstone")
                 ? Math.min(20, configuredRadius + 8 + awarenessSkill / 3) : configuredRadius;
-        Block best = null;
-        double bestDistance = Double.POSITIVE_INFINITY;
-        boolean woodMode = miningMode.equals("wood");
-        int minimumToolTier = miningMode.equals("redstone") ? 4
-                : miningMode.equals("iron") ? 3 : 1;
-        if (!woodMode && survivalToolTier(bot, "PICKAXE") < minimumToolTier) return null;
-        // Only scan the vertical band that can still fall inside the actual
-        // visibility/range limit below. Searching 32-56 blocks down could never
-        // produce a valid target and multiplied synchronous block reads.
-        int verticalRange = woodMode ? 8 : radius + 2;
-        int minY = Math.max(world.getMinHeight() + 1, origin.getBlockY() - verticalRange);
-        int maxY = Math.min(world.getMaxHeight() - 2, origin.getBlockY() + verticalRange);
-        Location eye = bot.getEyeLocation();
-        int originX = origin.getBlockX();
-        int originZ = origin.getBlockZ();
-        double maxDistance = radius + 2.0;
-        double maxDistanceSquared = maxDistance * maxDistance;
-        for (int x = originX - radius; x <= originX + radius; x++) {
-            int dx = x - originX;
-            for (int z = originZ - radius; z <= originZ + radius; z++) {
-                int dz = z - originZ;
-                if ((double) dx * dx + (double) dz * dz > maxDistanceSquared) continue;
-                if (!world.isChunkLoaded(x >> 4, z >> 4)) continue;
-                for (int y = minY; y <= maxY; y++) {
-                    Block block = world.getBlockAt(x, y, z);
-                    Material type = block.getType();
-                    if (!isWantedResource(type)) continue;
-                    if (tickCounter < failedMiningTargetUntilTick && failedMiningTarget != null
-                            && failedMiningTarget.getWorld() == world
-                            && failedMiningTarget.getBlockX() == x
-                            && failedMiningTarget.getBlockY() == y
-                            && failedMiningTarget.getBlockZ() == z) continue;
-                    // Surface gathering stays near the bot, but cave ore may be far
-                    // below its feet. Only select ore that is actually exposed and
-                    // visible; the navigator still has to find a walkable route to it.
-                    boolean undergroundOre = miningMode.equals("coal")
-                            || miningMode.equals("iron") || miningMode.equals("redstone");
-                    if (!undergroundOre && block.getY() < origin.getBlockY() - 1) continue;
-                    Location center = block.getLocation().add(0.5, 0.5, 0.5);
-                    double distance = center.distanceSquared(eye);
-                    if (distance >= bestDistance || distance > maxDistanceSquared) continue;
-                    // Prefer resources the bot can actually see and reach. Selecting
-                    // a log hidden behind another trunk made it repeatedly walk to a
-                    // blocked side, discard the target, and select the same log again.
-                    if (!BlockPerception.canSee(eye, block, radius + 2.0)) continue;
-                    if (woodMode && !hasNearbyLeaves(block)) continue;
-                    best = block;
-                    bestDistance = distance;
-                }
-            }
-        }
-        return best;
+        int minimumToolTier = miningMode.equals("redstone") ? 4 : miningMode.equals("iron") ? 3 : 1;
+        if (!miningMode.equals("wood") && survivalToolTier(bot, "PICKAXE") < minimumToolTier) return;
+        miningSearchWorld = world;
+        miningSearchOriginX = origin.getBlockX();
+        miningSearchOriginY = origin.getBlockY();
+        miningSearchOriginZ = origin.getBlockZ();
+        miningSearchRadius = radius;
+        int verticalRange = miningMode.equals("wood") ? 8 : radius + 2;
+        miningSearchMinY = Math.max(world.getMinHeight() + 1, miningSearchOriginY - verticalRange);
+        miningSearchMaxY = Math.min(world.getMaxHeight() - 2, miningSearchOriginY + verticalRange);
+        miningSearchX = miningSearchOriginX - radius;
+        miningSearchZ = miningSearchOriginZ - radius;
+        miningSearchY = miningSearchMinY;
+        miningSearchBest = null;
+        miningSearchBestDistance = Double.POSITIVE_INFINITY;
+        miningSearchPending = true;
     }
 
-    private void miningScanReset() { miningTarget = null; miningTicks = 0; }
+    private void clearMiningSearch() {
+        miningSearchWorld = null;
+        miningSearchBest = null;
+        miningSearchBestDistance = Double.POSITIVE_INFINITY;
+        miningSearchPending = false;
+        miningSearchX = miningSearchZ = miningSearchY = 0;
+    }
+
+    private void miningScanReset() { miningTarget = null; miningTicks = 0; clearMiningSearch(); }
 
     private boolean isWantedResource(Material type) {
         String name = type.name();
