@@ -162,3 +162,144 @@ jobs:
           name: Igrok-Paper-runtime-logs
           path: runtime/server*.log
           if-no-files-found: ignore
+
+  windows-persistence:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.3"
+      - name: Build plugin
+        run: gradle clean build
+      - name: Download Paper and seed 0.9.67 Windows persistence case
+        shell: pwsh
+        run: |
+          $runtime = Join-Path $PWD "runtime"
+          New-Item -ItemType Directory -Force -Path (Join-Path $runtime "plugins/Igrok/neural") | Out-Null
+          New-Item -ItemType Directory -Force -Path (Join-Path $runtime "plugins/Igrok/memory") | Out-Null
+          Invoke-WebRequest -Uri "https://fill-data.papermc.io/v1/objects/5ee4f542f628a14c644410b08c94ea42e772ef4d29fe92973636b6813d4eaffc/paper-1.21.4-232.jar" -OutFile (Join-Path $runtime "paper.jar")
+          Copy-Item (Get-ChildItem "build/libs/Igrok-*.jar" | Select-Object -First 1).FullName (Join-Path $runtime "plugins/Igrok.jar")
+          @'
+          import gzip, struct
+          from pathlib import Path
+          root = Path("runtime/plugins/Igrok")
+          # Exact existing 0.9.67 standalone network format v4, with 321 samples.
+          old = bytearray(struct.pack(">i", 4) + struct.pack(">q", 321))
+          old.extend(bytes(257528 * 4))
+          (root / "neural/brain.bin").write_bytes(old)
+          def vi(value):
+              out = bytearray()
+              value = max(0, value)
+              while value & 0xFFFFFF80:
+                  out.append((value & 0x7f) | 0x80)
+                  value >>= 7
+              out.append(value)
+              return out
+          def vl(value):
+              out = bytearray()
+              value = max(0, value)
+              while value & 0xFFFFFFFFFFFFFF80:
+                  out.append((value & 0x7f) | 0x80)
+                  value >>= 7
+              out.append(value)
+              return out
+          def string(value):
+              data = value.encode("utf-8")
+              return vi(len(data)) + data
+          # Broken v1 compact memory signature: zero-length phrase 1, shifted real rows.
+          memory = bytearray(struct.pack(">I", 0x49474D34) + bytes([1]))
+          memory += vi(2) + string("<UNK>") + string("hello")
+          memory += vi(3) + vi(0) + vi(1) + vi(1) + vi(1) + vi(2)
+          memory += vi(1) + vi(2) + vi(2) + vi(3)
+          memory += vi(0) + vi(1)
+          memory += struct.pack(">QQ", 0, 0) + string("Tester") + bytes([0])
+          memory += vi(1) + vl(1) + vl(0) + bytes([0])
+          memory += vi(0) * 6 + vi(0) * 5 + vi(0) * 25 + bytes([0])
+          memory += vi(2) + bytes([1, 0]) + vl(1) + vi(2)
+          (root / "memory/memory.dat").write_bytes(gzip.compress(bytes(memory)))
+          '@@ | Set-Content -Path "seed_windows.py" -Encoding UTF8
+          python seed_windows.py
+          "eula=true" | Set-Content (Join-Path $runtime "eula.txt") -Encoding ASCII
+          @(
+            "server-port=25565",
+            "server-ip=127.0.0.1",
+            "online-mode=false",
+            "level-name=world",
+            "level-seed=123456789",
+            "level-type=minecraft:normal",
+            "spawn-protection=0",
+            "view-distance=4",
+            "simulation-distance=4",
+            "max-players=4",
+            "motd=Igrok Windows persistence test"
+          ) | Set-Content (Join-Path $runtime "server.properties") -Encoding ASCII
+      - name: Verify Windows replacement and second startup
+        shell: pwsh
+        run: |
+          $runtime = Join-Path $PWD "runtime"
+          function Start-IgrokSmoke([string]$logName, [int]$timeoutSeconds) {
+            $log = Join-Path $runtime $logName
+            $err = Join-Path $runtime ($logName + ".err")
+            Remove-Item $log, $err -Force -ErrorAction SilentlyContinue
+            $process = Start-Process -FilePath "java" -ArgumentList @("-Xms512M", "-Xmx2G", "-jar", "paper.jar", "--nogui") -WorkingDirectory $runtime -RedirectStandardOutput $log -RedirectStandardError $err -PassThru
+            $deadline = (Get-Date).AddSeconds($timeoutSeconds)
+            $spawned = $false
+            while ((Get-Date) -lt $deadline -and -not $process.HasExited) {
+              Start-Sleep -Seconds 1
+              $process.Refresh()
+              if (Test-Path $log) {
+                $current = Get-Content $log -Raw -ErrorAction SilentlyContinue
+                if ($current -match "Igrok spawned successfully") { $spawned = $true; break }
+              }
+            }
+            $process.Refresh()
+            if (-not $process.HasExited) {
+              Stop-Process -Id $process.Id -Force
+              $process.WaitForExit()
+            }
+            if (-not $spawned) {
+              if (Test-Path $log) { Get-Content $log }
+              if (Test-Path $err) { Get-Content $err }
+              throw "Paper did not finish Igrok spawn within $timeoutSeconds seconds."
+            }
+            return (Get-Content $log -Raw)
+          }
+
+          $first = Start-IgrokSmoke "server-windows-first.log" 100
+          if ($first -match "Не удалось сохранить нейросеть|Ошибка чтения memory/memory.dat|Ошибка в модуле") {
+            throw "Windows persistence warning/error detected on first startup."
+          }
+          if ($first -notmatch "Перенёс обучение модели 0.9.67 в новую нейросеть 30 МБ") {
+            throw "The existing v4 network was not migrated on Windows."
+          }
+          $model = Join-Path $runtime "plugins/Igrok/neural/brain.bin"
+          if ((Get-Item $model).Length -ne 30780908) {
+            throw "Windows neural model replacement did not produce the exact 30 MB file."
+          }
+          $memory = Join-Path $runtime "plugins/Igrok/memory/memory.dat"
+          if (-not (Test-Path ($memory + ".previous"))) {
+            throw "The previous compact-memory snapshot was not retained."
+          }
+          $second = Start-IgrokSmoke "server-windows-second.log" 60
+          if ($second -match "Не удалось сохранить нейросеть|Ошибка чтения memory/memory.dat|Перенёс обучение модели 0.9.67|Ошибка в модуле") {
+            throw "Second Windows startup repeated migration or reported a persistence error."
+          }
+          if ($second -notmatch "Загружена компактная память: 1 профилей, 2 фраз") {
+            throw "Repaired compact memory did not reload on the second Windows startup."
+          }
+          Write-Host "Windows neural overwrite, memory repair, and restart persistence verified."
+      - name: Upload Windows Paper logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Igrok-Windows-Paper-logs
+          path: runtime/server-windows-*.log*
+          if-no-files-found: ignore
