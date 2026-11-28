@@ -68,6 +68,8 @@ final class AgentBrain {
     private int nextExploreTick;
     private int tickCounter;
     private Location exploreTarget;
+    private long lastSpeechAtMillis;
+    private String lastSpeechFingerprint = "";
     private String state = "Наблюдаю за миром";
     private String decisionReason = "Пока нет достаточных наблюдений.";
     private double decisionConfidence;
@@ -1008,7 +1010,7 @@ final class AgentBrain {
             survival.setLearnedFoodCaution(true);
             lastLesson = "Погиб от голода: еда и её запас теперь имеют более высокий приоритет.";
         }
-        plugin.getLogger().info("Igrok запомнил ошибку: " + lastLesson);
+        plugin.getLogger().fine("Igrok запомнил ошибку: " + lastLesson);
     }
 
     private void rememberFailedRoute(Location target) {
@@ -1233,7 +1235,7 @@ final class AgentBrain {
         }
 
         if (chosen != goal) {
-            plugin.getLogger().info("[Igrok AI] " + goal + " -> " + chosen
+            plugin.getLogger().fine("[Igrok AI] " + goal + " -> " + chosen
                     + " | " + decisionReason);
             navigator.stop();
             goal = chosen;
@@ -2126,8 +2128,31 @@ final class AgentBrain {
 
 
     private void say(String message) {
+        if (message == null || message.isBlank()) return;
+        long now = System.currentTimeMillis();
+        String fingerprint = message.trim().toLowerCase(Locale.ROOT);
+        // Suppress repeated status lines and rapid-fire chatter from autonomous routines.
+        if (fingerprint.equals(lastSpeechFingerprint) && now - lastSpeechAtMillis < 60_000L) return;
+        if (now - lastSpeechAtMillis < 3_500L) return;
+
+        Player bot = plugin.controller().bukkitPlayer();
+        if (bot == null || !bot.isOnline()) return;
+        double radius = Math.max(4.0, plugin.getConfig().getDouble("chat.speech-radius", 20.0));
+        double radiusSquared = radius * radius;
         String botName = plugin.getConfig().getString("bot-name", "Igrok");
         if (botName == null || botName.isBlank()) botName = "Igrok";
-        Bukkit.broadcastMessage("§6" + botName + "§7: §f" + message);
+        String formatted = "§6" + botName + "§7: §f" + message;
+
+        boolean delivered = false;
+        for (Player recipient : Bukkit.getOnlinePlayers()) {
+            if (recipient.getWorld() != bot.getWorld()
+                    || recipient.getLocation().distanceSquared(bot.getLocation()) > radiusSquared) continue;
+            recipient.sendMessage(formatted);
+            delivered = true;
+        }
+        if (delivered) {
+            lastSpeechFingerprint = fingerprint;
+            lastSpeechAtMillis = now;
+        }
     }
 }
