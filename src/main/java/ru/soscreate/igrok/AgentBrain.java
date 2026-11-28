@@ -87,6 +87,9 @@ final class AgentBrain {
     private int idlePauseUntilTick;
     private Location idleWanderTarget;
     private final List<String> learnedDangerZones = new ArrayList<>();
+    // Failed exploration waypoints are remembered across restarts so random
+    // waypoint selection cannot repeatedly send the bot into the same dead end.
+    private final List<String> learnedFailedRoutes = new ArrayList<>();
     private boolean learnedCombatCaution;
     private boolean learnedFoodCaution;
     private int combatDeaths;
@@ -98,6 +101,7 @@ final class AgentBrain {
     private Location lastTaskPosition;
     private int lastTaskProgressTick;
     private int lastTaskMinedCount;
+    private int lastTaskMiningTicks;
     private int taskRecoveryAttempts;
     private String lastLesson = "Пока не было смертельных ошибок.";
     private Location failedMiningTarget;
@@ -229,6 +233,7 @@ final class AgentBrain {
             data.set("brain.explore-z", exploreTarget.getZ());
         }
         data.set("learning.danger-zones", new ArrayList<>(learnedDangerZones));
+        data.set("learning.failed-routes", new ArrayList<>(learnedFailedRoutes));
         data.set("learning.combat-caution", learnedCombatCaution);
         data.set("learning.food-caution", learnedFoodCaution);
         data.set("learning.combat-deaths", combatDeaths);
@@ -263,6 +268,16 @@ final class AgentBrain {
             } catch (NumberFormatException ignored) { }
         }
         while (learnedDangerZones.size() > 12) learnedDangerZones.remove(0);
+        learnedFailedRoutes.clear();
+        for (String entry : data.getStringList("learning.failed-routes")) {
+            String[] parts = entry.split("\\|", 4);
+            if (parts.length != 4) continue;
+            try {
+                long failedAt = Long.parseLong(parts[3]);
+                if (now - failedAt <= 10L * 60L * 1000L) learnedFailedRoutes.add(entry);
+            } catch (NumberFormatException ignored) { }
+        }
+        while (learnedFailedRoutes.size() > 24) learnedFailedRoutes.remove(0);
         learnedCombatCaution = data.getBoolean("learning.combat-caution", false);
         learnedFoodCaution = data.getBoolean("learning.food-caution", false);
         combatDeaths = Math.max(0, data.getInt("learning.combat-deaths", 0));
@@ -446,15 +461,17 @@ final class AgentBrain {
             lastTaskPosition = bot.getLocation().clone();
             lastTaskProgressTick = tickCounter;
             lastTaskMinedCount = minedThisTask;
+            lastTaskMiningTicks = miningTicks;
             taskRecoveryAttempts = 0;
             return;
         }
         if (goal != GoalPlanner.Goal.MINE && goal != GoalPlanner.Goal.EXPLORE
-                && goal != GoalPlanner.Goal.FOLLOW) return;
+                && goal != GoalPlanner.Goal.FOLLOW
+                && !(goal == GoalPlanner.Goal.IDLE && idleWanderTarget != null)) return;
         if (tickCounter - lastTaskProgressTick < 100) return;
 
         boolean minedSomething = goal == GoalPlanner.Goal.MINE
-                && minedThisTask != lastTaskMinedCount;
+                && (minedThisTask != lastTaskMinedCount || miningTicks > lastTaskMiningTicks);
         boolean changedPosition = lastTaskPosition == null
                 || lastTaskPosition.getWorld() != bot.getWorld()
                 || lastTaskPosition.distanceSquared(bot.getLocation()) >= 1.0;
@@ -468,6 +485,7 @@ final class AgentBrain {
             lastTaskPosition = bot.getLocation().clone();
             lastTaskProgressTick = tickCounter;
             lastTaskMinedCount = minedThisTask;
+            lastTaskMiningTicks = miningTicks;
             taskRecoveryAttempts = 0;
             return;
         }
@@ -478,6 +496,17 @@ final class AgentBrain {
         if (tickCounter - lastTaskProgressTick < 160) return;
         taskRecoveryAttempts++;
         navigator.stop();
+        if (goal == GoalPlanner.Goal.IDLE && idleWanderTarget != null) {
+            rememberFailedRoute(idleWanderTarget);
+            idleWanderTarget = null;
+            nextIdleWanderTick = tickCounter + 80;
+            state = "Прогулка упёрлась в препятствие; запомнил это место и выберу другой путь";
+            decisionReason = "Маршрут не дал продвижения. Исключаю эту точку из ближайших прогулок.";
+            return;
+        }
+        if (goal == GoalPlanner.Goal.EXPLORE && exploreTarget != null) {
+            rememberFailedRoute(exploreTarget);
+        }
         if (goal == GoalPlanner.Goal.MINE) {
             if (miningTarget != null) {
                 failedMiningTarget = miningTarget.getLocation().clone();
@@ -532,6 +561,7 @@ final class AgentBrain {
             }
             state = "Неспешно прогуливаюсь";
             if (!moveTowardSafely(bot, idleWanderTarget, 0.12)) {
+                rememberFailedRoute(idleWanderTarget);
                 idleWanderTarget = null;
                 nextIdleWanderTick = tickCounter + 80;
             }
@@ -597,8 +627,14 @@ final class AgentBrain {
 
                 int y = world.getHighestBlockYAt(x, z) + 1;
                 Location candidate = new Location(world, x + 0.5, y, z + 0.5);
-                if (navigator.canStandAt(candidate) && !isLearnedDanger(candidate)) {
+                if (navigator.canStandAt(candidate) && !isLearnedDanger(candidate)
+                        && !isLearnedFailedRoute(candidate)) {
                     idleWanderTarget = candidate;
+                    lastTaskPosition = bot.getLocation().clone();
+                    lastTaskProgressTick = tickCounter;
+                    lastTaskMinedCount = minedThisTask;
+                    lastTaskMiningTicks = miningTicks;
+                    taskRecoveryAttempts = 0;
                     state = "Решил немного прогуляться";
                 }
             }
@@ -973,6 +1009,47 @@ final class AgentBrain {
             lastLesson = "Погиб от голода: еда и её запас теперь имеют более высокий приоритет.";
         }
         plugin.getLogger().info("Igrok запомнил ошибку: " + lastLesson);
+    }
+
+    private void rememberFailedRoute(Location target) {
+        if (target == null || target.getWorld() == null) return;
+        String world = target.getWorld().getName();
+        int x = target.getBlockX();
+        int z = target.getBlockZ();
+        // Merge nearby failures instead of growing an unbounded list.
+        learnedFailedRoutes.removeIf(entry -> {
+            String[] parts = entry.split("\\|", 4);
+            if (parts.length != 4 || !parts[0].equals(world)) return false;
+            try {
+                int oldX = Integer.parseInt(parts[1]);
+                int oldZ = Integer.parseInt(parts[2]);
+                long dx = (long) oldX - x;
+                long dz = (long) oldZ - z;
+                return dx * dx + dz * dz <= 64L;
+            } catch (NumberFormatException ignored) {
+                return true;
+            }
+        });
+        learnedFailedRoutes.add(world + "|" + x + "|" + z + "|" + System.currentTimeMillis());
+        while (learnedFailedRoutes.size() > 24) learnedFailedRoutes.remove(0);
+    }
+
+    private boolean isLearnedFailedRoute(Location candidate) {
+        if (candidate == null || candidate.getWorld() == null) return false;
+        long now = System.currentTimeMillis();
+        String world = candidate.getWorld().getName();
+        for (String entry : learnedFailedRoutes) {
+            String[] parts = entry.split("\\|", 4);
+            if (parts.length != 4 || !parts[0].equals(world)) continue;
+            try {
+                long failedAt = Long.parseLong(parts[3]);
+                if (now - failedAt > 10L * 60L * 1000L) continue;
+                double dx = candidate.getBlockX() - Integer.parseInt(parts[1]);
+                double dz = candidate.getBlockZ() - Integer.parseInt(parts[2]);
+                if (dx * dx + dz * dz <= 12.0 * 12.0) return true;
+            } catch (NumberFormatException ignored) { }
+        }
+        return false;
     }
 
     private boolean isLearnedDanger(Location candidate) {
@@ -1845,7 +1922,8 @@ final class AgentBrain {
                 }
                 int y = groundY + 1;
                 Location candidate = new Location(bot.getWorld(), x + 0.5, y, z + 0.5);
-                if (navigator.canStandAt(candidate) && !isLearnedDanger(candidate)) {
+                if (navigator.canStandAt(candidate) && !isLearnedDanger(candidate)
+                        && !isLearnedFailedRoute(candidate)) {
                     exploreTarget = candidate;
                     break;
                 }
@@ -1868,6 +1946,7 @@ final class AgentBrain {
         boolean canSprint = travelDistance > 9.0 && bot.getFoodLevel() >= 14
                 && bot.getHealth() >= bot.getMaxHealth() * 0.65;
         if (!navigator.moveTo(exploreTarget, canSprint)) {
+            rememberFailedRoute(exploreTarget);
             exploreTarget = null;
             explorationRequested = false;
             manualOrderActive = false;
