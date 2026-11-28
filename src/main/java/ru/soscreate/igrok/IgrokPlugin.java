@@ -102,6 +102,10 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         // Apply the existing expanded Overworld bounds at STARTUP, before Paper
         // constructs chunks from region files.
         saveConfig();
+        if (!spawnSurfacePolicySelfTest()) {
+            throw new IllegalStateException("Igrok spawn-surface policy self-test failed");
+        }
+        getLogger().info("[IgrokAI] SPAWN_SURFACE_POLICY_SELF_TEST_OK");
         new ExpandedWorldHeight(this).register();
         stateFile = new File(getDataFolder(), "agent-state.yml");
         stateData = YamlConfiguration.loadConfiguration(stateFile);
@@ -361,9 +365,15 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
                 }
                 Location safe = findSafeSpawn(target);
                 if (safe == null) {
-                    getLogger().warning("No safe natural surface was found within 8 blocks of the official world spawn "
+                    org.bukkit.block.Block centerSurface = world.getHighestBlockAt(
+                            target.getBlockX(), target.getBlockZ(), HeightMap.MOTION_BLOCKING_NO_LEAVES);
+                    getLogger().warning("No safe surface was found within the 32-block search radius of world spawn "
                             + world.getName() + " at " + target.getBlockX() + ", " + target.getBlockZ()
-                            + ". Igrok will keep retrying this world-spawn area; it will not spawn underground or beside a player.");
+                            + " (spawnY=" + target.getBlockY() + ", topY=" + centerSurface.getY()
+                            + ", topBlock=" + centerSurface.getType().name()
+                            + ", solid=" + centerSurface.getType().isSolid()
+                            + ", occluding=" + centerSurface.getType().isOccluding() + "). "
+                            + "Igrok will retry; no blocks were changed.");
                     nextRespawnAttemptAtMillis = System.currentTimeMillis() + 10_000L;
                     scheduleInitialSpawnRetry("no safe surface was found near the official world spawn");
                     return;
@@ -434,22 +444,32 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         spawn.setX(spawn.getBlockX() + 0.5);
         spawn.setZ(spawn.getBlockZ() + 0.5);
         getLogger().info("Igrok will use the official world respawn point: " + world.getName()
-                + " " + spawn.getBlockX() + " " + spawn.getBlockZ() + ".");
+                + " " + spawn.getBlockX() + " " + spawn.getBlockY() + " " + spawn.getBlockZ() + ".");
         loadSpawnChunk(spawn);
         return true;
     }
 
     /**
-     * Finds the actual outdoor surface at the world-respawn X/Z first. It uses
-     * MOTION_BLOCKING_NO_LEAVES and checks only the top surface; it never accepts
-     * a cave floor, tree canopy, water column, fence, slab or partial block as spawn.
+     * Finds a safe outdoor surface at the official world-spawn column first.
+     * Some real servers use glass or other full solid blocks for their spawn
+     * platform, so support must be solid, not necessarily light-blocking.
+     * Only already-loaded chunks are inspected; no extra terrain is generated.
      */
     private Location findSafeSpawn(Location origin) {
         if (origin == null || origin.getWorld() == null) return null;
         World world = origin.getWorld();
         int baseX = origin.getBlockX();
         int baseZ = origin.getBlockZ();
-        for (int radius = 0; radius <= 8; radius++) {
+
+        // Bukkit's configured spawn Y is the most reliable choice when an owner
+        // has deliberately placed the world spawn on a constructed platform.
+        Location configured = new Location(world, baseX + 0.5, origin.getY(), baseZ + 0.5,
+                origin.getYaw(), origin.getPitch());
+        if (isSafeSpawn(configured)) return configured;
+
+        // Search outward in deterministic rings; the larger radius handles
+        // spawn platforms, protected areas and terrain edited around world spawn.
+        for (int radius = 0; radius <= 32; radius++) {
             for (int dx = -radius; dx <= radius; dx++) {
                 for (int dz = -radius; dz <= radius; dz++) {
                     if (Math.max(Math.abs(dx), Math.abs(dz)) != radius) continue;
@@ -458,8 +478,7 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
                     if (!world.isChunkLoaded(x >> 4, z >> 4)) continue;
                     org.bukkit.block.Block surface = world.getHighestBlockAt(
                             x, z, HeightMap.MOTION_BLOCKING_NO_LEAVES);
-                    int feetY = surface.getY() + 1;
-                    Location candidate = new Location(world, x + 0.5, feetY, z + 0.5,
+                    Location candidate = new Location(world, x + 0.5, surface.getY() + 1, z + 0.5,
                             origin.getYaw(), origin.getPitch());
                     if (isSafeSpawn(candidate)) return candidate;
                 }
@@ -480,20 +499,40 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         org.bukkit.block.Block feet = world.getBlockAt(x, y, z);
         org.bukkit.block.Block head = world.getBlockAt(x, y + 1, z);
         org.bukkit.block.Block floor = world.getBlockAt(x, y - 1, z);
-        String floorName = floor.getType().name();
-        boolean naturalFullBlock = floor.getType().isOccluding()
-                && !floorName.endsWith("_LEAVES")
-                && !floorName.endsWith("_LOG") && !floorName.endsWith("_WOOD")
-                && !floorName.endsWith("_STEM") && !floorName.endsWith("_HYPHAE")
-                && !floorName.endsWith("_FENCE") && !floorName.endsWith("_WALL")
-                && !floorName.endsWith("_STAIRS") && !floorName.endsWith("_SLAB")
-                && !floorName.endsWith("_TRAPDOOR") && !floorName.endsWith("_DOOR");
         return feet.isPassable() && head.isPassable() && !feet.isLiquid()
                 && !head.isLiquid() && !isHazardBlock(feet.getType()) && !isHazardBlock(head.getType())
-                && naturalFullBlock && !floor.isLiquid() && !isHazardBlock(floor.getType());
+                && isSafeSpawnSupport(floor.getType());
     }
 
-    private boolean isHazardBlock(org.bukkit.Material material) {
+    private static boolean isSafeSpawnSupport(Material material) {
+        if (material == null || material.isAir() || material.isLiquid()
+                || !material.isSolid() || isHazardBlock(material)) return false;
+        String name = material.name();
+        return !name.endsWith("_LEAVES")
+                && !name.endsWith("_LOG") && !name.endsWith("_WOOD")
+                && !name.endsWith("_STEM") && !name.endsWith("_HYPHAE")
+                && !name.endsWith("_FENCE") && !name.endsWith("_WALL")
+                && !name.endsWith("_STAIRS") && !name.endsWith("_SLAB")
+                && !name.endsWith("_TRAPDOOR") && !name.endsWith("_DOOR")
+                && !name.endsWith("_PANE") && !name.endsWith("_BARS");
+    }
+
+    private static boolean spawnSurfacePolicySelfTest() {
+        return isSafeSpawnSupport(Material.GRASS_BLOCK)
+                && isSafeSpawnSupport(Material.STONE)
+                && isSafeSpawnSupport(Material.GLASS)
+                && isSafeSpawnSupport(Material.BLACK_STAINED_GLASS)
+                && !isSafeSpawnSupport(Material.AIR)
+                && !isSafeSpawnSupport(Material.WATER)
+                && !isSafeSpawnSupport(Material.LAVA)
+                && !isSafeSpawnSupport(Material.MAGMA_BLOCK)
+                && !isSafeSpawnSupport(Material.OAK_LEAVES)
+                && !isSafeSpawnSupport(Material.OAK_SLAB)
+                && !isSafeSpawnSupport(Material.COBBLESTONE_WALL)
+                && !isSafeSpawnSupport(Material.IRON_BARS);
+    }
+
+    private static boolean isHazardBlock(Material material) {
         return switch (material) {
             case FIRE, SOUL_FIRE, MAGMA_BLOCK, CACTUS, CAMPFIRE, SOUL_CAMPFIRE,
                     WITHER_ROSE, SWEET_BERRY_BUSH, POWDER_SNOW, POINTED_DRIPSTONE -> true;
