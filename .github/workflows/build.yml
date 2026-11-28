@@ -36,8 +36,8 @@ jobs:
       - name: Verify version, size and embedded resources
         shell: bash
         run: |
-          grep -Fq "version: 0.9.81" src/main/resources/plugin.yml
-          grep -Fq 'version = "0.9.81"' build.gradle
+          grep -Fq "version: 0.9.82" src/main/resources/plugin.yml
+          grep -Fq 'version = "0.9.82"' build.gradle
           JAR="$(find build/libs -maxdepth 1 -name 'Igrok-*.jar' -print -quit)"
           test -n "$JAR"
           SIZE="$(stat -c%s "$JAR")"
@@ -110,6 +110,7 @@ jobs:
           grep -q "Локальная Minecraft-нейросеть готова" server.log
           grep -q "Локальная Minecraft-нейросеть прошла проверку ответа" server.log
           grep -Fq "[IgrokAI] GAME_POLICY_SELF_TEST_OK" server.log
+          grep -Fq "[IgrokAI] LEARNING_REPLAY_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] GAME_DECISION_SELECTED" server.log
           python3 - <<'PY'
           import re
@@ -169,13 +170,13 @@ jobs:
       - name: Verify version, size and embedded resources
         shell: pwsh
         run: |
-          if ((Get-Item "build/libs/Igrok-0.9.81.jar").Length -ge 209715200) {
+          if ((Get-Item "build/libs/Igrok-0.9.82.jar").Length -ge 209715200) {
             throw "Igrok JAR exceeds the 200 MiB limit."
           }
           @'
           import zipfile
           from pathlib import Path
-          jar = Path("build/libs/Igrok-0.9.81.jar")
+          jar = Path("build/libs/Igrok-0.9.82.jar")
           with zipfile.ZipFile(jar) as archive:
               names = set(archive.namelist())
               corrupt = archive.testzip()
@@ -197,7 +198,7 @@ jobs:
           $runtime = Join-Path $PWD "runtime"
           New-Item -ItemType Directory -Force -Path (Join-Path $runtime "plugins") | Out-Null
           Invoke-WebRequest -Uri "https://fill-data.papermc.io/v1/objects/5ee4f542f628a14c644410b08c94ea42e772ef4d29fe92973636b6813d4eaffc/paper-1.21.4-232.jar" -OutFile (Join-Path $runtime "paper.jar")
-          Copy-Item "build/libs/Igrok-0.9.81.jar" (Join-Path $runtime "plugins/Igrok.jar")
+          Copy-Item "build/libs/Igrok-0.9.82.jar" (Join-Path $runtime "plugins/Igrok.jar")
           "eula=true" | Set-Content (Join-Path $runtime "eula.txt") -Encoding ASCII
           @(
             "server-port=25565",
@@ -224,6 +225,7 @@ jobs:
           $aiReady = $false
           $policyReady = $false
           $decisionReady = $false
+          $learningReady = $false
           $surfaceReady = $false
           while ((Get-Date) -lt $deadline -and -not $process.HasExited) {
             Start-Sleep -Seconds 1
@@ -234,12 +236,13 @@ jobs:
               if ($current -match "\[IgrokAI\] SELF_TEST_OK") { $aiReady = $true }
               if ($current -match "\[IgrokAI\] GAME_POLICY_SELF_TEST_OK") { $policyReady = $true }
               if ($current -match "GAME_DECISION_SELECTED") { $decisionReady = $true }
+              if ($current -match "LEARNING_REPLAY_SELF_TEST_OK") { $learningReady = $true }
               if ($current -match 'SPAWN_SURFACE_OK offset=(-?\d+),(-?\d+) support=([A-Z_]+)') {
                 $dx = [Math]::Abs([int]$Matches[1])
                 $dz = [Math]::Abs([int]$Matches[2])
                 if ([Math]::Max($dx, $dz) -le 8) { $surfaceReady = $true }
               }
-              if ($spawned -and $aiReady -and $policyReady -and $decisionReady -and $surfaceReady) { break }
+              if ($spawned -and $aiReady -and $policyReady -and $decisionReady -and $learningReady -and $surfaceReady) { break }
             }
           }
           $process.Refresh()
@@ -252,7 +255,7 @@ jobs:
           if ($output -notmatch "Paper startup is complete; scheduling Igrok spawn after world initialization") {
             throw "Igrok did not wait for the completed server startup event before spawning."
           }
-          if (-not $spawned -or -not $aiReady -or -not $policyReady -or -not $decisionReady -or -not $surfaceReady) {
+          if (-not $spawned -or -not $aiReady -or -not $policyReady -or -not $decisionReady -or -not $learningReady -or -not $surfaceReady) {
             Write-Host $output
             if (Test-Path $err) { Get-Content $err }
             throw "Paper spawn, safe world-spawn surface, embedded AI self-test, or neural gameplay decision did not finish within 240 seconds."
