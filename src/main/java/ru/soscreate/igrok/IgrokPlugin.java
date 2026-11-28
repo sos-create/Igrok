@@ -471,7 +471,7 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         // The custom-height world can contain stale/incorrect heightmaps after
         // extending its minimum Y. Never trust a heightmap result below the
         // official spawn's vertical band: that was the cause of Y=-49 spawns.
-        int minSurfaceY = Math.max(world.getMinHeight() + 1, origin.getBlockY() - 4);
+        int minSurfaceY = Math.max(world.getMinHeight() + 1, origin.getBlockY() - 24);
         int maxSurfaceY = Math.min(world.getMaxHeight() - 3, origin.getBlockY() + 96);
 
         // Prefer the exact world-spawn column, scanning real blocks rather than
