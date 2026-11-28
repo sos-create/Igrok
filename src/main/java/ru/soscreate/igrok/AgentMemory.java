@@ -413,6 +413,10 @@ final class AgentMemory {
         }
 
         try {
+            if (file.isFile()) {
+                File backup = new File(folder, "memory.dat.previous");
+                Files.copy(file.toPath(), backup.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            }
             replaceFileWithWindowsFallback(temporary, file);
             dirty = false;
         } catch (IOException error) {
