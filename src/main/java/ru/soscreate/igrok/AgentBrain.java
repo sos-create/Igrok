@@ -36,6 +36,7 @@ final class AgentBrain {
     private final AtomicBoolean neuralDecisionPending = new AtomicBoolean();
     private final AtomicReference<LocalMinecraftMind.GameDecision> completedNeuralDecision = new AtomicReference<>();
     private LocalMinecraftMind.GameDecision activeNeuralDecision;
+    private String lastLoggedNeuralDecision = "";
     private int neuralDecisionExpiresAtTick;
     private int nextNeuralDecisionTick;
     private final Map<UUID, Long> lastInteractionReplyAt = new HashMap<>();
@@ -1436,8 +1437,15 @@ final class AgentBrain {
             activeNeuralDecision = incomingNeuralDecision;
             neuralDecisionExpiresAtTick = tickCounter + Math.max(400,
                     plugin.getConfig().getInt("brain.neural-decision-interval-ticks", 200) * 3);
-            plugin.getLogger().info("[IgrokAI] Локальная нейросеть выбрала цель "
-                    + incomingNeuralDecision.goal() + " (ресурс: " + incomingNeuralDecision.resource() + ").");
+            String selectedDecision = incomingNeuralDecision.goal().toUpperCase(Locale.ROOT)
+                    + ":" + incomingNeuralDecision.resource().toLowerCase(Locale.ROOT);
+            if (!selectedDecision.equals(lastLoggedNeuralDecision)) {
+                lastLoggedNeuralDecision = selectedDecision;
+                plugin.getLogger().info("[IgrokAI] GAME_DECISION_SELECTED goal="
+                        + incomingNeuralDecision.goal().toUpperCase(Locale.ROOT)
+                        + " resource=" + incomingNeuralDecision.resource().toLowerCase(Locale.ROOT)
+                        + " (Локальная нейросеть выбрала самостоятельную цель).");
+            }
         }
         if (activeNeuralDecision != null && tickCounter <= neuralDecisionExpiresAtTick
                 && !manualOrderActive && followed == null && !attackRequested
