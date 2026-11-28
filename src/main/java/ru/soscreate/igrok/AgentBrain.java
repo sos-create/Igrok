@@ -1254,6 +1254,7 @@ final class AgentBrain {
 
         if (selected == GoalPlanner.Goal.MINE) {
             if (!miningRequested || !miningMode.equals(resource)) {
+                navigator.stop();
                 miningMode = resource;
                 miningRequested = true;
                 minedThisTask = 0;
@@ -1279,7 +1280,6 @@ final class AgentBrain {
             }
         }
 
-        goal = selected;
         state = "Самостоятельная цель выбрана локальной нейросетью: " + selected.name();
         decisionReason = switch (selected) {
             case MINE -> "Нейросеть решила добывать " + resource + " с учётом текущих потребностей и запасов.";
