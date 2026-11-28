@@ -22,6 +22,7 @@ import org.bukkit.event.entity.EntityBreedEvent;
 import org.bukkit.event.inventory.FurnaceExtractEvent;
 import org.bukkit.event.player.PlayerFishEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
+import org.bukkit.event.player.PlayerDropItemEvent;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitTask;
 
@@ -550,6 +551,15 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         }
     }
 
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onBotDropItem(PlayerDropItemEvent event) {
+        if (controller != null && controller.isBot(event.getPlayer())) {
+            // Igrok has no casual toss behavior yet. Protect every item until a
+            // deliberate, validated disposal action is implemented.
+            event.setCancelled(true);
+        }
+    }
 
     @EventHandler
     public void onBotDeath(PlayerDeathEvent event) {
