@@ -461,21 +461,14 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         int baseX = origin.getBlockX();
         int baseZ = origin.getBlockZ();
 
-        // Bukkit's configured spawn Y is the most reliable choice when an owner
-        // has deliberately placed the world spawn on a constructed platform.
-        Location configured = new Location(world, baseX + 0.5, origin.getY(), baseZ + 0.5,
-                origin.getYaw(), origin.getPitch());
-        if (world.isChunkLoaded(baseX >> 4, baseZ >> 4)) {
-            int surfaceY = world.getHighestBlockAt(
-                    baseX, baseZ, HeightMap.MOTION_BLOCKING_NO_LEAVES).getY() + 1;
-            // Do not accept a configured Y deep below the actual top surface.
-            if (configured.getBlockY() >= surfaceY
-                    && configured.getBlockY() <= surfaceY + 2
-                    && isSafeSpawn(configured)) return configured;
-        }
+        // The custom-height world can contain stale/incorrect heightmaps after
+        // extending its minimum Y. Never trust a heightmap result below the
+        // official spawn's vertical band: that was the cause of Y=-49 spawns.
+        int minSurfaceY = Math.max(world.getMinHeight() + 1, origin.getBlockY() - 4);
+        int maxSurfaceY = Math.min(world.getMaxHeight() - 3, origin.getBlockY() + 96);
 
-        // Search outward in deterministic rings; the larger radius handles
-        // spawn platforms, protected areas and terrain edited around world spawn.
+        // Prefer the exact world-spawn column, scanning real blocks rather than
+        // relying on a possibly stale heightmap. Search only already-loaded chunks.
         for (int radius = 0; radius <= 32; radius++) {
             for (int dx = -radius; dx <= radius; dx++) {
                 for (int dz = -radius; dz <= radius; dz++) {
@@ -483,11 +476,13 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
                     int x = baseX + dx;
                     int z = baseZ + dz;
                     if (!world.isChunkLoaded(x >> 4, z >> 4)) continue;
-                    org.bukkit.block.Block surface = world.getHighestBlockAt(
-                            x, z, HeightMap.MOTION_BLOCKING_NO_LEAVES);
-                    Location candidate = new Location(world, x + 0.5, surface.getY() + 1, z + 0.5,
-                            origin.getYaw(), origin.getPitch());
-                    if (isSafeSpawn(candidate)) return candidate;
+                    for (int supportY = maxSurfaceY; supportY >= minSurfaceY; supportY--) {
+                        Material support = world.getBlockAt(x, supportY, z).getType();
+                        if (!isSafeSpawnSupport(support)) continue;
+                        Location candidate = new Location(world, x + 0.5, supportY + 1, z + 0.5,
+                                origin.getYaw(), origin.getPitch());
+                        if (isSafeSpawn(candidate)) return candidate;
+                    }
                 }
             }
         }
@@ -756,6 +751,15 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
             Player current = controller == null ? null : controller.bukkitPlayer();
             if (current != null && current.isValid() && !current.isDead()) return;
             if (controller != null) controller.remove();
+            // Paper may finish removing the old embedded ServerPlayer asynchronously.
+            // Never register a second profile with the same name while the first one
+            // is still present in PlayerList; let the watchdog retry after the list clears.
+            String botName = getConfig().getString("bot-name", "Igrok");
+            if (botName != null && Bukkit.getPlayerExact(botName) != null) {
+                nextRespawnAttemptAtMillis = System.currentTimeMillis() + 2_000L;
+                getLogger().warning("Igrok respawn is waiting for the previous fake-player session to leave PlayerList.");
+                return;
+            }
             // Death respawn uses the same official world-spawn point as a normal player.
             // The previous death location remains in memory only; Igrok never reappears underground.
             if (!spawnAtDefaultWorldSpawn()) {
