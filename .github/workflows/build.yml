@@ -226,6 +226,9 @@ jobs:
           }
           Get-Process -Name "llama-server" -ErrorAction SilentlyContinue | Stop-Process -Force
           $output = if (Test-Path $log) { Get-Content $log -Raw } else { "" }
+          if ($output -notmatch "Paper startup is complete; scheduling Igrok spawn after world initialization") {
+            throw "Igrok did not wait for the completed server startup event before spawning."
+          }
           if (-not $spawned -or -not $aiReady) {
             Write-Host $output
             if (Test-Path $err) { Get-Content $err }
