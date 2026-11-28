@@ -505,7 +505,8 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
     }
 
     private static boolean isSafeSpawnSupport(Material material) {
-        if (material == null || material.isAir() || material.isLiquid()
+        if (material == null || material.isAir()
+                || material == Material.WATER || material == Material.LAVA
                 || !material.isSolid() || isHazardBlock(material)) return false;
         String name = material.name();
         return !name.endsWith("_LEAVES")
