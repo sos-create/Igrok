@@ -367,6 +367,7 @@ final class AgentBrain {
         }
         minedThisTask = 0;
         miningTarget = null;
+        clearMiningSearch();
         attackRequested = false;
         explorationRequested = false;
         exploreTarget = null;
@@ -434,6 +435,7 @@ final class AgentBrain {
         foodTarget = null;
         miningRequested = false;
         miningTarget = null;
+        clearMiningSearch();
         miningTicks = 0;
         minedThisTask = 0;
         resetProspectingForNewOrder();
@@ -1320,6 +1322,7 @@ final class AgentBrain {
                 miningRequested = true;
                 minedThisTask = 0;
                 miningTarget = null;
+                clearMiningSearch();
                 miningTicks = 0;
                 resetProspectingForNewOrder();
                 nextSearchTick = 0;
@@ -1329,6 +1332,7 @@ final class AgentBrain {
         } else {
             miningRequested = false;
             miningTarget = null;
+            clearMiningSearch();
             miningTicks = 0;
             miningTargetProspecting = false;
             resetProspectingForNewOrder();
@@ -2419,6 +2423,7 @@ final class AgentBrain {
         minedThisTask = 0;
         resetProspectingForNewOrder();
         miningTarget = null;
+        clearMiningSearch();
         miningTicks = 0;
         followTarget = null;
         attackRequested = false;
@@ -2494,6 +2499,7 @@ final class AgentBrain {
         idleWanderTarget = null;
         idlePauseUntilTick = 0;
         miningTarget = null;
+        clearMiningSearch();
         exploreTarget = null;
         defensivePlayerId = null;
         defensiveDestination = null;
