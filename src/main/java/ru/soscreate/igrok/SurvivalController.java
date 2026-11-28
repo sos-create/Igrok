@@ -113,6 +113,10 @@ final class SurvivalController {
         return recipeKnowledge.knowledgeSummary();
     }
 
+    String recipeKnowledgeContext(String question, int maxChars) {
+        return recipeKnowledge.knowledgeContext(question, maxChars);
+    }
+
     /**
      * Explains the exact outstanding materials for the active or next blueprint.
      * This is also used in chat so the player's question is answered from the same
