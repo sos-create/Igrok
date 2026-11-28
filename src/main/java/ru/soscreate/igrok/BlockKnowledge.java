@@ -17,93 +17,104 @@ import org.bukkit.block.data.Directional;
 final class BlockKnowledge {
     private BlockKnowledge() { }
 
-    private static final java.util.Map<String, Material> RUSSIAN_MATERIAL_NAMES = java.util.Map.ofEntries(
-            java.util.Map.entry("поршень", Material.PISTON),
-            java.util.Map.entry("липкий поршень", Material.STICKY_PISTON),
-            java.util.Map.entry("блок редстоуна", Material.REDSTONE_BLOCK),
-            java.util.Map.entry("редстоуновая пыль", Material.REDSTONE),
-            java.util.Map.entry("повторитель", Material.REPEATER),
-            java.util.Map.entry("наблюдатель", Material.OBSERVER),
-            java.util.Map.entry("раздатчик", Material.DISPENSER),
-            java.util.Map.entry("выбрасыватель", Material.DROPPER),
-            java.util.Map.entry("воронка", Material.HOPPER),
-            java.util.Map.entry("верстак", Material.CRAFTING_TABLE),
-            java.util.Map.entry("печь", Material.FURNACE),
-            java.util.Map.entry("плавильная печь", Material.BLAST_FURNACE),
-            java.util.Map.entry("коптильня", Material.SMOKER),
-            java.util.Map.entry("сундук", Material.CHEST),
-            java.util.Map.entry("бочка", Material.BARREL),
-            java.util.Map.entry("железная кирка", Material.IRON_PICKAXE),
-            java.util.Map.entry("каменная кирка", Material.STONE_PICKAXE),
-            java.util.Map.entry("деревянная кирка", Material.WOODEN_PICKAXE),
-            java.util.Map.entry("кирка", Material.IRON_PICKAXE),
-            java.util.Map.entry("железный топор", Material.IRON_AXE),
-            java.util.Map.entry("каменный топор", Material.STONE_AXE),
-            java.util.Map.entry("топор", Material.IRON_AXE),
-            java.util.Map.entry("меч", Material.IRON_SWORD),
-            java.util.Map.entry("щит", Material.SHIELD),
-            java.util.Map.entry("факел", Material.TORCH),
-            java.util.Map.entry("кровать", Material.WHITE_BED),
-            java.util.Map.entry("хлеб", Material.BREAD),
-            java.util.Map.entry("палка", Material.STICK),
-            java.util.Map.entry("булыжник", Material.COBBLESTONE),
-            java.util.Map.entry("дубовые доски", Material.OAK_PLANKS),
-            java.util.Map.entry("доски", Material.OAK_PLANKS),
-            java.util.Map.entry("бревно", Material.OAK_LOG),
-            java.util.Map.entry("дубовое бревно", Material.OAK_LOG),
-            java.util.Map.entry("уголь", Material.COAL),
-            java.util.Map.entry("железный слиток", Material.IRON_INGOT),
-            java.util.Map.entry("железо", Material.IRON_INGOT),
-            java.util.Map.entry("красная пыль", Material.REDSTONE),
-            java.util.Map.entry("алмазная руда", Material.DIAMOND_ORE),
-            java.util.Map.entry("железная руда", Material.IRON_ORE),
-            java.util.Map.entry("золотая руда", Material.GOLD_ORE),
-            java.util.Map.entry("медная руда", Material.COPPER_ORE),
-            java.util.Map.entry("угольная руда", Material.COAL_ORE),
-            java.util.Map.entry("редстоуновая руда", Material.REDSTONE_ORE),
-            java.util.Map.entry("лазуритовая руда", Material.LAPIS_ORE),
-            java.util.Map.entry("изумрудная руда", Material.EMERALD_ORE),
-            java.util.Map.entry("алмаз", Material.DIAMOND),
-            java.util.Map.entry("камень", Material.STONE),
-            java.util.Map.entry("глубинный сланец", Material.DEEPSLATE),
-            java.util.Map.entry("песок", Material.SAND),
-            java.util.Map.entry("гравий", Material.GRAVEL),
-            java.util.Map.entry("железная дверь", Material.IRON_DOOR),
-            java.util.Map.entry("дверь", Material.OAK_DOOR),
-            java.util.Map.entry("калитка", Material.OAK_FENCE_GATE),
-            java.util.Map.entry("железная лопата", Material.IRON_SHOVEL),
-            java.util.Map.entry("лопата", Material.IRON_SHOVEL),
-            java.util.Map.entry("мотыга", Material.IRON_HOE),
-            java.util.Map.entry("ножницы", Material.SHEARS),
-            java.util.Map.entry("компостер", Material.COMPOSTER),
-            java.util.Map.entry("наковальня", Material.ANVIL),
-            java.util.Map.entry("кузнечный стол", Material.SMITHING_TABLE),
-            java.util.Map.entry("стол зачарований", Material.ENCHANTING_TABLE),
-            java.util.Map.entry("варочная стойка", Material.BREWING_STAND),
-            java.util.Map.entry("камнерез", Material.STONECUTTER),
-            java.util.Map.entry("точило", Material.GRINDSTONE),
-            java.util.Map.entry("грядка", Material.FARMLAND),
-            java.util.Map.entry("ягодный куст", Material.SWEET_BERRY_BUSH),
-            java.util.Map.entry("какао", Material.COCOA),
-            java.util.Map.entry("адский нарост", Material.NETHER_WART),
-            java.util.Map.entry("доски из ели", Material.SPRUCE_PLANKS),
-            java.util.Map.entry("еловые доски", Material.SPRUCE_PLANKS),
-            java.util.Map.entry("еловое бревно", Material.SPRUCE_LOG),
-            java.util.Map.entry("бревна", Material.OAK_LOG),
-            java.util.Map.entry("брёвна", Material.OAK_LOG),
-            java.util.Map.entry("угольной руды", Material.COAL_ORE),
-            java.util.Map.entry("железной руды", Material.IRON_ORE),
-            java.util.Map.entry("железную руду", Material.IRON_ORE),
-            java.util.Map.entry("угольную руду", Material.COAL_ORE),
-            java.util.Map.entry("угольной руды", Material.COAL_ORE),
-            java.util.Map.entry("золотую руду", Material.GOLD_ORE),
-            java.util.Map.entry("медную руду", Material.COPPER_ORE),
-            java.util.Map.entry("алмазную руду", Material.DIAMOND_ORE),
-            java.util.Map.entry("редстоуновую руду", Material.REDSTONE_ORE),
-            java.util.Map.entry("рудой железа", Material.IRON_ORE),
-            java.util.Map.entry("досок", Material.OAK_PLANKS),
-            java.util.Map.entry("железа", Material.IRON_INGOT)
-    );
+    private static final java.util.Map<String, Material> RUSSIAN_MATERIAL_NAMES = createRussianMaterialNames();
+
+    private static java.util.Map<String, Material> createRussianMaterialNames() {
+        java.util.Map<String, Material> names = new java.util.LinkedHashMap<>();
+        putMaterialAlias(names, "поршень", Material.PISTON);
+        putMaterialAlias(names, "липкий поршень", Material.STICKY_PISTON);
+        putMaterialAlias(names, "блок редстоуна", Material.REDSTONE_BLOCK);
+        putMaterialAlias(names, "редстоуновая пыль", Material.REDSTONE);
+        putMaterialAlias(names, "повторитель", Material.REPEATER);
+        putMaterialAlias(names, "наблюдатель", Material.OBSERVER);
+        putMaterialAlias(names, "раздатчик", Material.DISPENSER);
+        putMaterialAlias(names, "выбрасыватель", Material.DROPPER);
+        putMaterialAlias(names, "воронка", Material.HOPPER);
+        putMaterialAlias(names, "верстак", Material.CRAFTING_TABLE);
+        putMaterialAlias(names, "печь", Material.FURNACE);
+        putMaterialAlias(names, "плавильная печь", Material.BLAST_FURNACE);
+        putMaterialAlias(names, "коптильня", Material.SMOKER);
+        putMaterialAlias(names, "сундук", Material.CHEST);
+        putMaterialAlias(names, "бочка", Material.BARREL);
+        putMaterialAlias(names, "железная кирка", Material.IRON_PICKAXE);
+        putMaterialAlias(names, "каменная кирка", Material.STONE_PICKAXE);
+        putMaterialAlias(names, "деревянная кирка", Material.WOODEN_PICKAXE);
+        putMaterialAlias(names, "кирка", Material.IRON_PICKAXE);
+        putMaterialAlias(names, "железный топор", Material.IRON_AXE);
+        putMaterialAlias(names, "каменный топор", Material.STONE_AXE);
+        putMaterialAlias(names, "топор", Material.IRON_AXE);
+        putMaterialAlias(names, "меч", Material.IRON_SWORD);
+        putMaterialAlias(names, "щит", Material.SHIELD);
+        putMaterialAlias(names, "факел", Material.TORCH);
+        putMaterialAlias(names, "кровать", Material.WHITE_BED);
+        putMaterialAlias(names, "хлеб", Material.BREAD);
+        putMaterialAlias(names, "палка", Material.STICK);
+        putMaterialAlias(names, "булыжник", Material.COBBLESTONE);
+        putMaterialAlias(names, "дубовые доски", Material.OAK_PLANKS);
+        putMaterialAlias(names, "доски", Material.OAK_PLANKS);
+        putMaterialAlias(names, "бревно", Material.OAK_LOG);
+        putMaterialAlias(names, "дубовое бревно", Material.OAK_LOG);
+        putMaterialAlias(names, "уголь", Material.COAL);
+        putMaterialAlias(names, "железный слиток", Material.IRON_INGOT);
+        putMaterialAlias(names, "железо", Material.IRON_INGOT);
+        putMaterialAlias(names, "красная пыль", Material.REDSTONE);
+        putMaterialAlias(names, "алмазная руда", Material.DIAMOND_ORE);
+        putMaterialAlias(names, "железная руда", Material.IRON_ORE);
+        putMaterialAlias(names, "золотая руда", Material.GOLD_ORE);
+        putMaterialAlias(names, "медная руда", Material.COPPER_ORE);
+        putMaterialAlias(names, "угольная руда", Material.COAL_ORE);
+        putMaterialAlias(names, "редстоуновая руда", Material.REDSTONE_ORE);
+        putMaterialAlias(names, "лазуритовая руда", Material.LAPIS_ORE);
+        putMaterialAlias(names, "изумрудная руда", Material.EMERALD_ORE);
+        putMaterialAlias(names, "алмаз", Material.DIAMOND);
+        putMaterialAlias(names, "камень", Material.STONE);
+        putMaterialAlias(names, "глубинный сланец", Material.DEEPSLATE);
+        putMaterialAlias(names, "песок", Material.SAND);
+        putMaterialAlias(names, "гравий", Material.GRAVEL);
+        putMaterialAlias(names, "железная дверь", Material.IRON_DOOR);
+        putMaterialAlias(names, "дверь", Material.OAK_DOOR);
+        putMaterialAlias(names, "калитка", Material.OAK_FENCE_GATE);
+        putMaterialAlias(names, "железная лопата", Material.IRON_SHOVEL);
+        putMaterialAlias(names, "лопата", Material.IRON_SHOVEL);
+        putMaterialAlias(names, "мотыга", Material.IRON_HOE);
+        putMaterialAlias(names, "ножницы", Material.SHEARS);
+        putMaterialAlias(names, "компостер", Material.COMPOSTER);
+        putMaterialAlias(names, "наковальня", Material.ANVIL);
+        putMaterialAlias(names, "кузнечный стол", Material.SMITHING_TABLE);
+        putMaterialAlias(names, "стол зачарований", Material.ENCHANTING_TABLE);
+        putMaterialAlias(names, "варочная стойка", Material.BREWING_STAND);
+        putMaterialAlias(names, "камнерез", Material.STONECUTTER);
+        putMaterialAlias(names, "точило", Material.GRINDSTONE);
+        putMaterialAlias(names, "грядка", Material.FARMLAND);
+        putMaterialAlias(names, "ягодный куст", Material.SWEET_BERRY_BUSH);
+        putMaterialAlias(names, "какао", Material.COCOA);
+        putMaterialAlias(names, "адский нарост", Material.NETHER_WART);
+        putMaterialAlias(names, "доски из ели", Material.SPRUCE_PLANKS);
+        putMaterialAlias(names, "еловые доски", Material.SPRUCE_PLANKS);
+        putMaterialAlias(names, "еловое бревно", Material.SPRUCE_LOG);
+        putMaterialAlias(names, "бревна", Material.OAK_LOG);
+        putMaterialAlias(names, "брёвна", Material.OAK_LOG);
+        putMaterialAlias(names, "угольной руды", Material.COAL_ORE);
+        putMaterialAlias(names, "железной руды", Material.IRON_ORE);
+        putMaterialAlias(names, "железную руду", Material.IRON_ORE);
+        putMaterialAlias(names, "угольную руду", Material.COAL_ORE);
+        putMaterialAlias(names, "золотую руду", Material.GOLD_ORE);
+        putMaterialAlias(names, "медную руду", Material.COPPER_ORE);
+        putMaterialAlias(names, "алмазную руду", Material.DIAMOND_ORE);
+        putMaterialAlias(names, "редстоуновую руду", Material.REDSTONE_ORE);
+        putMaterialAlias(names, "рудой железа", Material.IRON_ORE);
+        putMaterialAlias(names, "досок", Material.OAK_PLANKS);
+        putMaterialAlias(names, "железа", Material.IRON_INGOT);
+        return java.util.Collections.unmodifiableMap(names);
+    }
+
+    private static void putMaterialAlias(java.util.Map<String, Material> names, String alias, Material material) {
+        Material previous = names.putIfAbsent(alias, material);
+        if (previous != null && previous != material) {
+            throw new IllegalStateException("Conflicting Russian material alias '" + alias + "': "
+                    + previous + " vs " + material);
+        }
+    }
 
     static Material findMaterialMention(String text) {
         if (text == null || text.isBlank()) return null;
