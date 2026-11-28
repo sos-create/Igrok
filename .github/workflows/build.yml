@@ -21,16 +21,1316 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Download and verify embedded AI assets
+        run: python .github/scripts/download-embedded-ai.py
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.14.3"
       - name: Build plugin
         run: gradle clean build
-      - name: Verify release version
+      - name: Verify release version and embedded bundle size
         run: |
-          grep -q "version: 0.9.76" src/main/resources/plugin.yml
-          grep -q 'version = "0.9.76"' build.gradle
+          grep -q "version: 0.9.77" src/main/resources/plugin.yml
+          grep -q 'version = "0.9.77"' build.gradle
+          JAR="$(find build/libs -maxdepth 1 -name 'Igrok-*.jar' -print -quit)"
+          test -n "$JAR"
+          SIZE="$(stat -c%s "$JAR")"
+          echo "Igrok JAR size: $SIZE bytes"
+          test "$SIZE" -lt 209715200
+          jar tf "$JAR" | grep -q '^embedded-ai/model/dpp-gptV2.1-flash-90m-q4_k_m.gguf      - name: Upload plugin
+        uses: actions/upload-artifact@v4
+        with:
+          name: Igrok-Paper-1.21.4
+          path: build/libs/Igrok-*.jar
+          if-no-files-found: error
+      - name: Download official Paper 1.21.4 build 232
+        run: |
+          curl -fsSL --retry 3 -A "Igrok-CI/1.0 (https://github.com/sos-create/Igrok)" \
+            "https://fill-data.papermc.io/v1/objects/5ee4f542f628a14c644410b08c94ea42e772ef4d29fe92973636b6813d4eaffc/paper-1.21.4-232.jar" \
+            -o paper-1.21.4-232.jar
+          echo "5ee4f542f628a14c644410b08c94ea42e772ef4d29fe92973636b6813d4eaffc  paper-1.21.4-232.jar" | sha256sum -c -
+      - name: Boot Paper with legacy data and verify persistence recovery
+        run: |
+          mkdir -p runtime/plugins/Igrok/memory
+          cp paper-1.21.4-232.jar runtime/paper.jar
+          cp build/libs/Igrok-*.jar runtime/plugins/Igrok.jar
+          python3 - <<'PY'
+          import base64, gzip, struct
+
+          # Seed a valid 0.9.65 model snapshot with 321 learned samples.
+          data = bytearray(struct.pack(">i", 2) + struct.pack(">q", 321))
+          zero = struct.pack(">f", 0.0)
+          for count in (448 * 64, 448, 256 * 448, 256, 8 * 256, 8):
+              data.extend(zero * count)
+          encoded = base64.b64encode(gzip.compress(bytes(data))).decode("ascii")
+          with open("runtime/plugins/Igrok/agent-state.yml", "w", encoding="utf-8") as state:
+              state.write("brain:\n  neural:\n    model-v2: \"" + encoded + "\"\n")
+
+          # Seed the exact version-1 shifted phrase table produced by the old loader bug.
+          # Phrase ID 1 is the accidental zero-length dummy; real phrase IDs are shifted by one.
+          def vi(value):
+              out = bytearray()
+              value = max(0, value)
+              while value & 0xFFFFFF80:
+                  out.append((value & 0x7f) | 0x80)
+                  value >>= 7
+              out.append(value)
+              return out
+
+          def vl(value):
+              out = bytearray()
+              value = max(0, value)
+              while value & 0xFFFFFFFFFFFFFF80:
+                  out.append((value & 0x7f) | 0x80)
+                  value >>= 7
+              out.append(value)
+              return out
+
+          def string(value):
+              data = value.encode("utf-8")
+              return vi(len(data)) + data
+
+          memory = bytearray(struct.pack(">I", 0x49474D34) + bytes([1]))
+          memory += vi(2) + string("<UNK>") + string("hello")
+          memory += vi(3) + vi(0) + vi(1) + vi(1) + vi(1) + vi(2)
+          memory += vi(1) + vi(2) + vi(2) + vi(3)
+          memory += vi(0) + vi(1)
+          memory += struct.pack(">QQ", 0, 0) + string("Tester") + bytes([0])
+          memory += vi(1) + vl(1) + vl(0) + bytes([0])
+          memory += vi(0) * 6 + vi(0) * 5 + vi(0) * 25 + bytes([0])
+          memory += vi(2) + bytes([1, 0]) + vl(1) + vi(2)
+          with open("runtime/plugins/Igrok/memory/memory.dat", "wb") as target:
+              target.write(gzip.compress(bytes(memory)))
+          PY
+          printf 'eula=true\n' > runtime/eula.txt
+          cat > runtime/server.properties <<'EOF'
+          server-port=25565
+          server-ip=127.0.0.1
+          online-mode=false
+          level-name=world
+          level-seed=123456789
+          level-type=minecraft:normal
+          spawn-protection=0
+          view-distance=6
+          simulation-distance=6
+          max-players=4
+          motd=Igrok runtime persistence test
+          EOF
+          cd runtime
+          set +e
+          timeout --signal=TERM 150s java -Xms512M -Xmx2G -jar paper.jar --nogui > server.log 2>&1
+          result=$?
+          set -e
+          cat server.log
+          if [ "$result" -ne 124 ] && [ "$result" -ne 143 ] && [ "$result" -ne 0 ]; then
+            echo "Paper process exited unexpectedly: $result"
+            exit "$result"
+          fi
+          grep -q "Igrok spawned successfully" server.log
+          grep -q "\[client-view=5, view=5, send-view=5, simulation=5," server.log
+          grep -q "Локальная Minecraft-нейросеть готова" server.log
+          grep -q "Локальная Minecraft-нейросеть прошла проверку ответа" server.log
+          if grep -E "Error occurred while enabling Igrok|Could not load 'plugins/Igrok.jar'|\[Igrok\] Ошибка в модуле" server.log; then
+            echo "Igrok reported a runtime error during the smoke test."
+            exit 1
+          fi
+          if grep -E "Failed to parse chunk data|chunk data will be lost" server.log; then
+            echo "Paper failed to parse a chunk during the Igrok smoke test."
+            exit 1
+          fi
+          MODEL="plugins/Igrok/neural/brain.bin"
+          test -f "$MODEL"
+          MODEL_SIZE=$(stat -c%s "$MODEL")
+          test "$MODEL_SIZE" -eq 30780908
+          grep -q "321 примеров сохранено" server.log
+          grep -q "Исправлена старая таблица фраз memory.dat; история восстановлена" server.log
+          grep -q "Загружена компактная память: 1 профилей, 2 фраз" server.log
+          if grep -q "Ошибка чтения memory/memory.dat" server.log; then
+            echo "Shifted compact memory was not recovered."
+            exit 1
+          fi
+          if grep -q "model-v2:" plugins/Igrok/agent-state.yml; then
+            echo "Legacy neural snapshot was not removed after verified migration."
+            exit 1
+          fi
+          echo "30 MB neural model and version-1 phrase-table recovery verified."
+          # Restart the same data folder to prove that repaired version-2 memory loads normally
+          # and the 0.9.67 model is not migrated a second time.
+          set +e
+          timeout --signal=TERM 35s java -Xms512M -Xmx2G -jar paper.jar --nogui > server-restart.log 2>&1
+          restart_result=$?
+          set -e
+          if [ "$restart_result" -ne 124 ] && [ "$restart_result" -ne 143 ] && [ "$restart_result" -ne 0 ]; then
+            cat server-restart.log
+            echo "Paper restart exited unexpectedly: $restart_result"
+            exit "$restart_result"
+          fi
+          grep -Eq "Загружена компактная память: [0-9]+ профилей, 2 фраз" server-restart.log
+          grep -q "Igrok spawned successfully" server-restart.log
+          if grep -E "Ошибка чтения memory/memory.dat|Не удалось сохранить нейросеть|Перенёс обучение модели 0.9.67" server-restart.log; then
+            echo "Second startup detected a persistence problem or repeated neural migration."
+            exit 1
+          fi
+          echo "Second Paper startup loaded the repaired memory and current neural model cleanly."
+      - name: Upload Paper runtime logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Igrok-Paper-runtime-logs
+          path: runtime/server*.log
+          if-no-files-found: ignore
+
+  windows-persistence:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.3"
+      - name: Build plugin
+        run: gradle clean build
+      - name: Download Paper and seed 0.9.67 Windows persistence case
+        shell: pwsh
+        run: |
+          $runtime = Join-Path $PWD "runtime"
+          New-Item -ItemType Directory -Force -Path (Join-Path $runtime "plugins/Igrok/neural") | Out-Null
+          New-Item -ItemType Directory -Force -Path (Join-Path $runtime "plugins/Igrok/memory") | Out-Null
+          Invoke-WebRequest -Uri "https://fill-data.papermc.io/v1/objects/5ee4f542f628a14c644410b08c94ea42e772ef4d29fe92973636b6813d4eaffc/paper-1.21.4-232.jar" -OutFile (Join-Path $runtime "paper.jar")
+          Copy-Item (Get-ChildItem "build/libs/Igrok-*.jar" | Select-Object -First 1).FullName (Join-Path $runtime "plugins/Igrok.jar")
+          $pluginJar = (Get-ChildItem "build/libs/Igrok-*.jar" | Select-Object -First 1).FullName
+          if ((Get-Item $pluginJar).Length -ge 209715200) { throw "Igrok JAR exceeds the 200 MB limit." }
+          @'
+          import zipfile
+          from pathlib import Path
+          jar = next(Path("build/libs").glob("Igrok-*.jar"))
+          with zipfile.ZipFile(jar) as archive:
+              names = set(archive.namelist())
+              required = {
+                  "embedded-ai/model/dpp-gptV2.1-flash-90m-q4_k_m.gguf",
+                  "embedded-ai/runtime/llama-linux-x64.tar.gz",
+                  "embedded-ai/runtime/llama-windows-x64.zip",
+                  "embedded-ai/licenses/THIRD-PARTY-NOTICES.txt",
+              }
+              missing = required - names
+              assert not missing, f"Missing embedded resources: {missing}"
+          print(f"Verified embedded resources and {jar.stat().st_size:,}-byte JAR.")
+          '@ | Set-Content -Path "verify_embedded.py" -Encoding UTF8
+          python verify_embedded.py
+          @'
+          import gzip, struct
+          from pathlib import Path
+          root = Path("runtime/plugins/Igrok")
+          # Exact existing 0.9.67 standalone network format v4, with 321 samples.
+          old = bytearray(struct.pack(">i", 4) + struct.pack(">q", 321))
+          old.extend(bytes(257528 * 4))
+          (root / "neural/brain.bin").write_bytes(old)
+          def vi(value):
+              out = bytearray()
+              value = max(0, value)
+              while value & 0xFFFFFF80:
+                  out.append((value & 0x7f) | 0x80)
+                  value >>= 7
+              out.append(value)
+              return out
+          def vl(value):
+              out = bytearray()
+              value = max(0, value)
+              while value & 0xFFFFFFFFFFFFFF80:
+                  out.append((value & 0x7f) | 0x80)
+                  value >>= 7
+              out.append(value)
+              return out
+          def string(value):
+              data = value.encode("utf-8")
+              return vi(len(data)) + data
+          # Broken v1 compact memory signature: zero-length phrase 1, shifted real rows.
+          memory = bytearray(struct.pack(">I", 0x49474D34) + bytes([1]))
+          memory += vi(2) + string("<UNK>") + string("hello")
+          memory += vi(3) + vi(0) + vi(1) + vi(1) + vi(1) + vi(2)
+          memory += vi(1) + vi(2) + vi(2) + vi(3)
+          memory += vi(0) + vi(1)
+          memory += struct.pack(">QQ", 0, 0) + string("Tester") + bytes([0])
+          memory += vi(1) + vl(1) + vl(0) + bytes([0])
+          memory += vi(0) * 6 + vi(0) * 5 + vi(0) * 25 + bytes([0])
+          memory += vi(2) + bytes([1, 0]) + vl(1) + vi(2)
+          (root / "memory/memory.dat").write_bytes(gzip.compress(bytes(memory)))
+          '@ | Set-Content -Path "seed_windows.py" -Encoding UTF8
+          python seed_windows.py
+          "eula=true" | Set-Content (Join-Path $runtime "eula.txt") -Encoding ASCII
+          @(
+            "server-port=25565",
+            "server-ip=127.0.0.1",
+            "online-mode=false",
+            "level-name=world",
+            "level-seed=123456789",
+            "level-type=minecraft:normal",
+            "spawn-protection=0",
+            "view-distance=6",
+            "simulation-distance=6",
+            "max-players=4",
+            "motd=Igrok Windows persistence test"
+          ) | Set-Content (Join-Path $runtime "server.properties") -Encoding ASCII
+      - name: Verify Windows replacement and second startup
+        shell: pwsh
+        run: |
+          $runtime = Join-Path $PWD "runtime"
+          function Start-IgrokSmoke([string]$logName, [int]$timeoutSeconds) {
+            $log = Join-Path $runtime $logName
+            $err = Join-Path $runtime ($logName + ".err")
+            Remove-Item $log, $err -Force -ErrorAction SilentlyContinue
+            $process = Start-Process -FilePath "java" -ArgumentList @("-Xms512M", "-Xmx2G", "-jar", "paper.jar", "--nogui") -WorkingDirectory $runtime -RedirectStandardOutput $log -RedirectStandardError $err -PassThru
+            $deadline = (Get-Date).AddSeconds($timeoutSeconds)
+            $spawned = $false
+            while ((Get-Date) -lt $deadline -and -not $process.HasExited) {
+              Start-Sleep -Seconds 1
+              $process.Refresh()
+              if (Test-Path $log) {
+                $current = Get-Content $log -Raw -ErrorAction SilentlyContinue
+                if ($current -match "Igrok spawned successfully") { $spawned = $true; break }
+              }
+            }
+            $process.Refresh()
+            if (-not $process.HasExited) {
+              Stop-Process -Id $process.Id -Force
+              $process.WaitForExit()
+            }
+            if (-not $spawned) {
+              if (Test-Path $log) { Get-Content $log }
+              if (Test-Path $err) { Get-Content $err }
+              throw "Paper did not finish Igrok spawn within $timeoutSeconds seconds."
+            }
+            return (Get-Content $log -Raw)
+          }
+
+          $first = Start-IgrokSmoke "server-windows-first.log" 150
+          if ($first -notmatch "\[client-view=5, view=5, send-view=5, simulation=5,") { throw "Igrok did not register with a five-chunk player view distance." }
+          if ($first -match "Error occurred while enabling Igrok|Could not load 'plugins/Igrok.jar'") {
+            throw "Paper reported an Igrok plugin load error on first startup."
+          }
+          if ($first -match "Failed to parse chunk data|chunk data will be lost") {
+            throw "Paper failed to parse a chunk during the first Windows startup."
+          }
+          if ($first -notmatch "Локальная Minecraft-нейросеть готова"
+              -or $first -notmatch "Локальная Minecraft-нейросеть прошла проверку ответа") {
+            throw "Embedded Windows AI runtime did not become ready and pass the generation self-test."
+          }
+
+          $model = Join-Path $runtime "plugins/Igrok/neural/brain.bin"
+          if ((Get-Item $model).Length -ne 30780908) {
+            throw "Windows neural model replacement did not produce the exact 30 MB file."
+          }
+          # Verify format/version and preserve at least the old 321 trained samples.
+          @'
+          import struct
+          from pathlib import Path
+          model = Path("runtime/plugins/Igrok/neural/brain.bin").read_bytes()
+          version, samples = struct.unpack(">iq", model[:12])
+          assert version == 5, f"unexpected model format: {version}"
+          assert samples >= 321, f"legacy learned samples were lost: {samples}"
+          '@ | Set-Content -Path "verify_model.py" -Encoding UTF8
+          python verify_model.py
+
+          $memory = Join-Path $runtime "plugins/Igrok/memory/memory.dat"
+          if (-not (Test-Path ($memory + ".previous"))) {
+            throw "The previous compact-memory snapshot was not retained."
+          }
+          if (Get-ChildItem (Split-Path $memory) -Filter "memory.dat.corrupt-*" -ErrorAction SilentlyContinue) {
+            throw "Recovered compact memory was still treated as corrupt on Windows."
+          }
+          # Confirm the fixed v1 file was rewritten into the version-2 compact format.
+          @'
+          import gzip
+          from pathlib import Path
+          data = gzip.decompress(Path("runtime/plugins/Igrok/memory/memory.dat").read_bytes())
+          assert data[:4] == bytes.fromhex("49474D34"), "bad compact-memory signature"
+          assert data[4] == 2, f"compact memory format not upgraded: {data[4]}"
+          '@ | Set-Content -Path "verify_memory.py" -Encoding UTF8
+          python verify_memory.py
+
+          $second = Start-IgrokSmoke "server-windows-second.log" 60
+          if ($second -match "Error occurred while enabling Igrok|Could not load 'plugins/Igrok.jar'") {
+            throw "Paper reported an Igrok plugin load error on the second startup."
+          }
+          if ($second -match "Failed to parse chunk data|chunk data will be lost") {
+            throw "Paper failed to parse a chunk during the second Windows startup."
+          }
+          if (Get-ChildItem (Split-Path $memory) -Filter "memory.dat.corrupt-*" -ErrorAction SilentlyContinue) {
+            throw "Repaired memory was rejected on the second Windows startup."
+          }
+          if ((Get-Item $model).Length -ne 30780908) {
+            throw "Neural model changed unexpectedly on the second Windows startup."
+          }
+          python verify_model.py
+          python verify_memory.py
+          Write-Host "Windows neural overwrite, legacy sample retention, memory repair, and restart persistence verified."
+      - name: Upload Windows Paper logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Igrok-Windows-Paper-logs
+          path: runtime/server-windows-*.log*
+          if-no-files-found: ignore
+
+          jar tf "$JAR" | grep -q '^embedded-ai/runtime/llama-linux-x64.tar.gz      - name: Upload plugin
+        uses: actions/upload-artifact@v4
+        with:
+          name: Igrok-Paper-1.21.4
+          path: build/libs/Igrok-*.jar
+          if-no-files-found: error
+      - name: Download official Paper 1.21.4 build 232
+        run: |
+          curl -fsSL --retry 3 -A "Igrok-CI/1.0 (https://github.com/sos-create/Igrok)" \
+            "https://fill-data.papermc.io/v1/objects/5ee4f542f628a14c644410b08c94ea42e772ef4d29fe92973636b6813d4eaffc/paper-1.21.4-232.jar" \
+            -o paper-1.21.4-232.jar
+          echo "5ee4f542f628a14c644410b08c94ea42e772ef4d29fe92973636b6813d4eaffc  paper-1.21.4-232.jar" | sha256sum -c -
+      - name: Boot Paper with legacy data and verify persistence recovery
+        run: |
+          mkdir -p runtime/plugins/Igrok/memory
+          cp paper-1.21.4-232.jar runtime/paper.jar
+          cp build/libs/Igrok-*.jar runtime/plugins/Igrok.jar
+          python3 - <<'PY'
+          import base64, gzip, struct
+
+          # Seed a valid 0.9.65 model snapshot with 321 learned samples.
+          data = bytearray(struct.pack(">i", 2) + struct.pack(">q", 321))
+          zero = struct.pack(">f", 0.0)
+          for count in (448 * 64, 448, 256 * 448, 256, 8 * 256, 8):
+              data.extend(zero * count)
+          encoded = base64.b64encode(gzip.compress(bytes(data))).decode("ascii")
+          with open("runtime/plugins/Igrok/agent-state.yml", "w", encoding="utf-8") as state:
+              state.write("brain:\n  neural:\n    model-v2: \"" + encoded + "\"\n")
+
+          # Seed the exact version-1 shifted phrase table produced by the old loader bug.
+          # Phrase ID 1 is the accidental zero-length dummy; real phrase IDs are shifted by one.
+          def vi(value):
+              out = bytearray()
+              value = max(0, value)
+              while value & 0xFFFFFF80:
+                  out.append((value & 0x7f) | 0x80)
+                  value >>= 7
+              out.append(value)
+              return out
+
+          def vl(value):
+              out = bytearray()
+              value = max(0, value)
+              while value & 0xFFFFFFFFFFFFFF80:
+                  out.append((value & 0x7f) | 0x80)
+                  value >>= 7
+              out.append(value)
+              return out
+
+          def string(value):
+              data = value.encode("utf-8")
+              return vi(len(data)) + data
+
+          memory = bytearray(struct.pack(">I", 0x49474D34) + bytes([1]))
+          memory += vi(2) + string("<UNK>") + string("hello")
+          memory += vi(3) + vi(0) + vi(1) + vi(1) + vi(1) + vi(2)
+          memory += vi(1) + vi(2) + vi(2) + vi(3)
+          memory += vi(0) + vi(1)
+          memory += struct.pack(">QQ", 0, 0) + string("Tester") + bytes([0])
+          memory += vi(1) + vl(1) + vl(0) + bytes([0])
+          memory += vi(0) * 6 + vi(0) * 5 + vi(0) * 25 + bytes([0])
+          memory += vi(2) + bytes([1, 0]) + vl(1) + vi(2)
+          with open("runtime/plugins/Igrok/memory/memory.dat", "wb") as target:
+              target.write(gzip.compress(bytes(memory)))
+          PY
+          printf 'eula=true\n' > runtime/eula.txt
+          cat > runtime/server.properties <<'EOF'
+          server-port=25565
+          server-ip=127.0.0.1
+          online-mode=false
+          level-name=world
+          level-seed=123456789
+          level-type=minecraft:normal
+          spawn-protection=0
+          view-distance=6
+          simulation-distance=6
+          max-players=4
+          motd=Igrok runtime persistence test
+          EOF
+          cd runtime
+          set +e
+          timeout --signal=TERM 60s java -Xms512M -Xmx2G -jar paper.jar --nogui > server.log 2>&1
+          result=$?
+          set -e
+          cat server.log
+          if [ "$result" -ne 124 ] && [ "$result" -ne 143 ] && [ "$result" -ne 0 ]; then
+            echo "Paper process exited unexpectedly: $result"
+            exit "$result"
+          fi
+          grep -q "Igrok spawned successfully" server.log
+          grep -q "\[client-view=5, view=5, send-view=5, simulation=5," server.log
+          if grep -E "Error occurred while enabling Igrok|Could not load 'plugins/Igrok.jar'|\[Igrok\] Ошибка в модуле" server.log; then
+            echo "Igrok reported a runtime error during the smoke test."
+            exit 1
+          fi
+          if grep -E "Failed to parse chunk data|chunk data will be lost" server.log; then
+            echo "Paper failed to parse a chunk during the Igrok smoke test."
+            exit 1
+          fi
+          MODEL="plugins/Igrok/neural/brain.bin"
+          test -f "$MODEL"
+          MODEL_SIZE=$(stat -c%s "$MODEL")
+          test "$MODEL_SIZE" -eq 30780908
+          grep -q "321 примеров сохранено" server.log
+          grep -q "Исправлена старая таблица фраз memory.dat; история восстановлена" server.log
+          grep -q "Загружена компактная память: 1 профилей, 2 фраз" server.log
+          if grep -q "Ошибка чтения memory/memory.dat" server.log; then
+            echo "Shifted compact memory was not recovered."
+            exit 1
+          fi
+          if grep -q "model-v2:" plugins/Igrok/agent-state.yml; then
+            echo "Legacy neural snapshot was not removed after verified migration."
+            exit 1
+          fi
+          echo "30 MB neural model and version-1 phrase-table recovery verified."
+          # Restart the same data folder to prove that repaired version-2 memory loads normally
+          # and the 0.9.67 model is not migrated a second time.
+          set +e
+          timeout --signal=TERM 35s java -Xms512M -Xmx2G -jar paper.jar --nogui > server-restart.log 2>&1
+          restart_result=$?
+          set -e
+          if [ "$restart_result" -ne 124 ] && [ "$restart_result" -ne 143 ] && [ "$restart_result" -ne 0 ]; then
+            cat server-restart.log
+            echo "Paper restart exited unexpectedly: $restart_result"
+            exit "$restart_result"
+          fi
+          grep -Eq "Загружена компактная память: [0-9]+ профилей, 2 фраз" server-restart.log
+          grep -q "Igrok spawned successfully" server-restart.log
+          if grep -E "Ошибка чтения memory/memory.dat|Не удалось сохранить нейросеть|Перенёс обучение модели 0.9.67" server-restart.log; then
+            echo "Second startup detected a persistence problem or repeated neural migration."
+            exit 1
+          fi
+          echo "Second Paper startup loaded the repaired memory and current neural model cleanly."
+      - name: Upload Paper runtime logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Igrok-Paper-runtime-logs
+          path: runtime/server*.log
+          if-no-files-found: ignore
+
+  windows-persistence:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.3"
+      - name: Build plugin
+        run: gradle clean build
+      - name: Download Paper and seed 0.9.67 Windows persistence case
+        shell: pwsh
+        run: |
+          $runtime = Join-Path $PWD "runtime"
+          New-Item -ItemType Directory -Force -Path (Join-Path $runtime "plugins/Igrok/neural") | Out-Null
+          New-Item -ItemType Directory -Force -Path (Join-Path $runtime "plugins/Igrok/memory") | Out-Null
+          Invoke-WebRequest -Uri "https://fill-data.papermc.io/v1/objects/5ee4f542f628a14c644410b08c94ea42e772ef4d29fe92973636b6813d4eaffc/paper-1.21.4-232.jar" -OutFile (Join-Path $runtime "paper.jar")
+          Copy-Item (Get-ChildItem "build/libs/Igrok-*.jar" | Select-Object -First 1).FullName (Join-Path $runtime "plugins/Igrok.jar")
+          @'
+          import gzip, struct
+          from pathlib import Path
+          root = Path("runtime/plugins/Igrok")
+          # Exact existing 0.9.67 standalone network format v4, with 321 samples.
+          old = bytearray(struct.pack(">i", 4) + struct.pack(">q", 321))
+          old.extend(bytes(257528 * 4))
+          (root / "neural/brain.bin").write_bytes(old)
+          def vi(value):
+              out = bytearray()
+              value = max(0, value)
+              while value & 0xFFFFFF80:
+                  out.append((value & 0x7f) | 0x80)
+                  value >>= 7
+              out.append(value)
+              return out
+          def vl(value):
+              out = bytearray()
+              value = max(0, value)
+              while value & 0xFFFFFFFFFFFFFF80:
+                  out.append((value & 0x7f) | 0x80)
+                  value >>= 7
+              out.append(value)
+              return out
+          def string(value):
+              data = value.encode("utf-8")
+              return vi(len(data)) + data
+          # Broken v1 compact memory signature: zero-length phrase 1, shifted real rows.
+          memory = bytearray(struct.pack(">I", 0x49474D34) + bytes([1]))
+          memory += vi(2) + string("<UNK>") + string("hello")
+          memory += vi(3) + vi(0) + vi(1) + vi(1) + vi(1) + vi(2)
+          memory += vi(1) + vi(2) + vi(2) + vi(3)
+          memory += vi(0) + vi(1)
+          memory += struct.pack(">QQ", 0, 0) + string("Tester") + bytes([0])
+          memory += vi(1) + vl(1) + vl(0) + bytes([0])
+          memory += vi(0) * 6 + vi(0) * 5 + vi(0) * 25 + bytes([0])
+          memory += vi(2) + bytes([1, 0]) + vl(1) + vi(2)
+          (root / "memory/memory.dat").write_bytes(gzip.compress(bytes(memory)))
+          '@ | Set-Content -Path "seed_windows.py" -Encoding UTF8
+          python seed_windows.py
+          "eula=true" | Set-Content (Join-Path $runtime "eula.txt") -Encoding ASCII
+          @(
+            "server-port=25565",
+            "server-ip=127.0.0.1",
+            "online-mode=false",
+            "level-name=world",
+            "level-seed=123456789",
+            "level-type=minecraft:normal",
+            "spawn-protection=0",
+            "view-distance=6",
+            "simulation-distance=6",
+            "max-players=4",
+            "motd=Igrok Windows persistence test"
+          ) | Set-Content (Join-Path $runtime "server.properties") -Encoding ASCII
+      - name: Verify Windows replacement and second startup
+        shell: pwsh
+        run: |
+          $runtime = Join-Path $PWD "runtime"
+          function Start-IgrokSmoke([string]$logName, [int]$timeoutSeconds) {
+            $log = Join-Path $runtime $logName
+            $err = Join-Path $runtime ($logName + ".err")
+            Remove-Item $log, $err -Force -ErrorAction SilentlyContinue
+            $process = Start-Process -FilePath "java" -ArgumentList @("-Xms512M", "-Xmx2G", "-jar", "paper.jar", "--nogui") -WorkingDirectory $runtime -RedirectStandardOutput $log -RedirectStandardError $err -PassThru
+            $deadline = (Get-Date).AddSeconds($timeoutSeconds)
+            $spawned = $false
+            while ((Get-Date) -lt $deadline -and -not $process.HasExited) {
+              Start-Sleep -Seconds 1
+              $process.Refresh()
+              if (Test-Path $log) {
+                $current = Get-Content $log -Raw -ErrorAction SilentlyContinue
+                if ($current -match "Igrok spawned successfully") { $spawned = $true; break }
+              }
+            }
+            $process.Refresh()
+            if (-not $process.HasExited) {
+              Stop-Process -Id $process.Id -Force
+              $process.WaitForExit()
+            }
+            if (-not $spawned) {
+              if (Test-Path $log) { Get-Content $log }
+              if (Test-Path $err) { Get-Content $err }
+              throw "Paper did not finish Igrok spawn within $timeoutSeconds seconds."
+            }
+            return (Get-Content $log -Raw)
+          }
+
+          $first = Start-IgrokSmoke "server-windows-first.log" 100
+          if ($first -notmatch "\[client-view=5, view=5, send-view=5, simulation=5,") { throw "Igrok did not register with a five-chunk player view distance." }
+          if ($first -match "Error occurred while enabling Igrok|Could not load 'plugins/Igrok.jar'") {
+            throw "Paper reported an Igrok plugin load error on first startup."
+          }
+          if ($first -match "Failed to parse chunk data|chunk data will be lost") {
+            throw "Paper failed to parse a chunk during the first Windows startup."
+          }
+
+          $model = Join-Path $runtime "plugins/Igrok/neural/brain.bin"
+          if ((Get-Item $model).Length -ne 30780908) {
+            throw "Windows neural model replacement did not produce the exact 30 MB file."
+          }
+          # Verify format/version and preserve at least the old 321 trained samples.
+          @'
+          import struct
+          from pathlib import Path
+          model = Path("runtime/plugins/Igrok/neural/brain.bin").read_bytes()
+          version, samples = struct.unpack(">iq", model[:12])
+          assert version == 5, f"unexpected model format: {version}"
+          assert samples >= 321, f"legacy learned samples were lost: {samples}"
+          '@ | Set-Content -Path "verify_model.py" -Encoding UTF8
+          python verify_model.py
+
+          $memory = Join-Path $runtime "plugins/Igrok/memory/memory.dat"
+          if (-not (Test-Path ($memory + ".previous"))) {
+            throw "The previous compact-memory snapshot was not retained."
+          }
+          if (Get-ChildItem (Split-Path $memory) -Filter "memory.dat.corrupt-*" -ErrorAction SilentlyContinue) {
+            throw "Recovered compact memory was still treated as corrupt on Windows."
+          }
+          # Confirm the fixed v1 file was rewritten into the version-2 compact format.
+          @'
+          import gzip
+          from pathlib import Path
+          data = gzip.decompress(Path("runtime/plugins/Igrok/memory/memory.dat").read_bytes())
+          assert data[:4] == bytes.fromhex("49474D34"), "bad compact-memory signature"
+          assert data[4] == 2, f"compact memory format not upgraded: {data[4]}"
+          '@ | Set-Content -Path "verify_memory.py" -Encoding UTF8
+          python verify_memory.py
+
+          $second = Start-IgrokSmoke "server-windows-second.log" 60
+          if ($second -match "Error occurred while enabling Igrok|Could not load 'plugins/Igrok.jar'") {
+            throw "Paper reported an Igrok plugin load error on the second startup."
+          }
+          if ($second -match "Failed to parse chunk data|chunk data will be lost") {
+            throw "Paper failed to parse a chunk during the second Windows startup."
+          }
+          if (Get-ChildItem (Split-Path $memory) -Filter "memory.dat.corrupt-*" -ErrorAction SilentlyContinue) {
+            throw "Repaired memory was rejected on the second Windows startup."
+          }
+          if ((Get-Item $model).Length -ne 30780908) {
+            throw "Neural model changed unexpectedly on the second Windows startup."
+          }
+          python verify_model.py
+          python verify_memory.py
+          Write-Host "Windows neural overwrite, legacy sample retention, memory repair, and restart persistence verified."
+      - name: Upload Windows Paper logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Igrok-Windows-Paper-logs
+          path: runtime/server-windows-*.log*
+          if-no-files-found: ignore
+
+          jar tf "$JAR" | grep -q '^embedded-ai/runtime/llama-windows-x64.zip      - name: Upload plugin
+        uses: actions/upload-artifact@v4
+        with:
+          name: Igrok-Paper-1.21.4
+          path: build/libs/Igrok-*.jar
+          if-no-files-found: error
+      - name: Download official Paper 1.21.4 build 232
+        run: |
+          curl -fsSL --retry 3 -A "Igrok-CI/1.0 (https://github.com/sos-create/Igrok)" \
+            "https://fill-data.papermc.io/v1/objects/5ee4f542f628a14c644410b08c94ea42e772ef4d29fe92973636b6813d4eaffc/paper-1.21.4-232.jar" \
+            -o paper-1.21.4-232.jar
+          echo "5ee4f542f628a14c644410b08c94ea42e772ef4d29fe92973636b6813d4eaffc  paper-1.21.4-232.jar" | sha256sum -c -
+      - name: Boot Paper with legacy data and verify persistence recovery
+        run: |
+          mkdir -p runtime/plugins/Igrok/memory
+          cp paper-1.21.4-232.jar runtime/paper.jar
+          cp build/libs/Igrok-*.jar runtime/plugins/Igrok.jar
+          python3 - <<'PY'
+          import base64, gzip, struct
+
+          # Seed a valid 0.9.65 model snapshot with 321 learned samples.
+          data = bytearray(struct.pack(">i", 2) + struct.pack(">q", 321))
+          zero = struct.pack(">f", 0.0)
+          for count in (448 * 64, 448, 256 * 448, 256, 8 * 256, 8):
+              data.extend(zero * count)
+          encoded = base64.b64encode(gzip.compress(bytes(data))).decode("ascii")
+          with open("runtime/plugins/Igrok/agent-state.yml", "w", encoding="utf-8") as state:
+              state.write("brain:\n  neural:\n    model-v2: \"" + encoded + "\"\n")
+
+          # Seed the exact version-1 shifted phrase table produced by the old loader bug.
+          # Phrase ID 1 is the accidental zero-length dummy; real phrase IDs are shifted by one.
+          def vi(value):
+              out = bytearray()
+              value = max(0, value)
+              while value & 0xFFFFFF80:
+                  out.append((value & 0x7f) | 0x80)
+                  value >>= 7
+              out.append(value)
+              return out
+
+          def vl(value):
+              out = bytearray()
+              value = max(0, value)
+              while value & 0xFFFFFFFFFFFFFF80:
+                  out.append((value & 0x7f) | 0x80)
+                  value >>= 7
+              out.append(value)
+              return out
+
+          def string(value):
+              data = value.encode("utf-8")
+              return vi(len(data)) + data
+
+          memory = bytearray(struct.pack(">I", 0x49474D34) + bytes([1]))
+          memory += vi(2) + string("<UNK>") + string("hello")
+          memory += vi(3) + vi(0) + vi(1) + vi(1) + vi(1) + vi(2)
+          memory += vi(1) + vi(2) + vi(2) + vi(3)
+          memory += vi(0) + vi(1)
+          memory += struct.pack(">QQ", 0, 0) + string("Tester") + bytes([0])
+          memory += vi(1) + vl(1) + vl(0) + bytes([0])
+          memory += vi(0) * 6 + vi(0) * 5 + vi(0) * 25 + bytes([0])
+          memory += vi(2) + bytes([1, 0]) + vl(1) + vi(2)
+          with open("runtime/plugins/Igrok/memory/memory.dat", "wb") as target:
+              target.write(gzip.compress(bytes(memory)))
+          PY
+          printf 'eula=true\n' > runtime/eula.txt
+          cat > runtime/server.properties <<'EOF'
+          server-port=25565
+          server-ip=127.0.0.1
+          online-mode=false
+          level-name=world
+          level-seed=123456789
+          level-type=minecraft:normal
+          spawn-protection=0
+          view-distance=6
+          simulation-distance=6
+          max-players=4
+          motd=Igrok runtime persistence test
+          EOF
+          cd runtime
+          set +e
+          timeout --signal=TERM 60s java -Xms512M -Xmx2G -jar paper.jar --nogui > server.log 2>&1
+          result=$?
+          set -e
+          cat server.log
+          if [ "$result" -ne 124 ] && [ "$result" -ne 143 ] && [ "$result" -ne 0 ]; then
+            echo "Paper process exited unexpectedly: $result"
+            exit "$result"
+          fi
+          grep -q "Igrok spawned successfully" server.log
+          grep -q "\[client-view=5, view=5, send-view=5, simulation=5," server.log
+          if grep -E "Error occurred while enabling Igrok|Could not load 'plugins/Igrok.jar'|\[Igrok\] Ошибка в модуле" server.log; then
+            echo "Igrok reported a runtime error during the smoke test."
+            exit 1
+          fi
+          if grep -E "Failed to parse chunk data|chunk data will be lost" server.log; then
+            echo "Paper failed to parse a chunk during the Igrok smoke test."
+            exit 1
+          fi
+          MODEL="plugins/Igrok/neural/brain.bin"
+          test -f "$MODEL"
+          MODEL_SIZE=$(stat -c%s "$MODEL")
+          test "$MODEL_SIZE" -eq 30780908
+          grep -q "321 примеров сохранено" server.log
+          grep -q "Исправлена старая таблица фраз memory.dat; история восстановлена" server.log
+          grep -q "Загружена компактная память: 1 профилей, 2 фраз" server.log
+          if grep -q "Ошибка чтения memory/memory.dat" server.log; then
+            echo "Shifted compact memory was not recovered."
+            exit 1
+          fi
+          if grep -q "model-v2:" plugins/Igrok/agent-state.yml; then
+            echo "Legacy neural snapshot was not removed after verified migration."
+            exit 1
+          fi
+          echo "30 MB neural model and version-1 phrase-table recovery verified."
+          # Restart the same data folder to prove that repaired version-2 memory loads normally
+          # and the 0.9.67 model is not migrated a second time.
+          set +e
+          timeout --signal=TERM 35s java -Xms512M -Xmx2G -jar paper.jar --nogui > server-restart.log 2>&1
+          restart_result=$?
+          set -e
+          if [ "$restart_result" -ne 124 ] && [ "$restart_result" -ne 143 ] && [ "$restart_result" -ne 0 ]; then
+            cat server-restart.log
+            echo "Paper restart exited unexpectedly: $restart_result"
+            exit "$restart_result"
+          fi
+          grep -Eq "Загружена компактная память: [0-9]+ профилей, 2 фраз" server-restart.log
+          grep -q "Igrok spawned successfully" server-restart.log
+          if grep -E "Ошибка чтения memory/memory.dat|Не удалось сохранить нейросеть|Перенёс обучение модели 0.9.67" server-restart.log; then
+            echo "Second startup detected a persistence problem or repeated neural migration."
+            exit 1
+          fi
+          echo "Second Paper startup loaded the repaired memory and current neural model cleanly."
+      - name: Upload Paper runtime logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Igrok-Paper-runtime-logs
+          path: runtime/server*.log
+          if-no-files-found: ignore
+
+  windows-persistence:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.3"
+      - name: Build plugin
+        run: gradle clean build
+      - name: Download Paper and seed 0.9.67 Windows persistence case
+        shell: pwsh
+        run: |
+          $runtime = Join-Path $PWD "runtime"
+          New-Item -ItemType Directory -Force -Path (Join-Path $runtime "plugins/Igrok/neural") | Out-Null
+          New-Item -ItemType Directory -Force -Path (Join-Path $runtime "plugins/Igrok/memory") | Out-Null
+          Invoke-WebRequest -Uri "https://fill-data.papermc.io/v1/objects/5ee4f542f628a14c644410b08c94ea42e772ef4d29fe92973636b6813d4eaffc/paper-1.21.4-232.jar" -OutFile (Join-Path $runtime "paper.jar")
+          Copy-Item (Get-ChildItem "build/libs/Igrok-*.jar" | Select-Object -First 1).FullName (Join-Path $runtime "plugins/Igrok.jar")
+          @'
+          import gzip, struct
+          from pathlib import Path
+          root = Path("runtime/plugins/Igrok")
+          # Exact existing 0.9.67 standalone network format v4, with 321 samples.
+          old = bytearray(struct.pack(">i", 4) + struct.pack(">q", 321))
+          old.extend(bytes(257528 * 4))
+          (root / "neural/brain.bin").write_bytes(old)
+          def vi(value):
+              out = bytearray()
+              value = max(0, value)
+              while value & 0xFFFFFF80:
+                  out.append((value & 0x7f) | 0x80)
+                  value >>= 7
+              out.append(value)
+              return out
+          def vl(value):
+              out = bytearray()
+              value = max(0, value)
+              while value & 0xFFFFFFFFFFFFFF80:
+                  out.append((value & 0x7f) | 0x80)
+                  value >>= 7
+              out.append(value)
+              return out
+          def string(value):
+              data = value.encode("utf-8")
+              return vi(len(data)) + data
+          # Broken v1 compact memory signature: zero-length phrase 1, shifted real rows.
+          memory = bytearray(struct.pack(">I", 0x49474D34) + bytes([1]))
+          memory += vi(2) + string("<UNK>") + string("hello")
+          memory += vi(3) + vi(0) + vi(1) + vi(1) + vi(1) + vi(2)
+          memory += vi(1) + vi(2) + vi(2) + vi(3)
+          memory += vi(0) + vi(1)
+          memory += struct.pack(">QQ", 0, 0) + string("Tester") + bytes([0])
+          memory += vi(1) + vl(1) + vl(0) + bytes([0])
+          memory += vi(0) * 6 + vi(0) * 5 + vi(0) * 25 + bytes([0])
+          memory += vi(2) + bytes([1, 0]) + vl(1) + vi(2)
+          (root / "memory/memory.dat").write_bytes(gzip.compress(bytes(memory)))
+          '@ | Set-Content -Path "seed_windows.py" -Encoding UTF8
+          python seed_windows.py
+          "eula=true" | Set-Content (Join-Path $runtime "eula.txt") -Encoding ASCII
+          @(
+            "server-port=25565",
+            "server-ip=127.0.0.1",
+            "online-mode=false",
+            "level-name=world",
+            "level-seed=123456789",
+            "level-type=minecraft:normal",
+            "spawn-protection=0",
+            "view-distance=6",
+            "simulation-distance=6",
+            "max-players=4",
+            "motd=Igrok Windows persistence test"
+          ) | Set-Content (Join-Path $runtime "server.properties") -Encoding ASCII
+      - name: Verify Windows replacement and second startup
+        shell: pwsh
+        run: |
+          $runtime = Join-Path $PWD "runtime"
+          function Start-IgrokSmoke([string]$logName, [int]$timeoutSeconds) {
+            $log = Join-Path $runtime $logName
+            $err = Join-Path $runtime ($logName + ".err")
+            Remove-Item $log, $err -Force -ErrorAction SilentlyContinue
+            $process = Start-Process -FilePath "java" -ArgumentList @("-Xms512M", "-Xmx2G", "-jar", "paper.jar", "--nogui") -WorkingDirectory $runtime -RedirectStandardOutput $log -RedirectStandardError $err -PassThru
+            $deadline = (Get-Date).AddSeconds($timeoutSeconds)
+            $spawned = $false
+            while ((Get-Date) -lt $deadline -and -not $process.HasExited) {
+              Start-Sleep -Seconds 1
+              $process.Refresh()
+              if (Test-Path $log) {
+                $current = Get-Content $log -Raw -ErrorAction SilentlyContinue
+                if ($current -match "Igrok spawned successfully") { $spawned = $true; break }
+              }
+            }
+            $process.Refresh()
+            if (-not $process.HasExited) {
+              Stop-Process -Id $process.Id -Force
+              $process.WaitForExit()
+            }
+            if (-not $spawned) {
+              if (Test-Path $log) { Get-Content $log }
+              if (Test-Path $err) { Get-Content $err }
+              throw "Paper did not finish Igrok spawn within $timeoutSeconds seconds."
+            }
+            return (Get-Content $log -Raw)
+          }
+
+          $first = Start-IgrokSmoke "server-windows-first.log" 100
+          if ($first -notmatch "\[client-view=5, view=5, send-view=5, simulation=5,") { throw "Igrok did not register with a five-chunk player view distance." }
+          if ($first -match "Error occurred while enabling Igrok|Could not load 'plugins/Igrok.jar'") {
+            throw "Paper reported an Igrok plugin load error on first startup."
+          }
+          if ($first -match "Failed to parse chunk data|chunk data will be lost") {
+            throw "Paper failed to parse a chunk during the first Windows startup."
+          }
+
+          $model = Join-Path $runtime "plugins/Igrok/neural/brain.bin"
+          if ((Get-Item $model).Length -ne 30780908) {
+            throw "Windows neural model replacement did not produce the exact 30 MB file."
+          }
+          # Verify format/version and preserve at least the old 321 trained samples.
+          @'
+          import struct
+          from pathlib import Path
+          model = Path("runtime/plugins/Igrok/neural/brain.bin").read_bytes()
+          version, samples = struct.unpack(">iq", model[:12])
+          assert version == 5, f"unexpected model format: {version}"
+          assert samples >= 321, f"legacy learned samples were lost: {samples}"
+          '@ | Set-Content -Path "verify_model.py" -Encoding UTF8
+          python verify_model.py
+
+          $memory = Join-Path $runtime "plugins/Igrok/memory/memory.dat"
+          if (-not (Test-Path ($memory + ".previous"))) {
+            throw "The previous compact-memory snapshot was not retained."
+          }
+          if (Get-ChildItem (Split-Path $memory) -Filter "memory.dat.corrupt-*" -ErrorAction SilentlyContinue) {
+            throw "Recovered compact memory was still treated as corrupt on Windows."
+          }
+          # Confirm the fixed v1 file was rewritten into the version-2 compact format.
+          @'
+          import gzip
+          from pathlib import Path
+          data = gzip.decompress(Path("runtime/plugins/Igrok/memory/memory.dat").read_bytes())
+          assert data[:4] == bytes.fromhex("49474D34"), "bad compact-memory signature"
+          assert data[4] == 2, f"compact memory format not upgraded: {data[4]}"
+          '@ | Set-Content -Path "verify_memory.py" -Encoding UTF8
+          python verify_memory.py
+
+          $second = Start-IgrokSmoke "server-windows-second.log" 60
+          if ($second -match "Error occurred while enabling Igrok|Could not load 'plugins/Igrok.jar'") {
+            throw "Paper reported an Igrok plugin load error on the second startup."
+          }
+          if ($second -match "Failed to parse chunk data|chunk data will be lost") {
+            throw "Paper failed to parse a chunk during the second Windows startup."
+          }
+          if (Get-ChildItem (Split-Path $memory) -Filter "memory.dat.corrupt-*" -ErrorAction SilentlyContinue) {
+            throw "Repaired memory was rejected on the second Windows startup."
+          }
+          if ((Get-Item $model).Length -ne 30780908) {
+            throw "Neural model changed unexpectedly on the second Windows startup."
+          }
+          python verify_model.py
+          python verify_memory.py
+          Write-Host "Windows neural overwrite, legacy sample retention, memory repair, and restart persistence verified."
+      - name: Upload Windows Paper logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Igrok-Windows-Paper-logs
+          path: runtime/server-windows-*.log*
+          if-no-files-found: ignore
+
+          jar tf "$JAR" | grep -q '^embedded-ai/licenses/THIRD-PARTY-NOTICES.txt      - name: Upload plugin
+        uses: actions/upload-artifact@v4
+        with:
+          name: Igrok-Paper-1.21.4
+          path: build/libs/Igrok-*.jar
+          if-no-files-found: error
+      - name: Download official Paper 1.21.4 build 232
+        run: |
+          curl -fsSL --retry 3 -A "Igrok-CI/1.0 (https://github.com/sos-create/Igrok)" \
+            "https://fill-data.papermc.io/v1/objects/5ee4f542f628a14c644410b08c94ea42e772ef4d29fe92973636b6813d4eaffc/paper-1.21.4-232.jar" \
+            -o paper-1.21.4-232.jar
+          echo "5ee4f542f628a14c644410b08c94ea42e772ef4d29fe92973636b6813d4eaffc  paper-1.21.4-232.jar" | sha256sum -c -
+      - name: Boot Paper with legacy data and verify persistence recovery
+        run: |
+          mkdir -p runtime/plugins/Igrok/memory
+          cp paper-1.21.4-232.jar runtime/paper.jar
+          cp build/libs/Igrok-*.jar runtime/plugins/Igrok.jar
+          python3 - <<'PY'
+          import base64, gzip, struct
+
+          # Seed a valid 0.9.65 model snapshot with 321 learned samples.
+          data = bytearray(struct.pack(">i", 2) + struct.pack(">q", 321))
+          zero = struct.pack(">f", 0.0)
+          for count in (448 * 64, 448, 256 * 448, 256, 8 * 256, 8):
+              data.extend(zero * count)
+          encoded = base64.b64encode(gzip.compress(bytes(data))).decode("ascii")
+          with open("runtime/plugins/Igrok/agent-state.yml", "w", encoding="utf-8") as state:
+              state.write("brain:\n  neural:\n    model-v2: \"" + encoded + "\"\n")
+
+          # Seed the exact version-1 shifted phrase table produced by the old loader bug.
+          # Phrase ID 1 is the accidental zero-length dummy; real phrase IDs are shifted by one.
+          def vi(value):
+              out = bytearray()
+              value = max(0, value)
+              while value & 0xFFFFFF80:
+                  out.append((value & 0x7f) | 0x80)
+                  value >>= 7
+              out.append(value)
+              return out
+
+          def vl(value):
+              out = bytearray()
+              value = max(0, value)
+              while value & 0xFFFFFFFFFFFFFF80:
+                  out.append((value & 0x7f) | 0x80)
+                  value >>= 7
+              out.append(value)
+              return out
+
+          def string(value):
+              data = value.encode("utf-8")
+              return vi(len(data)) + data
+
+          memory = bytearray(struct.pack(">I", 0x49474D34) + bytes([1]))
+          memory += vi(2) + string("<UNK>") + string("hello")
+          memory += vi(3) + vi(0) + vi(1) + vi(1) + vi(1) + vi(2)
+          memory += vi(1) + vi(2) + vi(2) + vi(3)
+          memory += vi(0) + vi(1)
+          memory += struct.pack(">QQ", 0, 0) + string("Tester") + bytes([0])
+          memory += vi(1) + vl(1) + vl(0) + bytes([0])
+          memory += vi(0) * 6 + vi(0) * 5 + vi(0) * 25 + bytes([0])
+          memory += vi(2) + bytes([1, 0]) + vl(1) + vi(2)
+          with open("runtime/plugins/Igrok/memory/memory.dat", "wb") as target:
+              target.write(gzip.compress(bytes(memory)))
+          PY
+          printf 'eula=true\n' > runtime/eula.txt
+          cat > runtime/server.properties <<'EOF'
+          server-port=25565
+          server-ip=127.0.0.1
+          online-mode=false
+          level-name=world
+          level-seed=123456789
+          level-type=minecraft:normal
+          spawn-protection=0
+          view-distance=6
+          simulation-distance=6
+          max-players=4
+          motd=Igrok runtime persistence test
+          EOF
+          cd runtime
+          set +e
+          timeout --signal=TERM 60s java -Xms512M -Xmx2G -jar paper.jar --nogui > server.log 2>&1
+          result=$?
+          set -e
+          cat server.log
+          if [ "$result" -ne 124 ] && [ "$result" -ne 143 ] && [ "$result" -ne 0 ]; then
+            echo "Paper process exited unexpectedly: $result"
+            exit "$result"
+          fi
+          grep -q "Igrok spawned successfully" server.log
+          grep -q "\[client-view=5, view=5, send-view=5, simulation=5," server.log
+          if grep -E "Error occurred while enabling Igrok|Could not load 'plugins/Igrok.jar'|\[Igrok\] Ошибка в модуле" server.log; then
+            echo "Igrok reported a runtime error during the smoke test."
+            exit 1
+          fi
+          if grep -E "Failed to parse chunk data|chunk data will be lost" server.log; then
+            echo "Paper failed to parse a chunk during the Igrok smoke test."
+            exit 1
+          fi
+          MODEL="plugins/Igrok/neural/brain.bin"
+          test -f "$MODEL"
+          MODEL_SIZE=$(stat -c%s "$MODEL")
+          test "$MODEL_SIZE" -eq 30780908
+          grep -q "321 примеров сохранено" server.log
+          grep -q "Исправлена старая таблица фраз memory.dat; история восстановлена" server.log
+          grep -q "Загружена компактная память: 1 профилей, 2 фраз" server.log
+          if grep -q "Ошибка чтения memory/memory.dat" server.log; then
+            echo "Shifted compact memory was not recovered."
+            exit 1
+          fi
+          if grep -q "model-v2:" plugins/Igrok/agent-state.yml; then
+            echo "Legacy neural snapshot was not removed after verified migration."
+            exit 1
+          fi
+          echo "30 MB neural model and version-1 phrase-table recovery verified."
+          # Restart the same data folder to prove that repaired version-2 memory loads normally
+          # and the 0.9.67 model is not migrated a second time.
+          set +e
+          timeout --signal=TERM 35s java -Xms512M -Xmx2G -jar paper.jar --nogui > server-restart.log 2>&1
+          restart_result=$?
+          set -e
+          if [ "$restart_result" -ne 124 ] && [ "$restart_result" -ne 143 ] && [ "$restart_result" -ne 0 ]; then
+            cat server-restart.log
+            echo "Paper restart exited unexpectedly: $restart_result"
+            exit "$restart_result"
+          fi
+          grep -Eq "Загружена компактная память: [0-9]+ профилей, 2 фраз" server-restart.log
+          grep -q "Igrok spawned successfully" server-restart.log
+          if grep -E "Ошибка чтения memory/memory.dat|Не удалось сохранить нейросеть|Перенёс обучение модели 0.9.67" server-restart.log; then
+            echo "Second startup detected a persistence problem or repeated neural migration."
+            exit 1
+          fi
+          echo "Second Paper startup loaded the repaired memory and current neural model cleanly."
+      - name: Upload Paper runtime logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Igrok-Paper-runtime-logs
+          path: runtime/server*.log
+          if-no-files-found: ignore
+
+  windows-persistence:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.3"
+      - name: Build plugin
+        run: gradle clean build
+      - name: Download Paper and seed 0.9.67 Windows persistence case
+        shell: pwsh
+        run: |
+          $runtime = Join-Path $PWD "runtime"
+          New-Item -ItemType Directory -Force -Path (Join-Path $runtime "plugins/Igrok/neural") | Out-Null
+          New-Item -ItemType Directory -Force -Path (Join-Path $runtime "plugins/Igrok/memory") | Out-Null
+          Invoke-WebRequest -Uri "https://fill-data.papermc.io/v1/objects/5ee4f542f628a14c644410b08c94ea42e772ef4d29fe92973636b6813d4eaffc/paper-1.21.4-232.jar" -OutFile (Join-Path $runtime "paper.jar")
+          Copy-Item (Get-ChildItem "build/libs/Igrok-*.jar" | Select-Object -First 1).FullName (Join-Path $runtime "plugins/Igrok.jar")
+          @'
+          import gzip, struct
+          from pathlib import Path
+          root = Path("runtime/plugins/Igrok")
+          # Exact existing 0.9.67 standalone network format v4, with 321 samples.
+          old = bytearray(struct.pack(">i", 4) + struct.pack(">q", 321))
+          old.extend(bytes(257528 * 4))
+          (root / "neural/brain.bin").write_bytes(old)
+          def vi(value):
+              out = bytearray()
+              value = max(0, value)
+              while value & 0xFFFFFF80:
+                  out.append((value & 0x7f) | 0x80)
+                  value >>= 7
+              out.append(value)
+              return out
+          def vl(value):
+              out = bytearray()
+              value = max(0, value)
+              while value & 0xFFFFFFFFFFFFFF80:
+                  out.append((value & 0x7f) | 0x80)
+                  value >>= 7
+              out.append(value)
+              return out
+          def string(value):
+              data = value.encode("utf-8")
+              return vi(len(data)) + data
+          # Broken v1 compact memory signature: zero-length phrase 1, shifted real rows.
+          memory = bytearray(struct.pack(">I", 0x49474D34) + bytes([1]))
+          memory += vi(2) + string("<UNK>") + string("hello")
+          memory += vi(3) + vi(0) + vi(1) + vi(1) + vi(1) + vi(2)
+          memory += vi(1) + vi(2) + vi(2) + vi(3)
+          memory += vi(0) + vi(1)
+          memory += struct.pack(">QQ", 0, 0) + string("Tester") + bytes([0])
+          memory += vi(1) + vl(1) + vl(0) + bytes([0])
+          memory += vi(0) * 6 + vi(0) * 5 + vi(0) * 25 + bytes([0])
+          memory += vi(2) + bytes([1, 0]) + vl(1) + vi(2)
+          (root / "memory/memory.dat").write_bytes(gzip.compress(bytes(memory)))
+          '@ | Set-Content -Path "seed_windows.py" -Encoding UTF8
+          python seed_windows.py
+          "eula=true" | Set-Content (Join-Path $runtime "eula.txt") -Encoding ASCII
+          @(
+            "server-port=25565",
+            "server-ip=127.0.0.1",
+            "online-mode=false",
+            "level-name=world",
+            "level-seed=123456789",
+            "level-type=minecraft:normal",
+            "spawn-protection=0",
+            "view-distance=6",
+            "simulation-distance=6",
+            "max-players=4",
+            "motd=Igrok Windows persistence test"
+          ) | Set-Content (Join-Path $runtime "server.properties") -Encoding ASCII
+      - name: Verify Windows replacement and second startup
+        shell: pwsh
+        run: |
+          $runtime = Join-Path $PWD "runtime"
+          function Start-IgrokSmoke([string]$logName, [int]$timeoutSeconds) {
+            $log = Join-Path $runtime $logName
+            $err = Join-Path $runtime ($logName + ".err")
+            Remove-Item $log, $err -Force -ErrorAction SilentlyContinue
+            $process = Start-Process -FilePath "java" -ArgumentList @("-Xms512M", "-Xmx2G", "-jar", "paper.jar", "--nogui") -WorkingDirectory $runtime -RedirectStandardOutput $log -RedirectStandardError $err -PassThru
+            $deadline = (Get-Date).AddSeconds($timeoutSeconds)
+            $spawned = $false
+            while ((Get-Date) -lt $deadline -and -not $process.HasExited) {
+              Start-Sleep -Seconds 1
+              $process.Refresh()
+              if (Test-Path $log) {
+                $current = Get-Content $log -Raw -ErrorAction SilentlyContinue
+                if ($current -match "Igrok spawned successfully") { $spawned = $true; break }
+              }
+            }
+            $process.Refresh()
+            if (-not $process.HasExited) {
+              Stop-Process -Id $process.Id -Force
+              $process.WaitForExit()
+            }
+            if (-not $spawned) {
+              if (Test-Path $log) { Get-Content $log }
+              if (Test-Path $err) { Get-Content $err }
+              throw "Paper did not finish Igrok spawn within $timeoutSeconds seconds."
+            }
+            return (Get-Content $log -Raw)
+          }
+
+          $first = Start-IgrokSmoke "server-windows-first.log" 100
+          if ($first -notmatch "\[client-view=5, view=5, send-view=5, simulation=5,") { throw "Igrok did not register with a five-chunk player view distance." }
+          if ($first -match "Error occurred while enabling Igrok|Could not load 'plugins/Igrok.jar'") {
+            throw "Paper reported an Igrok plugin load error on first startup."
+          }
+          if ($first -match "Failed to parse chunk data|chunk data will be lost") {
+            throw "Paper failed to parse a chunk during the first Windows startup."
+          }
+
+          $model = Join-Path $runtime "plugins/Igrok/neural/brain.bin"
+          if ((Get-Item $model).Length -ne 30780908) {
+            throw "Windows neural model replacement did not produce the exact 30 MB file."
+          }
+          # Verify format/version and preserve at least the old 321 trained samples.
+          @'
+          import struct
+          from pathlib import Path
+          model = Path("runtime/plugins/Igrok/neural/brain.bin").read_bytes()
+          version, samples = struct.unpack(">iq", model[:12])
+          assert version == 5, f"unexpected model format: {version}"
+          assert samples >= 321, f"legacy learned samples were lost: {samples}"
+          '@ | Set-Content -Path "verify_model.py" -Encoding UTF8
+          python verify_model.py
+
+          $memory = Join-Path $runtime "plugins/Igrok/memory/memory.dat"
+          if (-not (Test-Path ($memory + ".previous"))) {
+            throw "The previous compact-memory snapshot was not retained."
+          }
+          if (Get-ChildItem (Split-Path $memory) -Filter "memory.dat.corrupt-*" -ErrorAction SilentlyContinue) {
+            throw "Recovered compact memory was still treated as corrupt on Windows."
+          }
+          # Confirm the fixed v1 file was rewritten into the version-2 compact format.
+          @'
+          import gzip
+          from pathlib import Path
+          data = gzip.decompress(Path("runtime/plugins/Igrok/memory/memory.dat").read_bytes())
+          assert data[:4] == bytes.fromhex("49474D34"), "bad compact-memory signature"
+          assert data[4] == 2, f"compact memory format not upgraded: {data[4]}"
+          '@ | Set-Content -Path "verify_memory.py" -Encoding UTF8
+          python verify_memory.py
+
+          $second = Start-IgrokSmoke "server-windows-second.log" 60
+          if ($second -match "Error occurred while enabling Igrok|Could not load 'plugins/Igrok.jar'") {
+            throw "Paper reported an Igrok plugin load error on the second startup."
+          }
+          if ($second -match "Failed to parse chunk data|chunk data will be lost") {
+            throw "Paper failed to parse a chunk during the second Windows startup."
+          }
+          if (Get-ChildItem (Split-Path $memory) -Filter "memory.dat.corrupt-*" -ErrorAction SilentlyContinue) {
+            throw "Repaired memory was rejected on the second Windows startup."
+          }
+          if ((Get-Item $model).Length -ne 30780908) {
+            throw "Neural model changed unexpectedly on the second Windows startup."
+          }
+          python verify_model.py
+          python verify_memory.py
+          Write-Host "Windows neural overwrite, legacy sample retention, memory repair, and restart persistence verified."
+      - name: Upload Windows Paper logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Igrok-Windows-Paper-logs
+          path: runtime/server-windows-*.log*
+          if-no-files-found: ignore
+
       - name: Upload plugin
         uses: actions/upload-artifact@v4
         with:
