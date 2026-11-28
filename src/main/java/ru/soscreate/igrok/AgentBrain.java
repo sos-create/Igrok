@@ -222,27 +222,41 @@ final class AgentBrain {
      * No Bukkit object is passed to the background worker.
      */
     String localMindContext(UUID playerId, String question) {
-        StringBuilder context = new StringBuilder(3600);
+        StringBuilder context = new StringBuilder(7800);
         Player bot = plugin.controller().bukkitPlayer();
 
-        appendMindContext(context, "ЗНАНИЯ MINECRAFT: ",
-                MinecraftKnowledgeBase.contextFor(question), 760);
+        // The language model receives the full knowledge tree, not just a tiny
+        // one-topic excerpt: progression, tool tiers, crafting dependencies,
+        // stations, block affordances, risks and the server's actual recipe data.
+        appendMindContext(context, "ДЕРЕВО ЗНАНИЙ MINECRAFT: ",
+                MinecraftKnowledgeBase.contextFor(question), 1900);
+        String normalizedQuestion = question == null ? ""
+                : question.toLowerCase(Locale.ROOT).replace('ё', 'е');
+        boolean recipeCatalogQuestion = normalizedQuestion.contains("крафт")
+                || normalizedQuestion.contains("рецепт") || normalizedQuestion.contains("каталог")
+                || normalizedQuestion.contains("что можно сделать")
+                || normalizedQuestion.contains("что скрафтить");
+        int recipeContextLimit = recipeCatalogQuestion ? 3400 : 1700;
+        appendMindContext(context, "ЖИВОЙ КАТАЛОГ РЕЦЕПТОВ PAPER: ",
+                survival.recipeKnowledgeContext(question, recipeContextLimit), recipeContextLimit);
+        appendMindContext(context, "КАК Я УМЕЮ ВЗАИМОДЕЙСТВОВАТЬ С БЛОКАМИ: ",
+                BlockKnowledge.interactionGuide(), 1050);
 
         Material mentioned = BlockKnowledge.findMaterialMention(question == null ? "" : question);
         if (mentioned != null) {
-            appendMindContext(context, "МАТЕРИАЛ: ",
-                    MinecraftKnowledgeBase.materialFacts(mentioned), 180);
-            appendMindContext(context, "РЕЦЕПТ СЕРВЕРА: ",
-                    recipeExplanation(mentioned), 320);
+            appendMindContext(context, "КОНКРЕТНЫЙ МАТЕРИАЛ: ",
+                    MinecraftKnowledgeBase.materialFacts(mentioned), 260);
+            appendMindContext(context, "ТОЧНЫЙ РЕЦЕПТ/ОБРАБОТКА: ",
+                    recipeExplanation(mentioned), 780);
         }
 
         if (bot != null && bot.isOnline()) {
-            appendMindContext(context, "ЧТО ВИЖУ: ", worldObservation(), 720);
+            appendMindContext(context, "РЕАЛЬНОЕ ОКРУЖЕНИЕ, ЧТО ВИЖУ: ", worldObservation(), 900);
             context.append("ЗДОРОВЬЕ ").append(String.format(Locale.ROOT, "%.0f", bot.getHealth()))
                     .append("/").append(String.format(Locale.ROOT, "%.0f", bot.getMaxHealth()))
                     .append("; голод ").append(bot.getFoodLevel()).append("/20; опыт ")
                     .append(bot.getLevel()).append(".\n");
-            context.append("ИНВЕНТАРЬ: ");
+            context.append("ИНВЕНТАРЬ И СНАРЯЖЕНИЕ: ");
             boolean first = true;
             int shown = 0;
             for (org.bukkit.inventory.ItemStack stack : bot.getInventory().getStorageContents()) {
@@ -251,7 +265,11 @@ final class AgentBrain {
                 first = false;
                 context.append(BlockPerception.russianName(stack.getType())).append(" x").append(stack.getAmount());
                 shown++;
-                if (shown >= 16) break;
+                if (shown >= 20) break;
+            }
+            for (org.bukkit.inventory.ItemStack stack : bot.getInventory().getArmorContents()) {
+                if (stack == null || stack.getType().isAir()) continue;
+                context.append("; броня: ").append(BlockPerception.russianName(stack.getType()));
             }
             if (first) context.append("пуст");
             context.append(".\n");
@@ -260,11 +278,11 @@ final class AgentBrain {
         appendMindContext(context, "МОЯ ТЕКУЩАЯ ЦЕЛЬ И ЕЁ ПРОГРЕСС: ",
                 goal.name() + "; " + state + ". " + decisionReason
                         + "; добыто в текущей задаче: " + minedThisTask
-                        + "; цель добычи: " + miningMode, 320);
-        appendMindContext(context, "МОЙ ХАРАКТЕР: ", personalityDescription(), 230);
-        appendMindContext(context, "НАВЫКИ: ", skillSummary(), 300);
-        appendMindContext(context, "МОИ БЛИЖАЙШИЕ ЦЕЛИ И РЕСУРСЫ: ",
-                craftingPlanSummary(), 400);
+                        + "; цель добычи: " + miningMode, 420);
+        appendMindContext(context, "МОЙ ХАРАКТЕР: ", personalityDescription(), 180);
+        appendMindContext(context, "НАВЫКИ И РЕЦЕПТНЫЙ ОПЫТ: ", skillSummary(), 360);
+        appendMindContext(context, "МОЙ ЧЕРТЁЖ И НЕДОСТАЮЩИЕ МАТЕРИАЛЫ: ",
+                craftingPlanSummary(), 420);
         String lessons = lastLesson;
         if (!learnedFailedRoutes.isEmpty()) {
             lessons += " Неудачные маршруты, куда не следует слепо возвращаться: "
@@ -276,16 +294,16 @@ final class AgentBrain {
         if (playerId != null) {
             appendMindContext(context, "ОТНОШЕНИЕ К ИГРОКУ: ", memory.playerSummary(playerId), 180);
             appendMindContext(context, "НАША ПОСЛЕДНЯЯ БЕСЕДА: ",
-                    memory.conversationSummary(playerId, 3), 420);
+                    memory.conversationSummary(playerId, 3), 360);
             appendMindContext(context, "ЧТО ЗНАЮ О ЕГО СТИЛЕ ИГРЫ: ",
-                    memory.learnedBehavior(playerId), 220);
+                    memory.learnedBehavior(playerId), 180);
         }
         String result = context.toString();
-        return result.length() <= 3300 ? result : result.substring(0, 3300);
+        return result.length() <= 7600 ? result : result.substring(0, 7600);
     }
 
     private static void appendMindContext(StringBuilder target, String label, String value, int maxChars) {
-        if (value == null || value.isBlank() || target.length() >= 3300) return;
+        if (value == null || value.isBlank() || target.length() >= 7600) return;
         String clean = value.replaceAll("[\\p{Cntrl}&&[^\\n\\t]]", " ")
                 .replaceAll("\\s+", " ").trim();
         if (clean.length() > maxChars) clean = clean.substring(0, maxChars);

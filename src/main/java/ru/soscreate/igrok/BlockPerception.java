@@ -299,9 +299,10 @@ final class BlockPerception {
         String name = material.name();
         return name.endsWith("_LOG") || name.endsWith("_WOOD")
                 || name.endsWith("_STEM") || name.endsWith("_HYPHAE")
-                || name.equals("BAMBOO_BLOCK") || name.endsWith("_ORE")
-                || name.equals("WATER") || name.equals("LAVA")
+                || name.endsWith("_ORE") || name.equals("ANCIENT_DEBRIS")
+                || name.equals("BAMBOO_BLOCK") || name.equals("WATER") || name.equals("LAVA")
                 || name.equals("CHEST") || name.equals("TRAPPED_CHEST") || name.equals("BARREL")
+                || name.endsWith("_SHULKER_BOX")
                 || name.equals("CRAFTING_TABLE") || name.equals("FURNACE")
                 || name.equals("BLAST_FURNACE") || name.equals("SMOKER")
                 || name.equals("ANVIL") || name.equals("CHIPPED_ANVIL") || name.equals("DAMAGED_ANVIL")
@@ -312,6 +313,18 @@ final class BlockPerception {
                 || name.equals("FARMLAND") || name.equals("TORCH") || name.endsWith("_BED")
                 || name.equals("WHEAT") || name.equals("CARROTS") || name.equals("POTATOES")
                 || name.equals("BEETROOTS") || name.equals("NETHER_WART")
-                || name.equals("COCOA") || name.equals("PUMPKIN_STEM") || name.equals("MELON_STEM");
+                || name.equals("COCOA") || name.equals("PUMPKIN_STEM") || name.equals("MELON_STEM")
+                || name.equals("SWEET_BERRY_BUSH") || name.equals("SUGAR_CANE")
+                || name.equals("BAMBOO") || name.equals("CACTUS")
+                || name.equals("PISTON") || name.equals("STICKY_PISTON") || name.equals("OBSERVER")
+                || name.equals("REPEATER") || name.equals("COMPARATOR") || name.equals("REDSTONE_WIRE")
+                || name.equals("REDSTONE_BLOCK") || name.equals("REDSTONE_TORCH")
+                || name.equals("LEVER") || name.endsWith("_BUTTON") || name.endsWith("_PRESSURE_PLATE")
+                || name.endsWith("_DOOR") || name.endsWith("_TRAPDOOR") || name.endsWith("_FENCE_GATE")
+                || name.equals("HOPPER") || name.equals("DISPENSER") || name.equals("DROPPER")
+                || name.equals("TARGET") || name.endsWith("_RAIL")
+                || name.equals("CAMPFIRE") || name.equals("SOUL_CAMPFIRE")
+                || name.equals("LECTERN") || name.equals("JUKEBOX") || name.equals("BELL")
+                || name.equals("RESPAWN_ANCHOR") || name.equals("LODESTONE");
     }
 }
