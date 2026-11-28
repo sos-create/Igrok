@@ -357,7 +357,6 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
                 }
                 Location safe = findSafeSpawn(target);
                 if (safe == null) {
-                    nextRespawnAttemptAtMillis = System.currentTimeMillis() + 10_000L;
                     getLogger().warning("No safe natural surface was found within 8 blocks of the official world spawn "
                             + world.getName() + " at " + target.getBlockX() + ", " + target.getBlockZ()
                             + ". Igrok will keep retrying this world-spawn area; it will not spawn underground or beside a player.");
@@ -378,6 +377,12 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
                         + safe.getBlockZ() + (safe.getBlockX() == target.getBlockX()
                             && safe.getBlockZ() == target.getBlockZ()
                             ? " (exact world spawn column)." : " (nearest safe surface beside world spawn)."));
+                org.bukkit.block.Block support = world.getBlockAt(
+                        safe.getBlockX(), safe.getBlockY() - 1, safe.getBlockZ());
+                int offsetX = safe.getBlockX() - target.getBlockX();
+                int offsetZ = safe.getBlockZ() - target.getBlockZ();
+                getLogger().info("[IgrokAI] SPAWN_SURFACE_OK offset=" + offsetX + "," + offsetZ
+                        + " support=" + support.getType().name());
                 // A construction paused for combat must be rebound to the new
                 // fake-player entity before the general saved-state restore runs.
                 houseBuilder.onBotRespawn(controller.bukkitPlayer());
