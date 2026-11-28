@@ -41,6 +41,8 @@ final class ChatDialogue implements Listener {
     private final Map<UUID, Long> lastConversationAt = new HashMap<>();
     private final Map<UUID, Long> lastCommunicationXpAt = new HashMap<>();
     private final Map<UUID, CognitiveNetwork.Analysis> pendingThoughts = new HashMap<>();
+    private final Map<UUID, Long> localAiRequests = new HashMap<>();
+    private long localAiSequence;
     private final DialogueComposer composer;
 
     ChatDialogue(IgrokPlugin plugin) {
@@ -160,6 +162,7 @@ final class ChatDialogue implements Listener {
         }
         pendingMessages.clear();
         pendingThoughts.clear();
+        localAiRequests.clear();
         lastBotQuestionAt.clear();
         lastReply.clear();
         lastIncomingFingerprint.clear();
@@ -301,11 +304,60 @@ final class ChatDialogue implements Listener {
             handleAction(sender, action, thought);
             return;
         }
-        sendReply(senderId, composer.reply(sender, rawMessage, thought));
+        String fallbackReply = composer.reply(sender, rawMessage, thought);
+        LocalMinecraftMind localMind = plugin.localMind();
+        if (localMind == null || !localMind.enabled()) {
+            sendReply(senderId, fallbackReply);
+            return;
+        }
+
+        long requestId = ++localAiSequence;
+        localAiRequests.put(senderId, requestId);
+        if (localAiRequests.size() > 512) {
+            localAiRequests.keySet().removeIf(id -> Bukkit.getPlayer(id) == null);
+        }
+        String minecraftContext = plugin.brain().localMindContext(senderId, rawMessage);
+        localMind.ask(sender.getName(), rawMessage, minecraftContext).whenComplete((answer, error) -> {
+            if (!plugin.isEnabled()) return;
+            try {
+                Bukkit.getScheduler().runTask(plugin, () -> {
+                    if (!plugin.isEnabled()
+                            || localAiRequests.getOrDefault(senderId, -1L) != requestId) return;
+                    localAiRequests.remove(senderId);
+                    Player recipient = Bukkit.getPlayer(senderId);
+                    if (recipient == null || !recipient.isOnline()
+                            || !plugin.controller().isSpawned() || !isWithinListenRadius(recipient)) return;
+
+                    if (error != null || answer == null) {
+                        sendReply(senderId, fallbackReply);
+                        return;
+                    }
+                    if ("refuse".equals(answer.intent())) {
+                        sendReply(senderId, answer.reply());
+                        return;
+                    }
+                    double minConfidence = Math.max(0.50,
+                            Math.min(0.99, plugin.getConfig().getDouble("local-mind.minimum-confidence", 0.80)));
+                    if (answer.explicitOrder() && answer.confidence() >= minConfidence
+                            && !"chat".equals(answer.intent())) {
+                        handleAction(recipient, answer.intent(), thought, true, answer.reply());
+                    } else {
+                        sendReply(senderId, answer.reply());
+                    }
+                });
+            } catch (IllegalPluginAccessException ignored) {
+                // The server is shutting down.
+            }
+        });
     }
 
     private void handleAction(Player sender, String action, CognitiveNetwork.Analysis thought) {
-        boolean thoughtDirectOrder = thought != null && thought.directOrder();
+        handleAction(sender, action, thought, false, null);
+    }
+
+    private void handleAction(Player sender, String action, CognitiveNetwork.Analysis thought,
+                              boolean modelDirectOrder, String modelReply) {
+        boolean thoughtDirectOrder = modelDirectOrder || (thought != null && thought.directOrder());
         UUID id = sender.getUniqueId();
         boolean permitted = switch (action) {
             case "build" -> sender.hasPermission("igrok.build")
@@ -334,7 +386,9 @@ final class ChatDialogue implements Listener {
             case "explore" -> { plugin.brain().exploreNow(); started = true; }
             default -> started = false;
         }
-        sendReply(id, composer.actionReply(action, true, started, sender));
+        String successReply = started && modelDirectOrder && modelReply != null && !modelReply.isBlank()
+                ? modelReply : composer.actionReply(action, true, started, sender);
+        sendReply(id, successReply);
     }
     private boolean mentionsBot(String message, String name) {
         String normalized = name == null ? "igrok" : name.toLowerCase(Locale.ROOT).trim();
