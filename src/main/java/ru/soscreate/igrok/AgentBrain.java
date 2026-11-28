@@ -222,7 +222,7 @@ final class AgentBrain {
      * No Bukkit object is passed to the background worker.
      */
     String localMindContext(UUID playerId, String question) {
-        StringBuilder context = new StringBuilder(7000);
+        StringBuilder context = new StringBuilder(7800);
         Player bot = plugin.controller().bukkitPlayer();
 
         // The language model receives the full knowledge tree, not just a tiny
@@ -230,8 +230,15 @@ final class AgentBrain {
         // stations, block affordances, risks and the server's actual recipe data.
         appendMindContext(context, "ДЕРЕВО ЗНАНИЙ MINECRAFT: ",
                 MinecraftKnowledgeBase.contextFor(question), 1900);
+        String normalizedQuestion = question == null ? ""
+                : question.toLowerCase(Locale.ROOT).replace('ё', 'е');
+        boolean recipeCatalogQuestion = normalizedQuestion.contains("крафт")
+                || normalizedQuestion.contains("рецепт") || normalizedQuestion.contains("каталог")
+                || normalizedQuestion.contains("что можно сделать")
+                || normalizedQuestion.contains("что скрафтить");
+        int recipeContextLimit = recipeCatalogQuestion ? 3400 : 1700;
         appendMindContext(context, "ЖИВОЙ КАТАЛОГ РЕЦЕПТОВ PAPER: ",
-                survival.recipeKnowledgeContext(question, 1700), 1700);
+                survival.recipeKnowledgeContext(question, recipeContextLimit), recipeContextLimit);
         appendMindContext(context, "КАК Я УМЕЮ ВЗАИМОДЕЙСТВОВАТЬ С БЛОКАМИ: ",
                 BlockKnowledge.interactionGuide(), 1050);
 
@@ -292,11 +299,11 @@ final class AgentBrain {
                     memory.learnedBehavior(playerId), 180);
         }
         String result = context.toString();
-        return result.length() <= 6800 ? result : result.substring(0, 6800);
+        return result.length() <= 7600 ? result : result.substring(0, 7600);
     }
 
     private static void appendMindContext(StringBuilder target, String label, String value, int maxChars) {
-        if (value == null || value.isBlank() || target.length() >= 6800) return;
+        if (value == null || value.isBlank() || target.length() >= 7600) return;
         String clean = value.replaceAll("[\\p{Cntrl}&&[^\\n\\t]]", " ")
                 .replaceAll("\\s+", " ").trim();
         if (clean.length() > maxChars) clean = clean.substring(0, maxChars);
