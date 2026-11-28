@@ -630,6 +630,11 @@ final class AgentBrain {
                 if (navigator.canStandAt(candidate) && !isLearnedDanger(candidate)
                         && !isLearnedFailedRoute(candidate)) {
                     idleWanderTarget = candidate;
+                    lastTaskPosition = bot.getLocation().clone();
+                    lastTaskProgressTick = tickCounter;
+                    lastTaskMinedCount = minedThisTask;
+                    lastTaskMiningTicks = miningTicks;
+                    taskRecoveryAttempts = 0;
                     state = "Решил немного прогуляться";
                 }
             }
