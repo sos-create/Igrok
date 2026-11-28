@@ -89,6 +89,7 @@ final class LocalMinecraftMind implements AutoCloseable {
     private volatile Process serverProcess;
     private volatile URI completionEndpoint;
     private volatile boolean ready;
+    private volatile boolean closing;
     private volatile long lastWarningAt;
 
     LocalMinecraftMind(IgrokPlugin plugin) {
@@ -113,10 +114,10 @@ final class LocalMinecraftMind implements AutoCloseable {
 
     /** Called by onEnable. Extraction, model loading and warm-up happen off-thread. */
     void start() {
-        if (!enabled()) return;
+        if (closing || !enabled()) return;
         try {
             worker.execute(() -> {
-                if (!ensureStarted()) return;
+                if (closing || !ensureStarted()) return;
                 if (plugin.getConfig().getBoolean("local-mind.startup-self-test", true)) {
                     try {
                         Answer check = infer("проверка", "Коротко ответь по-русски: ты готов к игре?",
@@ -128,7 +129,7 @@ final class LocalMinecraftMind implements AutoCloseable {
                             warn("Модель запустилась, но не прошла проверку генерации. Диалог перейдёт на резервный разум.");
                         }
                     } catch (Exception error) {
-                        warn("Проверка генерации не прошла: " + shortError(error));
+                        if (!closing) warn("Проверка генерации не прошла: " + shortError(error));
                     }
                 }
             });
@@ -139,14 +140,14 @@ final class LocalMinecraftMind implements AutoCloseable {
 
     CompletableFuture<Answer> ask(String playerName, String message, String minecraftContext) {
         CompletableFuture<Answer> result = new CompletableFuture<>();
-        if (!enabled()) {
+        if (closing || !enabled()) {
             result.complete(null);
             return result;
         }
         try {
             worker.execute(() -> {
                 try {
-                    if (!ensureStarted()) {
+                    if (closing || !ensureStarted()) {
                         result.complete(null);
                         return;
                     }
@@ -164,14 +165,16 @@ final class LocalMinecraftMind implements AutoCloseable {
     }
 
     private boolean ensureStarted() {
-        if (ready && serverProcess != null && serverProcess.isAlive()) return true;
+        if (closing || (ready && serverProcess != null && serverProcess.isAlive())) return !closing;
         synchronized (startupLock) {
+            if (closing) return false;
             if (ready && serverProcess != null && serverProcess.isAlive()) return true;
             if (!plugin.isEnabled() || !enabled()) return false;
             try {
                 Path data = plugin.getDataFolder().toPath().resolve("embedded-ai");
                 Path model = prepareModel(data);
                 Path executable = prepareRuntime(data);
+                if (closing || !plugin.isEnabled()) return false;
                 int port = reserveLocalPort();
                 startProcess(executable, model, port);
                 URI health = URI.create("http://127.0.0.1:" + port + "/health");
@@ -179,7 +182,7 @@ final class LocalMinecraftMind implements AutoCloseable {
 
                 int waitSeconds = clamp(plugin.getConfig().getInt("local-mind.startup-timeout-seconds", 90), 15, 180);
                 long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(waitSeconds);
-                while (System.nanoTime() < deadline && plugin.isEnabled()) {
+                while (System.nanoTime() < deadline && plugin.isEnabled() && !closing) {
                     Process process = serverProcess;
                     if (process == null || !process.isAlive()) {
                         throw new IOException("llama-server завершился при загрузке модели");
@@ -194,11 +197,22 @@ final class LocalMinecraftMind implements AutoCloseable {
                     Thread.sleep(500L);
                 }
                 throw new IOException("истекло время ожидания готовности llama-server");
+            } catch (InterruptedException interrupted) {
+                stopProcess();
+                ready = false;
+                Thread.currentThread().interrupt();
+                if (!closing && plugin.isEnabled()) {
+                    warn("Запуск встроенной нейросети был прерван до её готовности. "
+                            + "Основной бот продолжит работать на встроенном алгоритмическом разуме.");
+                }
+                return false;
             } catch (Exception error) {
                 stopProcess();
                 ready = false;
-                warn("Не удалось запустить встроенную нейросеть: " + shortError(error)
-                        + ". Основной бот продолжит работать на встроенном алгоритмическом разуме.");
+                if (!closing && plugin.isEnabled()) {
+                    warn("Не удалось запустить встроенную нейросеть: " + shortError(error)
+                            + ". Основной бот продолжит работать на встроенном алгоритмическом разуме.");
+                }
                 return false;
             }
         }
@@ -443,7 +457,7 @@ final class LocalMinecraftMind implements AutoCloseable {
 
     private void warn(String message) {
         long now = System.currentTimeMillis();
-        if (now - lastWarningAt < 60_000L) return;
+        if (closing || !plugin.isEnabled() || now - lastWarningAt < 60_000L) return;
         lastWarningAt = now;
         plugin.getLogger().warning("[Igrok] " + message);
     }
@@ -487,7 +501,10 @@ final class LocalMinecraftMind implements AutoCloseable {
 
     @Override
     public void close() {
+        closing = true;
         worker.shutdownNow();
-        stopProcess();
+        synchronized (startupLock) {
+            stopProcess();
+        }
     }
 }
