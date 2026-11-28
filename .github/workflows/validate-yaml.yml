@@ -24,6 +24,17 @@ jobs:
           import yaml
           for path in sorted(Path(".github/workflows").glob("*.yml")):
               with path.open(encoding="utf-8") as stream:
-                  yaml.safe_load(stream)
-              print(f"YAML syntax OK: {path}")
+                  document = yaml.safe_load(stream)
+              assert isinstance(document, dict), f"{path}: expected mapping"
+              if path.name == "build.yml":
+                  jobs = document.get("jobs")
+                  assert isinstance(jobs, dict), f"{path}: jobs is not a mapping: {type(jobs)}"
+                  assert "build" in jobs and "windows-persistence" in jobs, f"{path}: jobs missing; found {list(jobs) if isinstance(jobs, dict) else jobs}"
+                  print(f"{path}: valid jobs: {list(jobs)}")
+              else:
+                  print(f"YAML syntax OK: {path}")
+      - name: Lint GitHub Actions semantics
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash | bash
+          ./actionlint -color
           PY
