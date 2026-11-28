@@ -1087,7 +1087,7 @@ final class AgentBrain {
         // Permanent safety rules cannot be overridden by trust, permissions or personality.
         if (normalized.contains("tnt") || normalized.contains("динамит")
                 || normalized.contains("подж") || normalized.contains("взорв")) return false;
-        if ("stop".equals(normalized)) return true;
+        if ("stop".equals(normalized) || "escape".equals(normalized)) return true;
         // A player can release an explicit pause, but ordinary requests remain optional.
         if (pausedByPlayer && "follow".equals(normalized)) return true;
         if (plugin.getConfig().getBoolean("autonomy.refuse-all-player-orders", false)) return false;
@@ -2319,6 +2319,13 @@ final class AgentBrain {
         goal = GoalPlanner.Goal.FOLLOW;
         if (navigator != null) navigator.stop();
         // Confirmation is sent by the command/chat layer.
+    }
+
+    boolean requestEscape() {
+        // A direct rescue request must interrupt a voluntary goal immediately.
+        // Use the existing stone-mining executor as a safe fallback; it still
+        // respects tool checks, block protection and the normal mining limits.
+        return requestMining("stone");
     }
 
     boolean requestMining(String mode) {
