@@ -12,6 +12,7 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.util.Vector;
 import org.bukkit.configuration.file.YamlConfiguration;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -29,11 +30,12 @@ final class AgentBrain {
     private final IgrokPlugin plugin;
     private final AgentPersonality personality;
     private final AgentMemory memory;
-    private final GoalPlanner planner = new GoalPlanner();
+    private final GoalPlanner planner;
     private final Map<UUID, Long> lastInteractionReplyAt = new HashMap<>();
     private final Map<UUID, Long> lastAttackReplyAt = new HashMap<>();
     private final Map<UUID, Long> lastAttackPenaltyAt = new HashMap<>();
     private AgentNavigator navigator;
+    private WaterRescueController waterRescue;
     private int navigatorEntityId = Integer.MIN_VALUE;
 
     private GoalPlanner.Goal goal = GoalPlanner.Goal.IDLE;
@@ -112,6 +114,7 @@ final class AgentBrain {
     AgentBrain(IgrokPlugin plugin, AgentMemory memory) {
         this.plugin = plugin;
         this.memory = memory;
+        this.planner = new GoalPlanner(new File(new File(plugin.getDataFolder(), "neural"), "brain.bin"));
         this.survival = new SurvivalController(plugin);
         this.weatherShelter = new WeatherShelterRoutine(plugin);
         String name = plugin.getConfig().getString("bot-name", "Igrok");
@@ -305,6 +308,7 @@ final class AgentBrain {
 
         boolean respawned = navigatorEntityId != Integer.MIN_VALUE;
         navigator = new AgentNavigator(bot, plugin.skills());
+        waterRescue = new WaterRescueController(bot);
         navigatorEntityId = currentEntityId;
         if (respawned) resetTransientStateAfterRespawn();
     }
@@ -379,6 +383,12 @@ final class AgentBrain {
         Player bot = plugin.controller().bukkitPlayer();
         if (bot == null || !bot.isOnline() || bot.isDead()) return;
         ensureNavigator(bot);
+        if (waterRescue != null && waterRescue.tick()) {
+            state = "Плыву к берегу и держусь на поверхности";
+            decisionReason = "Вода временно важнее обычных задач: всплываю, ищу безопасный берег и не продолжаю маршрут под водой.";
+            decisionConfidence = 1.0;
+            return;
+        }
         survival.tick(bot, tickCounter);
 
         // A recent player attack temporarily overrides every voluntary activity.
@@ -1135,7 +1145,7 @@ final class AgentBrain {
         GoalPlanner.Decision decision = planner.evaluate(new GoalPlanner.Situation(
                 health, maxHealth, threatDistance, threat != null,
                 followed != null, miningRequested, explore, attackRequested,
-                personality.bravery(), personality.curiosity(), goal));
+                personality.bravery(), personality.curiosity(), goal), bot);
         GoalPlanner.Goal chosen = decision.goal();
         decisionReason = decision.reason();
         decisionConfidence = decision.confidence();

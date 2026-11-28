@@ -51,6 +51,7 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
     private BukkitTask respawnWatchdogTask;
     private boolean spawnPending;
     private boolean hasEverSpawned;
+    private long nextRespawnAttemptAtMillis;
     private BukkitTask brainTask;
     private BukkitTask memorySaveTask;
     private BukkitTask stateSaveTask;
@@ -261,6 +262,7 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
                 spawnPending = false;
                 if (!isEnabled() || controller.isSpawned()) return;
                 if (error != null || chunk == null) {
+                    nextRespawnAttemptAtMillis = System.currentTimeMillis() + 10_000L;
                     getLogger().warning("Could not asynchronously load Igrok spawn chunk at "
                             + chunkX + ", " + chunkZ + ": " + (error == null ? "chunk unavailable" : error.getMessage()));
                     if (fallbackToWorldSpawn) spawnAtDefaultWorldSpawn();
@@ -268,15 +270,18 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
                 }
                 Location safe = findSafeSpawn(target);
                 if (safe == null) {
+                    nextRespawnAttemptAtMillis = System.currentTimeMillis() + 10_000L;
                     getLogger().warning("Configured Igrok spawn is unsafe after chunk load; searching nearby safe ground.");
                     if (fallbackToWorldSpawn) spawnAtDefaultWorldSpawn();
                     return;
                 }
                 if (!controller.spawn(safe, getConfig().getString("bot-name", "Igrok"))) {
+                    nextRespawnAttemptAtMillis = System.currentTimeMillis() + 10_000L;
                     getLogger().severe("Igrok spawn failed after the target chunk was loaded; see the preceding error.");
                     return;
                 }
                 hasEverSpawned = true;
+                nextRespawnAttemptAtMillis = 0L;
                 getLogger().info("Igrok spawned successfully in loaded chunk " + chunkX + ", " + chunkZ + ".");
                 // A construction paused for combat must be rebound to the new
                 // fake-player entity before the general saved-state restore runs.
@@ -569,7 +574,8 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
     /** Retries a missed death event or an unexpectedly removed fake player. */
     private void checkBotRespawn() {
         if (!getConfig().getBoolean("auto-respawn", true) || !hasEverSpawned
-                || respawnTask != null || spawnPending || controller == null) return;
+                || respawnTask != null || spawnPending || controller == null
+                || System.currentTimeMillis() < nextRespawnAttemptAtMillis) return;
         Player bot = controller.bukkitPlayer();
         if (bot != null && bot.isValid() && !bot.isDead()) return;
         getLogger().warning("[Igrok] Обнаружено отсутствие живого NPC; запускаю восстановление.");

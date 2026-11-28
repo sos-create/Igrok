@@ -1,5 +1,9 @@
 package ru.soscreate.igrok;
 
+import org.bukkit.Material;
+import org.bukkit.World;
+import org.bukkit.entity.Player;
+import org.bukkit.inventory.ItemStack;
 import java.util.EnumMap;
 import java.util.Map;
 
@@ -17,7 +21,11 @@ import java.util.Map;
 final class GoalPlanner {
     enum Goal { IDLE, FLEE, DEFEND, FOLLOW, MINE, HUNT, SLEEP, EXPLORE }
 
-    private final MiniBrainNetwork neural = new MiniBrainNetwork();
+    private final MiniBrainNetwork neural;
+
+    GoalPlanner(java.io.File modelFile) {
+        this.neural = new MiniBrainNetwork(modelFile);
+    }
     private double[] lastFeatures;
     private Goal lastExecutedGoal = Goal.IDLE;
 
@@ -43,7 +51,7 @@ final class GoalPlanner {
 
     record Decision(Goal goal, double confidence, String reason) { }
 
-    Decision evaluate(Situation s) {
+    Decision evaluate(Situation s, Player bot) {
         double maxHealth = Math.max(1.0, s.maxHealth());
         double healthRatio = clamp(s.health() / maxHealth, 0.0, 1.0);
         double distance = Double.isFinite(s.threatDistance())
@@ -97,7 +105,7 @@ final class GoalPlanner {
             scores.put(previous, scores.get(previous) + 0.10);
         }
 
-        double[] features = features(s);
+        double[] features = features(s, bot);
         double[] teacherScores = new double[Goal.values().length];
         for (Goal candidate : Goal.values()) teacherScores[candidate.ordinal()] = clamp(scores.getOrDefault(candidate, 0.0), 0.0, 1.0);
         double[] learnedScores = neural.predict(features);
@@ -141,12 +149,12 @@ final class GoalPlanner {
         return new Decision(bestGoal, confidence, reason);
     }
 
-    private static double[] features(Situation s) {
+    private static double[] features(Situation s, Player bot) {
         double health = clamp(s.health() / Math.max(1.0, s.maxHealth()), 0.0, 1.0);
         double lowHealth = 1.0 - health;
         double distance = Double.isFinite(s.threatDistance()) ? Math.max(0.0, s.threatDistance()) : 14.0;
         double danger = s.threatVisible() ? clamp(1.0 - distance / 14.0, 0.0, 1.0) : 0.0;
-        double bravery = clamp(s.bravery(),0,1), curiosity=clamp(s.curiosity(),0,1);
+        double bravery = clamp(s.bravery(), 0, 1), curiosity = clamp(s.curiosity(), 0, 1);
         double[] v = new double[MiniBrainNetwork.INPUTS];
         v[0]=health; v[1]=s.threatVisible()?1:0; v[2]=danger;
         v[3]=s.followRequested()?1:0; v[4]=s.miningRequested()?1:0;
@@ -168,7 +176,98 @@ final class GoalPlanner {
         v[60]=v[5]*curiosity; v[61]=v[4]*curiosity;
         v[62]=v[3]*curiosity;
         v[63]=(v[3]+v[4]+v[5]+v[6]==0)?1.0:0.0;
+
+        if (bot == null || !bot.isValid()) return v;
+        World world = bot.getWorld();
+        Material feet = bot.getLocation().getBlock().getType();
+        Material eyes = bot.getEyeLocation().getBlock().getType();
+        Material below = bot.getLocation().clone().subtract(0, 1, 0).getBlock().getType();
+        v[64] = bot.getFoodLevel() / 20.0;
+        v[65] = bot.getSaturation() / 20.0;
+        v[66] = clamp((double) bot.getRemainingAir() / Math.max(1, bot.getMaximumAir()), 0, 1);
+        v[67] = bot.isInWater() ? 1 : 0;
+        v[68] = eyes == Material.WATER || eyes == Material.BUBBLE_COLUMN ? 1 : 0;
+        v[69] = bot.isOnGround() ? 1 : 0;
+        v[70] = bot.isSprinting() ? 1 : 0;
+        long time = world.getTime();
+        v[71] = time >= 12500 && time <= 23500 ? 1 : 0;
+        v[72] = world.hasStorm() ? 1 : 0;
+        v[73] = world.isThundering() ? 1 : 0;
+        v[74] = clamp(world.getTemperature(bot.getLocation().getBlockX(), bot.getLocation().getBlockZ()), 0, 1);
+        v[75] = bot.getFireTicks() > 0 ? 1 : 0;
+        v[76] = feet == Material.LAVA ? 1 : 0;
+        v[77] = feet == Material.POWDER_SNOW ? 1 : 0;
+        ItemStack[] storage = bot.getInventory().getStorageContents();
+        int occupied = 0;
+        boolean food=false, sword=false, shield=false, pickaxe=false, axe=false, shovel=false,
+                hoe=false, torch=false, blocks=false, bed=false, table=false, furnace=false,
+                bucket=false, boat=false, rod=false, bow=false, arrows=false;
+        for (ItemStack item : storage) {
+            if (item == null || item.getType().isAir()) continue;
+            occupied++;
+            String name = item.getType().name();
+            food |= isFood(name);
+            sword |= name.endsWith("_SWORD");
+            shield |= name.equals("SHIELD");
+            pickaxe |= name.endsWith("_PICKAXE");
+            axe |= name.endsWith("_AXE");
+            shovel |= name.endsWith("_SHOVEL");
+            hoe |= name.endsWith("_HOE");
+            torch |= name.endsWith("_TORCH") || name.equals("LANTERN");
+            blocks |= item.getType().isBlock() && item.getType().isSolid();
+            bed |= name.endsWith("_BED");
+            table |= name.equals("CRAFTING_TABLE");
+            furnace |= name.equals("FURNACE") || name.equals("BLAST_FURNACE") || name.equals("SMOKER");
+            bucket |= name.endsWith("_BUCKET");
+            boat |= name.endsWith("_BOAT");
+            rod |= name.equals("FISHING_ROD");
+            bow |= name.equals("BOW") || name.equals("CROSSBOW");
+            arrows |= name.equals("ARROW") || name.equals("SPECTRAL_ARROW") || name.equals("TIPPED_ARROW");
+        }
+        v[78] = occupied / (double) Math.max(1, storage.length);
+        v[79]=food?1:0; v[80]=sword?1:0; v[81]=shield?1:0; v[82]=pickaxe?1:0;
+        v[83]=axe?1:0; v[84]=shovel?1:0; v[85]=hoe?1:0; v[86]=torch?1:0;
+        v[87]=blocks?1:0; v[88]=bed?1:0; v[89]=table?1:0; v[90]=furnace?1:0;
+        v[91]=bucket?1:0; v[92]=boat?1:0; v[93]=rod?1:0; v[94]=bow?1:0; v[95]=arrows?1:0;
+        v[96] = clamp(bot.getInventory().getArmorContents().length > 0
+                ? java.util.Arrays.stream(bot.getInventory().getArmorContents())
+                    .filter(item -> item != null && !item.getType().isAir()).count() / 4.0 : 0, 0, 1);
+        v[97] = clamp(bot.getLevel() / 30.0, 0, 1);
+        v[98] = world.getEnvironment() == World.Environment.NETHER ? 1 : 0;
+        v[99] = world.getEnvironment() == World.Environment.THE_END ? 1 : 0;
+        v[100] = world.getEnvironment() == World.Environment.NORMAL ? 1 : 0;
+        v[101] = bot.getLocation().getBlock().getLightFromSky() / 15.0;
+        v[102] = below.isSolid() ? 1 : 0;
+        v[103] = below == Material.LAVA || below == Material.MAGMA_BLOCK ? 1 : 0;
+        v[104] = food && bot.getFoodLevel() < 12 ? 1 : 0;
+        v[105] = bot.getRemainingAir() < bot.getMaximumAir() * 0.45 && bot.isInWater() ? 1 : 0;
+        v[106] = health < 0.4 && bot.getFoodLevel() < 8 ? 1 : 0;
+        v[107] = health * bot.getFoodLevel() / 20.0;
+        v[108] = clamp(bot.getVelocity().getY() / 0.6, -1, 1);
+        v[109] = clamp(bot.getVelocity().setY(0).length() / 0.4, 0, 1);
+        v[110] = eyes == Material.WATER || eyes == Material.BUBBLE_COLUMN ? 1 : 0;
+        v[111] = bot.getInventory().getHelmet() != null
+                && bot.getInventory().getHelmet().containsEnchantment(org.bukkit.enchantments.Enchantment.RESPIRATION) ? 1 : 0;
+        double dayAngle = time / 24000.0 * Math.PI * 2.0;
+        v[112] = (Math.sin(dayAngle) + 1.0) * 0.5;
+        v[113] = (Math.cos(dayAngle) + 1.0) * 0.5;
+        String biome = bot.getLocation().getBlock().getBiome().name().toLowerCase(java.util.Locale.ROOT);
+        String[] biomeGroups = {"ocean","forest","plains","desert","taiga","swamp","mountain","jungle",
+                "savanna","snow","river","beach","nether","end"};
+        for (int i=0;i<biomeGroups.length;i++) v[114+i]=biome.contains(biomeGroups[i])?1:0;
         return v;
+    }
+
+    private static boolean isFood(String name) {
+        return name.equals("BREAD") || name.equals("APPLE") || name.equals("GOLDEN_APPLE")
+                || name.equals("ENCHANTED_GOLDEN_APPLE") || name.equals("BAKED_POTATO")
+                || name.equals("COOKED_BEEF") || name.equals("COOKED_PORKCHOP")
+                || name.equals("COOKED_CHICKEN") || name.equals("COOKED_MUTTON")
+                || name.equals("COOKED_RABBIT") || name.equals("COOKED_COD")
+                || name.equals("COOKED_SALMON") || name.endsWith("_STEW")
+                || name.endsWith("_SOUP") || name.equals("CARROT") || name.equals("GOLDEN_CARROT")
+                || name.equals("POTATO") || name.equals("BEETROOT") || name.equals("MELON_SLICE")
+                || name.equals("SWEET_BERRIES") || name.equals("GLOW_BERRIES") || name.equals("DRIED_KELP");
     }
 
     private static double clamp(double value, double min, double max) {

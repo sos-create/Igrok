@@ -74,6 +74,17 @@ jobs:
             echo "Igrok reported a runtime error during the smoke test."
             exit 1
           fi
+          MODEL="plugins/Igrok/neural/brain.bin"
+          if [ ! -f "$MODEL" ]; then
+            echo "Standalone neural model was not created at $MODEL"
+            exit 1
+          fi
+          MODEL_SIZE=$(stat -c%s "$MODEL")
+          if [ "$MODEL_SIZE" -ne 1030124 ]; then
+            echo "Unexpected neural model size: $MODEL_SIZE bytes (expected 1030124)"
+            exit 1
+          fi
+          echo "Standalone neural model verified: $MODEL_SIZE bytes"
       - name: Upload Paper runtime log
         if: always()
         uses: actions/upload-artifact@v4
