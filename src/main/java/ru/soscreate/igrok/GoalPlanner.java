@@ -21,7 +21,11 @@ import java.util.Map;
 final class GoalPlanner {
     enum Goal { IDLE, FLEE, DEFEND, FOLLOW, MINE, HUNT, SLEEP, EXPLORE }
 
-    private final MiniBrainNetwork neural = new MiniBrainNetwork();
+    private final MiniBrainNetwork neural;
+
+    GoalPlanner(java.io.File modelFile) {
+        this.neural = new MiniBrainNetwork(modelFile);
+    }
     private double[] lastFeatures;
     private Goal lastExecutedGoal = Goal.IDLE;
 
