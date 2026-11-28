@@ -9,12 +9,13 @@ import java.util.zip.GZIPOutputStream;
 
 /**
  * Expanded two-hidden-layer policy network.
- * 64 inputs -> 448 neurons -> 256 neurons -> 8 goal scores.
- * Float32 weights occupy 581,632 bytes (plus biases), so this is a real
- * >500 KB model rather than padding. Every neuron participates in inference.
+ * 128 inputs -> 480 neurons -> 400 neurons -> 8 goal scores.
+ * Float32 weights and biases occupy 1,030,112 bytes (about 1 MB). Every neuron
+ * participates in inference; inputs include live survival, inventory, biome,
+ * weather, dimension, movement and equipment context.
  */
 final class MiniBrainNetwork {
-    static final int INPUTS=64, HIDDEN_1=448, HIDDEN_2=256, OUTPUTS=GoalPlanner.Goal.values().length;
+    static final int INPUTS=128, HIDDEN_1=480, HIDDEN_2=400, OUTPUTS=GoalPlanner.Goal.values().length;
     private static final long TRAINING_WARMUP=200;
     private static final float LEARNING_RATE=0.0015f, MAX_WEIGHT=3.0f;
     private final float[][] w1=new float[HIDDEN_1][INPUTS];
@@ -107,17 +108,17 @@ final class MiniBrainNetwork {
         try {
             ByteArrayOutputStream bytes=new ByteArrayOutputStream(600_000);
             try(DataOutputStream out=new DataOutputStream(new GZIPOutputStream(bytes))) {
-                out.writeInt(2); out.writeLong(samples);
+                out.writeInt(3); out.writeLong(samples);
                 write(out,w1); write(out,b1); write(out,w2); write(out,b2); write(out,w3); write(out,b3);
             }
-            data.set("brain.neural.model-v2",Base64.getEncoder().encodeToString(bytes.toByteArray()));
+            data.set("brain.neural.model-v3",Base64.getEncoder().encodeToString(bytes.toByteArray()));
         } catch(IOException e) { throw new IllegalStateException("Cannot save neural model",e); }
     }
     void loadState(YamlConfiguration data) {
-        String encoded=data.getString("brain.neural.model-v2");
+        String encoded=data.getString("brain.neural.model-v3");
         if(encoded==null||encoded.isBlank())return;
         try(DataInputStream in=new DataInputStream(new GZIPInputStream(new ByteArrayInputStream(Base64.getDecoder().decode(encoded))))) {
-            if(in.readInt()!=2)return;
+            if(in.readInt()!=3)return;
             long loadedSamples=in.readLong();
             read(in,w1); read(in,b1); read(in,w2); read(in,b2); read(in,w3); read(in,b3);
             samples=Math.max(0,loadedSamples);
