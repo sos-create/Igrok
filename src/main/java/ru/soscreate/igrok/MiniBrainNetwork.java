@@ -34,7 +34,6 @@ final class MiniBrainNetwork {
         init(w2,r,(float)Math.sqrt(2.0/HIDDEN_1));
         init(w3,r,(float)Math.sqrt(2.0/HIDDEN_2));
         loadModel();
-        if (modelFile != null && !modelFile.isFile()) saveState(null);
     }
     private static void init(float[][] w,Random r,float scale) {
         for(float[] row:w) for(int i=0;i<row.length;i++) row[i]=(r.nextFloat()*2f-1f)*scale;
@@ -133,8 +132,62 @@ final class MiniBrainNetwork {
         }
     }
 
-    void loadState(YamlConfiguration ignored) {
-        loadModel();
+    void loadState(YamlConfiguration legacyState) {
+        if (modelFile != null && modelFile.isFile()) {
+            loadModel();
+            return;
+        }
+        if (legacyState != null) {
+            String encoded = legacyState.getString("brain.neural.model-v2");
+            if (encoded != null && !encoded.isBlank() && migrateLegacyModel(encoded)) return;
+        }
+        // First install, or no compatible legacy snapshot: create a clean
+        // standalone model immediately so the data file exists after startup.
+        saveState(null);
+    }
+
+    /**
+     * Preserve learning from 0.9.65's 64-448-256-8 policy. Existing weights
+     * are copied into the matching upper-left regions of the expanded network;
+     * newly added inputs/neurons keep deterministic fresh initialization.
+     */
+    private boolean migrateLegacyModel(String encoded) {
+        try (DataInputStream in = new DataInputStream(new GZIPInputStream(
+                new ByteArrayInputStream(Base64.getDecoder().decode(encoded))))) {
+            if (in.readInt() != 2) return false;
+            long oldSamples = in.readLong();
+            float[][] oldW1 = new float[448][64];
+            float[] oldB1 = new float[448];
+            float[][] oldW2 = new float[256][448];
+            float[] oldB2 = new float[256];
+            float[][] oldW3 = new float[8][256];
+            float[] oldB3 = new float[8];
+            read(in, oldW1); read(in, oldB1); read(in, oldW2);
+            read(in, oldB2); read(in, oldW3); read(in, oldB3);
+            if (in.read() != -1) return false;
+
+            for (int i=0;i<oldW1.length;i++) {
+                System.arraycopy(oldW1[i], 0, w1[i], 0, oldW1[i].length);
+            }
+            System.arraycopy(oldB1, 0, b1, 0, oldB1.length);
+            for (int i=0;i<oldW2.length;i++) {
+                System.arraycopy(oldW2[i], 0, w2[i], 0, oldW2[i].length);
+            }
+            System.arraycopy(oldB2, 0, b2, 0, oldB2.length);
+            for (int i=0;i<oldW3.length;i++) {
+                System.arraycopy(oldW3[i], 0, w3[i], 0, oldW3[i].length);
+            }
+            System.arraycopy(oldB3, 0, b3, 0, oldB3.length);
+            samples = Math.max(0, oldSamples);
+            saveState(null);
+            org.bukkit.Bukkit.getLogger().info("[Igrok] Старая нейросеть 0.9.65 перенесена в новый формат; "
+                    + samples + " обучающих примеров сохранено.");
+            return modelFile != null && modelFile.isFile();
+        } catch (Exception error) {
+            org.bukkit.Bukkit.getLogger().warning("[Igrok] Не удалось перенести старую нейросеть; "
+                    + "будет создана новая модель: " + error.getMessage());
+            return false;
+        }
     }
 
     private void loadModel() {
