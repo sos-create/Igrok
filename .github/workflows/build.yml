@@ -33,3 +33,51 @@ jobs:
           name: Igrok-Paper-1.21.4
           path: build/libs/Igrok-*.jar
           if-no-files-found: error
+      - name: Download official Paper 1.21.4 build 232
+        run: |
+          curl -fsSL --retry 3 -A "Igrok-CI/1.0 (https://github.com/sos-create/Igrok)" \
+            "https://fill-data.papermc.io/v1/objects/5ee4f542f628a14c644410b08c94ea42e772ef4d29fe92973636b6813d4eaffc/paper-1.21.4-232.jar" \
+            -o paper-1.21.4-232.jar
+          echo "5ee4f542f628a14c644410b08c94ea42e772ef4d29fe92973636b6813d4eaffc  paper-1.21.4-232.jar" | sha256sum -c -
+      - name: Boot a clean Paper server with Igrok
+        run: |
+          mkdir -p runtime/plugins
+          cp paper-1.21.4-232.jar runtime/paper.jar
+          cp build/libs/Igrok-*.jar runtime/plugins/Igrok.jar
+          printf 'eula=true\n' > runtime/eula.txt
+          cat > runtime/server.properties <<'EOF'
+          server-port=25565
+          server-ip=127.0.0.1
+          online-mode=false
+          level-name=world
+          level-seed=123456789
+          level-type=minecraft:normal
+          spawn-protection=0
+          view-distance=4
+          simulation-distance=4
+          max-players=4
+          motd=Igrok runtime smoke test
+          EOF
+          cd runtime
+          set +e
+          timeout --signal=TERM 120s java -Xms512M -Xmx2G -jar paper.jar --nogui > server.log 2>&1
+          result=$?
+          set -e
+          cat server.log
+          if [ "$result" -ne 124 ] && [ "$result" -ne 143 ] && [ "$result" -ne 0 ]; then
+            echo "Paper process exited unexpectedly: $result"
+            exit "$result"
+          fi
+          grep -q "Igrok 0.9.61 survival player agent enabled" server.log
+          grep -q "Igrok spawned successfully" server.log
+          if grep -E "Error occurred while enabling Igrok|Could not load 'plugins/Igrok.jar'|\[Igrok\] Ошибка в модуле" server.log; then
+            echo "Igrok reported a runtime error during the smoke test."
+            exit 1
+          fi
+      - name: Upload Paper runtime log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Igrok-Paper-runtime-log
+          path: runtime/server.log
+          if-no-files-found: ignore
