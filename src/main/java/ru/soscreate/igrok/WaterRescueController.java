@@ -15,6 +15,8 @@ import org.bukkit.util.Vector;
 final class WaterRescueController {
     private final Player bot;
     private Location lastShore;
+    private int tickCounter;
+    private int nextShoreSearchTick;
 
     WaterRescueController(Player bot) {
         this.bot = bot;
@@ -22,6 +24,7 @@ final class WaterRescueController {
 
     boolean tick() {
         if (bot == null || !bot.isValid() || bot.isDead()) return false;
+        tickCounter++;
         Location current = bot.getLocation();
         Block feet = current.getBlock();
         Block eyes = bot.getEyeLocation().getBlock();
@@ -29,15 +32,17 @@ final class WaterRescueController {
         if (!wet) {
             if (bot.isSwimming()) bot.setSwimming(false);
             lastShore = null;
+            nextShoreSearchTick = tickCounter;
             return false;
         }
 
         bot.setSprinting(false);
         bot.setSwimming(true);
-        if (lastShore == null || lastShore.getWorld() != bot.getWorld()
-                || current.distanceSquared(lastShore) < 2.25
-                || !isSafeShore(lastShore)) {
-            lastShore = findNearestShore(current, 16);
+        boolean shoreInvalid = lastShore != null && (lastShore.getWorld() != bot.getWorld()
+                || current.distanceSquared(lastShore) < 2.25 || !isSafeShore(lastShore));
+        if ((lastShore == null || shoreInvalid) && tickCounter >= nextShoreSearchTick) {
+            lastShore = findNearestShore(current, 12);
+            nextShoreSearchTick = tickCounter + 20;
         }
 
         Vector direction;
