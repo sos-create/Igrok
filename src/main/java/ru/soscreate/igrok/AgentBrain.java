@@ -34,6 +34,7 @@ final class AgentBrain {
     private final Map<UUID, Long> lastAttackReplyAt = new HashMap<>();
     private final Map<UUID, Long> lastAttackPenaltyAt = new HashMap<>();
     private AgentNavigator navigator;
+    private WaterRescueController waterRescue;
     private int navigatorEntityId = Integer.MIN_VALUE;
 
     private GoalPlanner.Goal goal = GoalPlanner.Goal.IDLE;
@@ -305,6 +306,7 @@ final class AgentBrain {
 
         boolean respawned = navigatorEntityId != Integer.MIN_VALUE;
         navigator = new AgentNavigator(bot, plugin.skills());
+        waterRescue = new WaterRescueController(bot);
         navigatorEntityId = currentEntityId;
         if (respawned) resetTransientStateAfterRespawn();
     }
@@ -379,6 +381,12 @@ final class AgentBrain {
         Player bot = plugin.controller().bukkitPlayer();
         if (bot == null || !bot.isOnline() || bot.isDead()) return;
         ensureNavigator(bot);
+        if (waterRescue != null && waterRescue.tick()) {
+            state = "Плыву к берегу и держусь на поверхности";
+            decisionReason = "Вода временно важнее обычных задач: всплываю, ищу безопасный берег и не продолжаю маршрут под водой.";
+            decisionConfidence = 1.0;
+            return;
+        }
         survival.tick(bot, tickCounter);
 
         // A recent player attack temporarily overrides every voluntary activity.
@@ -1135,7 +1143,7 @@ final class AgentBrain {
         GoalPlanner.Decision decision = planner.evaluate(new GoalPlanner.Situation(
                 health, maxHealth, threatDistance, threat != null,
                 followed != null, miningRequested, explore, attackRequested,
-                personality.bravery(), personality.curiosity(), goal));
+                personality.bravery(), personality.curiosity(), goal), bot);
         GoalPlanner.Goal chosen = decision.goal();
         decisionReason = decision.reason();
         decisionConfidence = decision.confidence();
