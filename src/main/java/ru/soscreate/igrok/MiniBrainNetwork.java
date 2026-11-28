@@ -324,8 +324,14 @@ final class MiniBrainNetwork {
         // by agent-state.yml, without forcing a training pass during saving.
         YamlConfiguration persisted = new YamlConfiguration();
         persistReplay(queue, persisted);
+        YamlConfiguration reloaded = new YamlConfiguration();
+        try {
+            reloaded.loadFromString(persisted.saveToString());
+        } catch (org.bukkit.configuration.InvalidConfigurationException error) {
+            return false;
+        }
         ArrayDeque<ReplaySample> restored = new ArrayDeque<>();
-        restoreReplay(restored, persisted);
+        restoreReplay(restored, reloaded);
         if (restored.size() != MAX_PENDING_REWARDS) return false;
 
         ReplaySample strongest = pollHighestPriorityReward(restored);
