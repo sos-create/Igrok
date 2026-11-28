@@ -131,6 +131,10 @@ final class FakePlayerController {
             // Update both the client's requested radius and Paper's per-player
             // tracking distances after the destination has been installed.
             created.updateOptions(playerClientInfo);
+            // PlayerList may replace/rebind the Bukkit wrapper while registering the
+            // embedded ServerPlayer. Always apply Paper's per-player tracker settings
+            // through the wrapper obtained after registration.
+            bukkitBot = created.getBukkitEntity();
             applyPlayerChunkDistances(bukkitBot, playerChunkRadius);
             // Ordinary survival identity: no operator, creative mode, invulnerability or starter kit.
             bukkitBot.setOp(false);
