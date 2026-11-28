@@ -230,9 +230,11 @@ final class GoalPlanner {
         boolean food=false, sword=false, shield=false, pickaxe=false, axe=false, shovel=false,
                 hoe=false, torch=false, blocks=false, bed=false, table=false, furnace=false,
                 bucket=false, boat=false, rod=false, bow=false, arrows=false;
+        Map<Material, Integer> inventoryCounts = new EnumMap<>(Material.class);
         for (ItemStack item : storage) {
             if (item == null || item.getType().isAir()) continue;
             occupied++;
+            inventoryCounts.merge(item.getType(), item.getAmount(), Integer::sum);
             String name = item.getType().name();
             food |= isFood(name);
             sword |= name.endsWith("_SWORD");
@@ -303,7 +305,7 @@ final class GoalPlanner {
                 Material.COOKED_BEEF, Material.WHEAT, Material.WHEAT_SEEDS, Material.SHIELD
         };
         for (int i = 0; i < keyMaterials.length; i++)
-            v[192 + i] = clamp(inventoryCount(bot, keyMaterials[i]) / 32.0, 0, 1);
+            v[192 + i] = clamp(inventoryCounts.getOrDefault(keyMaterials[i], 0) / 32.0, 0, 1);
 
         // 224-255: equipment, inventory pressure and local world context.
         v[224] = bestToolTier(bot, "PICKAXE") / 6.0;
@@ -332,20 +334,16 @@ final class GoalPlanner {
         v[251] = clamp(bot.getVelocity().getY() / 0.6, -1, 1);
         v[252] = bot.getLocation().getBlock().getLightLevel() / 15.0;
         v[253] = clamp(world.getTemperature(bot.getLocation().getBlockX(), bot.getLocation().getBlockZ()), 0, 1);
-        v[254] = clamp(bot.getNearbyEntities(12, 6, 12).stream()
-                .filter(entity -> entity instanceof org.bukkit.entity.Monster && entity.isValid() && !entity.isDead())
-                .count() / 8.0, 0, 1);
-        v[255] = clamp(bot.getNearbyEntities(12, 6, 12).stream()
-                .filter(entity -> entity instanceof org.bukkit.entity.Animals && entity.isValid() && !entity.isDead())
-                .count() / 8.0, 0, 1);
+        int nearbyMonsters = 0;
+        int nearbyAnimals = 0;
+        for (org.bukkit.entity.Entity entity : bot.getNearbyEntities(12, 6, 12)) {
+            if (!entity.isValid() || entity.isDead()) continue;
+            if (entity instanceof org.bukkit.entity.Monster) nearbyMonsters++;
+            else if (entity instanceof org.bukkit.entity.Animals) nearbyAnimals++;
+        }
+        v[254] = clamp(nearbyMonsters / 8.0, 0, 1);
+        v[255] = clamp(nearbyAnimals / 8.0, 0, 1);
         return v;
-    }
-
-    private static int inventoryCount(Player bot, Material material) {
-        int count = 0;
-        for (ItemStack item : bot.getInventory().getStorageContents())
-            if (item != null && item.getType() == material) count += item.getAmount();
-        return count;
     }
 
     private static int bestToolTier(Player bot, String suffix) {
@@ -406,6 +404,7 @@ final class GoalPlanner {
     }
 
     private static double clamp(double value, double min, double max) {
+        if (!Double.isFinite(value)) return min;
         return Math.max(min, Math.min(max, value));
     }
 }
