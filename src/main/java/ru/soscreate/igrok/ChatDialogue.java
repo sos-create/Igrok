@@ -401,7 +401,7 @@ final class ChatDialogue implements Listener {
             case "stop" -> { plugin.brain().pauseByPlayer(); started = true; }
             case "wood" -> started = plugin.brain().requestMining("wood");
             case "stone" -> started = plugin.brain().requestMining("stone");
-            case "escape" -> started = plugin.brain().requestMining("stone");
+            case "escape" -> started = plugin.brain().requestEscape();
             case "attack" -> started = plugin.brain().attackNearest();
             case "explore" -> { plugin.brain().exploreNow(); started = true; }
             default -> started = false;
