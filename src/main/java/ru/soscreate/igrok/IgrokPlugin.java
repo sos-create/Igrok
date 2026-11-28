@@ -70,6 +70,7 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
     public void onEnable() {
         saveDefaultConfig();
         getConfig().addDefault("chunks.enabled", false);
+        getConfig().addDefault("chunks.player-view-distance", 5);
         getConfig().addDefault("chunks.view-radius", 8);
         getConfig().addDefault("chunks.active-radius", 1);
         getConfig().addDefault("chunks.scout-cache", 24);
