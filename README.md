@@ -1,4 +1,4 @@
-# Igrok 0.9.65
+# Igrok 0.9.70
 
 Paper 1.21.4 server-side player agent (Java 21). Igrok is a lightweight autonomous survival agent built around a fake server-side Player, collision-aware pathfinding with learned obstacle avoidance and jump planning, utility-based goals, associative cognition and compact persistent memory.
 
@@ -10,6 +10,7 @@ Paper 1.21.4 server-side player agent (Java 21). Igrok is a lightweight autonomo
 - Places and uses a furnace to smelt raw meat, fish, potatoes and supported ores; collects output and supplies fuel from coal, charcoal or surplus planks.
 - Finds nearby chests, creates one when possible, and stores surplus wood, stone, ores and selected farming supplies while retaining working materials in its personal inventory.
 - Harvests mature nearby wheat, carrots, potatoes and beetroot, then replants only when it already has the appropriate seed or crop item.
+- Tends existing farms: when no mature crop is ready, it can plant an empty space above existing farmland or soul sand using seeds already in its inventory. It never creates farmland, clears terrain or loads new chunks for farming; the low-frequency scan is configurable.
 - Looks for a bed at night and sleeps when one is available. If it has enough materials, it plans and builds one compact shelter from its own inventory. The builder checks the full material bill first and consumes one item for every block placed.
 - Avoids searching or building through unloaded chunks. Creepers within a larger danger radius trigger retreat rather than closing into melee range.
 
@@ -30,6 +31,7 @@ Paper 1.21.4 server-side player agent (Java 21). Igrok is a lightweight autonomo
 ## Decision and cognition
 
 - The goal planner compares risk, food and material needs, curiosity, personality and active tasks.
+- The goal planner now supplies real positive training targets for hunger-driven hunting and night-time rest, rather than teaching the policy network that these actions are always wrong. Successful hunting, mining jobs and completed exploration waypoints provide additional outcome feedback.
 - Critical survival decisions can interrupt voluntary activities. Player orders are proposals, not commands that override the bot's own survival.
 - The associative cognitive network links language concepts and intentions and learns weighted associations from observed interactions.
 - Dialogue memory uses shared word IDs, phrase IDs and a sparse transition matrix.
