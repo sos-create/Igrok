@@ -34,7 +34,7 @@ import java.util.zip.GZIPOutputStream;
  */
 final class AgentMemory {
     private static final int MAGIC = 0x49474D34; // IGM4
-    private static final int VERSION = 1;
+    private static final int VERSION = 2;
 
     private static final int MAX_PLAYERS = 50;
     private static final int MAX_HISTORY = 24;
@@ -108,8 +108,9 @@ final class AgentMemory {
 
         if (file.isFile()) {
             try {
-                loadCompact();
                 dirty = false;
+                loadCompact();
+                if (dirty) save(); // Upgrade legacy/shifted version-1 data after a successful parse.
                 Bukkit.getLogger().info("[Igrok] Загружена компактная память: "
                         + players.size() + " профилей, " + phraseToId.size() + " фраз.");
                 return;
@@ -120,11 +121,12 @@ final class AgentMemory {
                 mined.clear();
                 phraseMatrix.clear();
                 resetDictionaries();
-                File corrupt = new File(folder, "memory.dat.corrupt");
+                File corrupt = new File(folder, "memory.dat.corrupt-" + System.currentTimeMillis());
                 try {
-                    Files.move(file.toPath(), corrupt.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                    Files.copy(file.toPath(), corrupt.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                    Bukkit.getLogger().warning("[Igrok] Резерв повреждённого файла сохранён: " + corrupt.getName());
                 } catch (IOException backupError) {
-                    Bukkit.getLogger().warning("[Igrok] Не удалось сохранить повреждённую память отдельно: "
+                    Bukkit.getLogger().warning("[Igrok] Не удалось скопировать повреждённую память отдельно: "
                             + backupError.getMessage());
                 }
             }
@@ -156,7 +158,9 @@ final class AgentMemory {
         try (DataInputStream in = new DataInputStream(
                 new GZIPInputStream(Files.newInputStream(file.toPath())))) {
             if (in.readInt() != MAGIC) throw new IOException("Invalid compact-memory signature");
-            if (in.readUnsignedByte() != VERSION) throw new IOException("Unsupported compact-memory version");
+            int formatVersion = in.readUnsignedByte();
+            if (formatVersion < 1 || formatVersion > VERSION)
+                throw new IOException("Unsupported compact-memory version " + formatVersion);
 
             wordToId.clear();
             idToWord.clear();
@@ -176,10 +180,22 @@ final class AgentMemory {
 
             int phraseCount = readVarInt(in);
             if (phraseCount < 1 || phraseCount > MAX_PHRASES) throw new IOException("Invalid phrase table size");
-            idToPhrase.add(new int[0]);
+            // Version 1 had a loader bug that inserted a second dummy phrase at ID 1.
+            // After its next save, row 1 has length 0 and all real phrase rows/links
+            // are shifted by one. Detect and repair that exact signature without
+            // discarding the conversation histories.
+            boolean shiftedVersionOne = false;
             for (int phraseId = 1; phraseId <= phraseCount; phraseId++) {
                 int length = readVarInt(in);
-                if (length < 1 || length > MAX_PHRASE_WORDS) throw new IOException("Invalid phrase length");
+                if (phraseId == 1 && formatVersion == 1 && length == 0) {
+                    shiftedVersionOne = true;
+                    int[] unknownPhrase = new int[]{1};
+                    idToPhrase.add(unknownPhrase);
+                    phraseToId.put(phraseKey(unknownPhrase), 1);
+                    continue;
+                }
+                if (length < 1 || length > MAX_PHRASE_WORDS)
+                    throw new IOException("Invalid phrase length " + length + " at phrase " + phraseId);
                 int[] tokens = new int[length];
                 for (int j = 0; j < length; j++) {
                     tokens[j] = readVarInt(in);
@@ -195,6 +211,10 @@ final class AgentMemory {
                 int x = readVarInt(in);
                 int y = readVarInt(in);
                 int count = readVarInt(in);
+                if (shiftedVersionOne) {
+                    if (x > 0) x++;
+                    if (y > 0) y++;
+                }
                 if (x > phraseCount || y > phraseCount) throw new IOException("Invalid phrase matrix coordinate");
                 phraseMatrix.put(pairKey(x, y), count);
             }
@@ -224,6 +244,7 @@ final class AgentMemory {
                 record.lastAction = in.readByte() - 1;
                 if (record.lastAction < -1 || record.lastAction >= 5) record.lastAction = -1;
                 record.lastPhraseId = readVarInt(in);
+                if (shiftedVersionOne && record.lastPhraseId > 0) record.lastPhraseId++;
                 if (record.lastPhraseId < 1 || record.lastPhraseId > phraseCount) record.lastPhraseId = 1;
 
                 int historyCount = in.readUnsignedByte();
@@ -232,12 +253,18 @@ final class AgentMemory {
                     boolean fromBot = in.readBoolean();
                     long time = readVarLong(in);
                     int phraseId = readVarInt(in);
+                    if (shiftedVersionOne && phraseId > 0) phraseId++;
                     if (phraseId < 1 || phraseId > phraseCount) phraseId = 1;
                     record.history.addLast(new Entry(fromBot, time, phraseId));
                 }
                 players.put(id, record);
             }
             trimPlayers();
+            if (in.read() != -1) throw new IOException("Trailing compact-memory data");
+            dirty = formatVersion != VERSION || shiftedVersionOne;
+            if (shiftedVersionOne) {
+                Bukkit.getLogger().warning("[Igrok] Исправлена старая таблица фраз memory.dat; история восстановлена.");
+            }
         }
     }
 
@@ -386,16 +413,36 @@ final class AgentMemory {
         }
 
         try {
-            Files.move(temporary.toPath(), file.toPath(),
-                    StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            replaceFileWithWindowsFallback(temporary, file);
             dirty = false;
-        } catch (IOException atomicUnsupported) {
-            try {
-                Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING);
-                dirty = false;
-            } catch (IOException error) {
-                Bukkit.getLogger().warning("[Igrok] Не удалось заменить memory.dat: " + error.getMessage());
-            }
+        } catch (IOException error) {
+            Bukkit.getLogger().warning("[Igrok] Не удалось заменить memory.dat: " + error.getMessage());
+        }
+    }
+
+    private static void replaceFileWithWindowsFallback(File temporary, File destination) throws IOException {
+        IOException firstFailure;
+        try {
+            Files.move(temporary.toPath(), destination.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            return;
+        } catch (IOException error) {
+            firstFailure = error;
+        }
+        try {
+            Files.move(temporary.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            return;
+        } catch (IOException ignored) {
+            // Windows antivirus/indexing can briefly deny a rename; try a direct replace copy.
+        }
+        try {
+            Files.copy(temporary.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            if (Files.size(destination.toPath()) != Files.size(temporary.toPath()))
+                throw new IOException("copied memory file size mismatch");
+            Files.deleteIfExists(temporary.toPath());
+        } catch (IOException copyFailure) {
+            copyFailure.addSuppressed(firstFailure);
+            throw copyFailure;
         }
     }
 
