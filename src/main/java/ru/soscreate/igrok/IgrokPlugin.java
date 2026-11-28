@@ -1,6 +1,7 @@
 package ru.soscreate.igrok;
 
 import org.bukkit.Bukkit;
+import org.bukkit.HeightMap;
 import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.Material;
@@ -324,14 +325,18 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
 
     private void finishSpawn() {
         if (controller.isSpawned()) return;
-        if (!spawnAtSavedLocation()) spawnAtDefaultWorldSpawn();
+        // Igrok always starts at the same world spawn used for ordinary player respawns.
+        // Saved coordinates are retained for memory/history, but never used as a spawn point.
+        if (!spawnAtDefaultWorldSpawn()) {
+            scheduleInitialSpawnRetry("the configured world respawn point is not available yet");
+        }
     }
 
     /**
-     * Loads the target chunk asynchronously. This is a temporary chunk access, not a
-     * force-load ticket; no server thread is blocked while terrain is read/generated.
+     * Loads only the official world-spawn chunk asynchronously. This is a temporary
+     * chunk access, not a force-load ticket; no server thread is blocked.
      */
-    private void loadSpawnChunk(Location target, boolean fallbackToWorldSpawn, boolean fallbackToOnlinePlayer) {
+    private void loadSpawnChunk(Location target) {
         if (target == null || target.getWorld() == null || !isEnabled()) return;
         if (spawnPending) return;
         spawnPending = true;
@@ -347,28 +352,17 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
                     nextRespawnAttemptAtMillis = System.currentTimeMillis() + 10_000L;
                     getLogger().warning("Could not asynchronously load Igrok spawn chunk at "
                             + chunkX + ", " + chunkZ + ": " + (error == null ? "chunk unavailable" : error.getMessage()));
-                    if (fallbackToWorldSpawn) {
-                        if (!spawnAtDefaultWorldSpawn()) scheduleInitialSpawnRetry("the saved-location fallback world is unavailable");
-                    } else if (fallbackToOnlinePlayer) {
-                        if (!spawnNearOnlinePlayer()) scheduleInitialSpawnRetry("the world spawn chunk could not be loaded and no player is online for fallback");
-                    } else {
-                        scheduleInitialSpawnRetry("the spawn chunk could not be loaded");
-                    }
+                    scheduleInitialSpawnRetry("the official world-spawn chunk could not be loaded");
                     return;
                 }
                 Location safe = findSafeSpawn(target);
                 if (safe == null) {
                     nextRespawnAttemptAtMillis = System.currentTimeMillis() + 10_000L;
-                    getLogger().warning("No safe Igrok spawn surface was found within 32 blocks of "
-                            + world.getName() + " at " + target.getBlockX() + ", " + target.getBlockY()
-                            + ", " + target.getBlockZ() + ".");
-                    if (fallbackToWorldSpawn) {
-                        if (!spawnAtDefaultWorldSpawn()) scheduleInitialSpawnRetry("the saved location was unsafe and the fallback world is unavailable");
-                    } else if (fallbackToOnlinePlayer) {
-                        if (!spawnNearOnlinePlayer()) scheduleInitialSpawnRetry("no safe world-spawn surface and no online player is available for fallback");
-                    } else {
-                        scheduleInitialSpawnRetry("no safe surface position was found near the selected player");
-                    }
+                    getLogger().warning("No safe natural surface was found within 8 blocks of the official world spawn "
+                            + world.getName() + " at " + target.getBlockX() + ", " + target.getBlockZ()
+                            + ". Igrok will keep retrying this world-spawn area; it will not spawn underground or beside a player.");
+                    nextRespawnAttemptAtMillis = System.currentTimeMillis() + 10_000L;
+                    scheduleInitialSpawnRetry("no safe surface was found near the official world spawn");
                     return;
                 }
                 if (!controller.spawn(safe, getConfig().getString("bot-name", "Igrok"))) {
@@ -379,7 +373,11 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
                 }
                 hasEverSpawned = true;
                 nextRespawnAttemptAtMillis = 0L;
-                getLogger().info("Igrok spawned successfully in loaded chunk " + chunkX + ", " + chunkZ + ".");
+                getLogger().info("Igrok spawned successfully on the world-spawn surface at "
+                        + world.getName() + " " + safe.getBlockX() + " " + safe.getBlockY() + " "
+                        + safe.getBlockZ() + (safe.getBlockX() == target.getBlockX()
+                            && safe.getBlockZ() == target.getBlockZ()
+                            ? " (exact world spawn column)." : " (nearest safe surface beside world spawn)."));
                 // A construction paused for combat must be rebound to the new
                 // fake-player entity before the general saved-state restore runs.
                 houseBuilder.onBotRespawn(controller.bukkitPlayer());
@@ -389,17 +387,6 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
                 }
             });
         });
-    }
-
-    private boolean spawnAtSavedLocation() {
-        String worldName = stateData.getString("bot.world", "");
-        World world = worldName.isBlank() ? null : Bukkit.getWorld(worldName);
-        if (world == null || !stateData.contains("bot.x")) return false;
-        Location saved = new Location(world, stateData.getDouble("bot.x"), stateData.getDouble("bot.y"),
-                stateData.getDouble("bot.z"), (float) stateData.getDouble("bot.yaw"),
-                (float) stateData.getDouble("bot.pitch"));
-        loadSpawnChunk(saved, true, false);
-        return true;
     }
 
     private void savePersistentState() {
@@ -437,47 +424,35 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         Location spawn = world.getSpawnLocation().clone();
         spawn.setX(spawn.getBlockX() + 0.5);
         spawn.setZ(spawn.getBlockZ() + 0.5);
-        loadSpawnChunk(spawn, false, true);
+        getLogger().info("Igrok will use the official world respawn point: " + world.getName()
+                + " " + spawn.getBlockX() + " " + spawn.getBlockZ() + ".");
+        loadSpawnChunk(spawn);
         return true;
     }
 
-    /** Uses a currently online player's loaded area if the configured world spawn is unsuitable. */
-    private boolean spawnNearOnlinePlayer() {
-        Player player = Bukkit.getOnlinePlayers().stream()
-                .filter(candidate -> candidate.isOnline()
-                        && !candidate.getName().equalsIgnoreCase(getConfig().getString("bot-name", "Igrok")))
-                .findFirst().orElse(null);
-        if (player == null) return false;
-        Location target = player.getLocation().clone().add(3.0, 0.0, 0.0);
-        getLogger().info("World spawn is unsuitable; trying a safe nearby position beside online player "
-                + player.getName() + ".");
-        loadSpawnChunk(target, false, false);
-        return true;
-    }
-
-    /** Finds a safe standing position near the requested point after its chunk is loaded. */
+    /**
+     * Finds the actual outdoor surface at the world-respawn X/Z first. It uses
+     * MOTION_BLOCKING_NO_LEAVES and checks only the top surface; it never accepts
+     * a cave floor, tree canopy, water column, fence, slab or partial block as spawn.
+     */
     private Location findSafeSpawn(Location origin) {
         if (origin == null || origin.getWorld() == null) return null;
         World world = origin.getWorld();
         int baseX = origin.getBlockX();
         int baseZ = origin.getBlockZ();
-        // A custom/old world may have an unsafe spawn (water, trees, cliffs or
-        // player-built structures). Search a wider, already-loaded area only;
-        // this never force-loads dozens of chunks during startup.
-        for (int radius = 0; radius <= 32; radius++) {
+        for (int radius = 0; radius <= 8; radius++) {
             for (int dx = -radius; dx <= radius; dx++) {
                 for (int dz = -radius; dz <= radius; dz++) {
                     if (Math.max(Math.abs(dx), Math.abs(dz)) != radius) continue;
                     int x = baseX + dx;
                     int z = baseZ + dz;
                     if (!world.isChunkLoaded(x >> 4, z >> 4)) continue;
-                    int highest = world.getHighestBlockYAt(x, z);
-                    int lowestFeetY = Math.max(world.getMinHeight() + 1, highest - 32);
-                    for (int feetY = highest + 1; feetY >= lowestFeetY; feetY--) {
-                        Location candidate = new Location(world, x + 0.5, feetY, z + 0.5,
-                                origin.getYaw(), origin.getPitch());
-                        if (isSafeSpawn(candidate)) return candidate;
-                    }
+                    org.bukkit.block.Block surface = world.getHighestBlockAt(
+                            x, z, HeightMap.MOTION_BLOCKING_NO_LEAVES);
+                    int feetY = surface.getY() + 1;
+                    Location candidate = new Location(world, x + 0.5, feetY, z + 0.5,
+                            origin.getYaw(), origin.getPitch());
+                    if (isSafeSpawn(candidate)) return candidate;
                 }
             }
         }
@@ -496,9 +471,17 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         org.bukkit.block.Block feet = world.getBlockAt(x, y, z);
         org.bukkit.block.Block head = world.getBlockAt(x, y + 1, z);
         org.bukkit.block.Block floor = world.getBlockAt(x, y - 1, z);
+        String floorName = floor.getType().name();
+        boolean naturalFullBlock = floor.getType().isOccluding()
+                && !floorName.endsWith("_LEAVES")
+                && !floorName.endsWith("_LOG") && !floorName.endsWith("_WOOD")
+                && !floorName.endsWith("_STEM") && !floorName.endsWith("_HYPHAE")
+                && !floorName.endsWith("_FENCE") && !floorName.endsWith("_WALL")
+                && !floorName.endsWith("_STAIRS") && !floorName.endsWith("_SLAB")
+                && !floorName.endsWith("_TRAPDOOR") && !floorName.endsWith("_DOOR");
         return feet.isPassable() && head.isPassable() && !feet.isLiquid()
                 && !head.isLiquid() && !isHazardBlock(feet.getType()) && !isHazardBlock(head.getType())
-                && floor.getType().isSolid() && !floor.isLiquid() && !isHazardBlock(floor.getType());
+                && naturalFullBlock && !floor.isLiquid() && !isHazardBlock(floor.getType());
     }
 
     private boolean isHazardBlock(org.bukkit.Material material) {
@@ -717,9 +700,11 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
             Player current = controller == null ? null : controller.bukkitPlayer();
             if (current != null && current.isValid() && !current.isDead()) return;
             if (controller != null) controller.remove();
-            // First return to the saved location; chunk loading is asynchronous.
-            // If that location is unavailable, loadSpawnChunk falls back to world spawn.
-            if (!spawnAtSavedLocation()) spawnAtDefaultWorldSpawn();
+            // Death respawn uses the same official world-spawn point as a normal player.
+            // The previous death location remains in memory only; Igrok never reappears underground.
+            if (!spawnAtDefaultWorldSpawn()) {
+                nextRespawnAttemptAtMillis = System.currentTimeMillis() + 10_000L;
+            }
         }, 40L);
     }
 
