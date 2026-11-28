@@ -2188,7 +2188,8 @@ final class AgentBrain {
 
         boolean delivered = false;
         for (Player recipient : Bukkit.getOnlinePlayers()) {
-            if (recipient.getWorld() != bot.getWorld()
+            if (recipient.getUniqueId().equals(bot.getUniqueId())
+                    || recipient.getWorld() != bot.getWorld()
                     || recipient.getLocation().distanceSquared(bot.getLocation()) > radiusSquared) continue;
             recipient.sendMessage(formatted);
             delivered = true;
