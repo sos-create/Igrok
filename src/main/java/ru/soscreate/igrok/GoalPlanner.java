@@ -189,7 +189,7 @@ final class GoalPlanner {
         v[71] = time >= 12500 && time <= 23500 ? 1 : 0;
         v[72] = world.hasStorm() ? 1 : 0;
         v[73] = world.isThundering() ? 1 : 0;
-        v[74] = clamp(world.getTemperature(bot.getLocation()), 0, 1);
+        v[74] = clamp(world.getTemperature(bot.getLocation().getBlockX(), bot.getLocation().getBlockZ()), 0, 1);
         v[75] = bot.getFireTicks() > 0 ? 1 : 0;
         v[76] = feet == Material.LAVA ? 1 : 0;
         v[77] = feet == Material.POWDER_SNOW ? 1 : 0;
