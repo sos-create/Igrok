@@ -1253,8 +1253,40 @@ final class AgentBrain {
                 plugin.getConfig().getInt("brain.neural-decision-interval-ticks", 200));
         nextNeuralDecisionTick = tickCounter + interval;
         // Capture all Bukkit/world data synchronously. The worker receives only text.
-        String context = localMindContext(null, "Выбери следующую самостоятельную цель для выживания.");
-        mind.chooseGameAction(context).whenComplete((decision, error) -> {
+        // This is a deliberately cheap snapshot. Do not call worldObservation() here:
+        // its 2,200-block visibility scan and recipe catalog were being rebuilt on the
+        // Paper tick thread just to ask the language model for a high-level goal.
+        Player bot = plugin.controller() == null ? null : plugin.controller().bukkitPlayer();
+        if (bot == null || !bot.isOnline()) {
+            neuralDecisionPending.set(false);
+            return;
+        }
+        Location position = bot.getLocation();
+        Block below = bot.getWorld().getBlockAt(position.getBlockX(),
+                position.getBlockY() - 1, position.getBlockZ());
+        StringBuilder snapshot = new StringBuilder(1200);
+        snapshot.append("Minecraft Paper 1.21.4; мир=").append(bot.getWorld().getName())
+                .append("; координаты=").append(position.getBlockX()).append(',')
+                .append(position.getBlockY()).append(',').append(position.getBlockZ())
+                .append("; опора=").append(below.getType().name())
+                .append("; здоровье=").append(Math.round(bot.getHealth()))
+                .append('/').append(Math.round(bot.getMaxHealth()))
+                .append("; голод=").append(bot.getFoodLevel())
+                .append("; время мира=").append(bot.getWorld().getTime())
+                .append("; цель=").append(goal)
+                .append("; состояние=").append(state)
+                .append("; задача добычи=").append(miningMode)
+                .append("; добыто=").append(minedThisTask)
+                .append("; последний урок=").append(lastLesson)
+                .append("\\nИнвентарь: ");
+        int shown = 0;
+        for (ItemStack stack : bot.getInventory().getStorageContents()) {
+            if (stack == null || stack.getType().isAir()) continue;
+            if (shown++ > 0) snapshot.append(", ");
+            snapshot.append(stack.getType().name()).append('x').append(stack.getAmount());
+            if (shown >= 16) break;
+        }
+        mind.chooseGameAction(snapshot.toString()).whenComplete((decision, error) -> {
             neuralDecisionPending.set(false);
             if (error == null && decision != null) completedNeuralDecision.set(decision);
         });
