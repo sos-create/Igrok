@@ -91,13 +91,13 @@ jobs:
             exit 1
           fi
           MODEL_SIZE=$(stat -c%s "$MODEL")
-          if [ "$MODEL_SIZE" -ne 1030124 ]; then
-            echo "Unexpected neural model size: $MODEL_SIZE bytes (expected 1030124)"
+          if [ "$MODEL_SIZE" -ne 30780908 ]; then
+            echo "Unexpected neural model size: $MODEL_SIZE bytes (expected 30780908)"
             exit 1
           fi
-          echo "Standalone neural model verified: $MODEL_SIZE bytes"
-          grep -q "321 обучающих примеров сохранено" server.log
-          echo "Legacy 0.9.65 neural model migration verified"
+          echo "30 MB standalone neural policy verified: $MODEL_SIZE bytes"
+          grep -q "321 примеров сохранено" server.log
+          echo "Legacy 0.9.65 neural model migration into 30 MB policy verified"
           if grep -q "model-v2:" plugins/Igrok/agent-state.yml; then
             echo "Legacy neural snapshot was not removed after migration"
             exit 1

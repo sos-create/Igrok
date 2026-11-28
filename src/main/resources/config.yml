@@ -1,4 +1,4 @@
-# Igrok 0.9.67 configuration
+# Igrok 0.9.68 configuration
 # Optional Mojang account name whose signed player skin Igrok should use.
 # Leave empty to use the standard Steve/Alex fallback skin.
 skin-owner: ""
@@ -56,12 +56,13 @@ brain:
     search-radius: 10
     scan-interval-ticks: 20
     break-ticks: 28
-    blocks-per-order: 4
+    blocks-per-order: 12
     prospecting:
       enabled: true
-      max-tunnels-per-order: 3
-      max-blocks-per-order: 24
-      max-steps-per-tunnel: 8
+      max-tunnels-per-order: 2
+      max-blocks-per-order: 96
+      max-steps-per-tunnel: 48
+      max-blocks-per-tunnel: 96
     # Automatic priorities: survival > iron upgrades > wood/stone/coal > exploration.
 
 autonomy:

@@ -186,11 +186,24 @@ final class SurvivalController {
                 || (bot.getHealth() < bot.getMaxHealth() - 2.0 && bot.getFoodLevel() <= recoveryReserve))) {
             eatFromInventory(bot);
         }
+        // During an actual nearby fight, stop all nonessential inventory work.
+        // Crafting/storage used to run while a zombie was hitting Igrok, which could
+        // rearrange slots and spill recipe overflow at the worst possible moment.
+        boolean combatThreat = bot.getNearbyEntities(8.0, 5.0, 8.0).stream()
+                .filter(Monster.class::isInstance)
+                .map(Monster.class::cast)
+                .anyMatch(monster -> monster.isValid() && !monster.isDead()
+                        && (monster.getTarget() == bot
+                            || monster.getLocation().distanceSquared(bot.getLocation()) <= 16.0));
+        if (combatThreat) {
+            equipBestWeapon(bot);
+            equipBestArmor(bot);
+            nextCraftTick = Math.max(nextCraftTick, tick + 20);
+            return;
+        }
         if (tick >= nextCraftTick) {
             craftUsefulItems(bot, tick);
             equipBestArmor(bot);
-            // Crafting is a continuous work queue, not a once-per-10-second action.
-            // The method below batches a few safe recipes per pass.
             nextCraftTick = tick + 40;
         }
         if (tick >= nextFurnaceTick) {
@@ -697,6 +710,44 @@ final class SurvivalController {
             if (craftResult(bot, Material.IRON_AXE)) return;
         }
 
+        // Build a real combat kit instead of entering fights with only a pickaxe.
+        // Upgrade the weapon after the iron pickaxe and blueprint iron are reserved.
+        int swordTier = bestToolTier(bot, "SWORD");
+        if (swordTier < 3 && count(bot, Material.COBBLESTONE) >= 2 + projectCobbleReserve
+                && count(bot, Material.STICK) >= 1) {
+            if (craftResult(bot, Material.STONE_SWORD)) return;
+        }
+        if (swordTier < 4 && pickTier >= 4
+                && count(bot, Material.IRON_INGOT) >= 2 + protectedProjectIron) {
+            if (craftResult(bot, Material.IRON_SWORD)) return;
+        }
+        if (!hasInventoryItem(bot, Material.SHIELD)
+                && count(bot, Material.IRON_INGOT) >= 1 + protectedProjectIron
+                && planksBeyondProject >= 6) {
+            if (craftResult(bot, Material.SHIELD)) return;
+        }
+        // Spend surplus iron on protection only after the iron pickaxe is secured.
+        if (pickTier >= 4 && count(bot, Material.IRON_INGOT) >= 8 + protectedProjectIron
+                && !hasInventoryItem(bot, Material.IRON_CHESTPLATE)
+                && bot.getInventory().getChestplate() == null) {
+            if (craftResult(bot, Material.IRON_CHESTPLATE)) return;
+        }
+        if (pickTier >= 4 && count(bot, Material.IRON_INGOT) >= 7 + protectedProjectIron
+                && !hasInventoryItem(bot, Material.IRON_LEGGINGS)
+                && bot.getInventory().getLeggings() == null) {
+            if (craftResult(bot, Material.IRON_LEGGINGS)) return;
+        }
+        if (pickTier >= 4 && count(bot, Material.IRON_INGOT) >= 5 + protectedProjectIron
+                && !hasInventoryItem(bot, Material.IRON_HELMET)
+                && bot.getInventory().getHelmet() == null) {
+            if (craftResult(bot, Material.IRON_HELMET)) return;
+        }
+        if (pickTier >= 4 && count(bot, Material.IRON_INGOT) >= 4 + protectedProjectIron
+                && !hasInventoryItem(bot, Material.IRON_BOOTS)
+                && bot.getInventory().getBoots() == null) {
+            if (craftResult(bot, Material.IRON_BOOTS)) return;
+        }
+
         // Food is crafted only when hunger is low and there is no edible inventory.
         if (bot.getFoodLevel() <= 10 && !hasFood(bot)
                 && count(bot, Material.WHEAT) >= 3) {
@@ -794,6 +845,15 @@ final class SurvivalController {
             }
         }
         return false;
+    }
+
+    private boolean hasInventoryItem(Player bot, Material material) {
+        for (ItemStack item : bot.getInventory().getStorageContents())
+            if (item != null && item.getType() == material) return true;
+        for (ItemStack item : bot.getInventory().getArmorContents())
+            if (item != null && item.getType() == material) return true;
+        ItemStack offhand = bot.getInventory().getItemInOffHand();
+        return offhand != null && offhand.getType() == material;
     }
 
     private int emptyStorageSlots(Player bot) {
@@ -1268,6 +1328,11 @@ final class SurvivalController {
 
     private boolean consumeAndCraft(Player bot, Recipe recipe, List<RecipeChoice> ingredients) {
         PlayerInventory inventory = bot.getInventory();
+        // Keep an exact rollback copy. A recipe is never allowed to consume
+        // ingredients and then throw the crafted result onto the ground.
+        ItemStack[] originalContents = inventory.getStorageContents();
+        for (int i = 0; i < originalContents.length; i++)
+            if (originalContents[i] != null) originalContents[i] = originalContents[i].clone();
         int[] reserved = new int[36];
         for (RecipeChoice choice : ingredients) {
             boolean found = false;
@@ -1300,8 +1365,12 @@ final class SurvivalController {
 
         ItemStack output = recipe.getResult().clone();
         Map<Integer, ItemStack> overflow = inventory.addItem(output);
-        for (ItemStack leftover : overflow.values()) {
-            bot.getWorld().dropItemNaturally(bot.getLocation(), leftover);
+        if (!overflow.isEmpty()) {
+            // Full inventory: restore every consumed ingredient and postpone craft.
+            // Igrok never discards tools, ore, food or project materials to make room.
+            inventory.setStorageContents(originalContents);
+            bot.updateInventory();
+            return false;
         }
         bot.updateInventory();
         plugin.skills().gain("crafting", 2);

@@ -1652,7 +1652,9 @@ final class AgentBrain {
         if (miningMode.equals("iron") && survivalToolTier(bot, "PICKAXE") < 3) return null;
         if (miningMode.equals("redstone") && survivalToolTier(bot, "PICKAXE") < 4) return null;
         if (!prospectingActive && !beginProspecting(bot)) return null;
-        if (prospectingSteps >= maxProspectingSteps() || prospectingBlocks >= 20) {
+        int tunnelBlockLimit = Math.max(8, Math.min(128,
+                plugin.getConfig().getInt("brain.mining.prospecting.max-blocks-per-tunnel", 64)));
+        if (prospectingSteps >= maxProspectingSteps() || prospectingBlocks >= tunnelBlockLimit) {
             endProspectingPass();
             return null;
         }
@@ -1702,6 +1704,11 @@ final class AgentBrain {
         if (distanceSquared <= 0.55) {
             prospectingX += prospectingDx;
             prospectingZ += prospectingDz;
+            // Iron/coal/redstone prospecting descends as a safe 1-block staircase.
+            // Stone gathering stays level; no new chunks are loaded by this routine.
+            if (miningMode.equals("iron") || miningMode.equals("coal") || miningMode.equals("redstone")) {
+                prospectingY = Math.max(bot.getWorld().getMinHeight() + 2, prospectingY - 1);
+            }
             prospectingStage = 0;
             prospectingSteps++;
             return findProspectingTarget(bot);
@@ -1721,13 +1728,13 @@ final class AgentBrain {
     }
 
     private int maxProspectingBlocks() {
-        return Math.max(4, Math.min(64,
-                plugin.getConfig().getInt("brain.mining.prospecting.max-blocks-per-order", 24)));
+        return Math.max(4, Math.min(128,
+                plugin.getConfig().getInt("brain.mining.prospecting.max-blocks-per-order", 64)));
     }
 
     private int maxProspectingSteps() {
-        return Math.max(2, Math.min(16,
-                plugin.getConfig().getInt("brain.mining.prospecting.max-steps-per-tunnel", 8)));
+        return Math.max(2, Math.min(64,
+                plugin.getConfig().getInt("brain.mining.prospecting.max-steps-per-tunnel", 24)));
     }
 
     private boolean beginProspecting(Player bot) {
@@ -1735,8 +1742,11 @@ final class AgentBrain {
                 || prospectingTotalBlocks >= maxProspectingBlocks()
                 || survivalToolTier(bot, "PICKAXE") < 1) return false;
         Location location = bot.getLocation();
-        int y = location.getBlockY();
         World world = bot.getWorld();
+        boolean descendingOreTunnel = miningMode.equals("iron") || miningMode.equals("coal")
+                || miningMode.equals("redstone");
+        int y = location.getBlockY();
+        int tunnelY = descendingOreTunnel ? y - 1 : y;
         int[][] directions = {{0, 1}, {-1, 0}, {0, -1}, {1, 0}};
         Vector facing = location.getDirection();
         facing.setY(0);
@@ -1752,12 +1762,12 @@ final class AgentBrain {
             int x = location.getBlockX() + dx;
             int z = location.getBlockZ() + dz;
             if (!world.isChunkLoaded(x >> 4, z >> 4)
-                    || !world.getWorldBorder().isInside(new Location(world, x + 0.5, y, z + 0.5))) {
+                    || !world.getWorldBorder().isInside(new Location(world, x + 0.5, tunnelY, z + 0.5))) {
                 continue;
             }
-            Block lower = world.getBlockAt(x, y, z);
-            Block upper = world.getBlockAt(x, y + 1, z);
-            Block floor = world.getBlockAt(x, y - 1, z);
+            Block lower = world.getBlockAt(x, tunnelY, z);
+            Block upper = world.getBlockAt(x, tunnelY + 1, z);
+            Block floor = world.getBlockAt(x, tunnelY - 1, z);
             if (lower.isLiquid() || upper.isLiquid() || !floor.getType().isSolid()
                     || floor.isLiquid() || isProspectingHazard(floor.getType())
                     || isProspectingHazard(lower.getType()) || isProspectingHazard(upper.getType())) continue;
@@ -1774,7 +1784,7 @@ final class AgentBrain {
         }
         if (bestScore < -0.25) return false;
         prospectingX = location.getBlockX() + bestDx;
-        prospectingY = y;
+        prospectingY = tunnelY;
         prospectingZ = location.getBlockZ() + bestDz;
         prospectingDx = bestDx;
         prospectingDz = bestDz;
@@ -1793,6 +1803,11 @@ final class AgentBrain {
                 || material == Material.TUFF || material == Material.GRANITE
                 || material == Material.DIORITE || material == Material.ANDESITE
                 || material == Material.CALCITE || material == Material.DRIPSTONE_BLOCK
+                || material == Material.DIRT || material == Material.GRASS_BLOCK
+                || material == Material.COARSE_DIRT || material == Material.ROOTED_DIRT
+                || material == Material.PODZOL || material == Material.MYCELIUM
+                || material == Material.MOSS_BLOCK || material == Material.GRAVEL
+                || material == Material.CLAY
                 || name.endsWith("_COAL_ORE") || name.endsWith("_IRON_ORE")
                 || name.endsWith("_REDSTONE_ORE");
     }
@@ -1833,10 +1848,11 @@ final class AgentBrain {
         int configuredRadius = Math.max(6, Math.min(12,
                 plugin.getConfig().getInt("brain.mining.search-radius", 10)
                         + Math.min(2, miningSkill / 4)));
-        // Better miners can search a little farther, while ore scans remain tightly bounded.
+        // Ore veins are rarely exposed within an 8-block bubble. Search a wider
+        // area of already-loaded chunks; never force-load chunks just to prospect.
         int radius = miningMode.equals("coal") || miningMode.equals("iron")
                 || miningMode.equals("redstone")
-                ? Math.min(8, configuredRadius + awarenessSkill / 5) : configuredRadius;
+                ? Math.min(20, configuredRadius + 8 + awarenessSkill / 3) : configuredRadius;
         Block best = null;
         double bestDistance = Double.POSITIVE_INFINITY;
         boolean woodMode = miningMode.equals("wood");

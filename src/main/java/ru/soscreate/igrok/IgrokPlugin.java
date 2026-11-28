@@ -22,6 +22,7 @@ import org.bukkit.event.entity.EntityBreedEvent;
 import org.bukkit.event.inventory.FurnaceExtractEvent;
 import org.bukkit.event.player.PlayerFishEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
+import org.bukkit.event.player.PlayerDropItemEvent;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitTask;
 
@@ -74,8 +75,18 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         getConfig().addDefault("chunks.scout-cache", 24);
         getConfig().addDefault("chunks.max-async-loads", 2);
         getConfig().options().copyDefaults(true);
-        // Defaults are copied only for missing settings. Existing server-owner
-        // values are preserved instead of being overwritten on every restart.
+        // Migrate only the previous stock defaults; preserve explicit owner tuning.
+        if (getConfig().getInt("brain.mining.blocks-per-order", 4) == 4)
+            getConfig().set("brain.mining.blocks-per-order", 12);
+        if (getConfig().getInt("brain.mining.prospecting.max-tunnels-per-order", 3) == 3)
+            getConfig().set("brain.mining.prospecting.max-tunnels-per-order", 2);
+        if (getConfig().getInt("brain.mining.prospecting.max-blocks-per-order", 24) == 24)
+            getConfig().set("brain.mining.prospecting.max-blocks-per-order", 96);
+        if (getConfig().getInt("brain.mining.prospecting.max-steps-per-tunnel", 8) == 8)
+            getConfig().set("brain.mining.prospecting.max-steps-per-tunnel", 48);
+        if (!getConfig().contains("brain.mining.prospecting.max-blocks-per-tunnel"))
+            getConfig().set("brain.mining.prospecting.max-blocks-per-tunnel", 96);
+        // Explicit non-default server-owner settings are preserved.
         saveConfig();
         stateFile = new File(getDataFolder(), "agent-state.yml");
         stateData = YamlConfiguration.loadConfiguration(stateFile);
@@ -550,6 +561,15 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         }
     }
 
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onBotDropItem(PlayerDropItemEvent event) {
+        if (controller != null && controller.isBot(event.getPlayer())) {
+            // Igrok has no casual toss behavior yet. Protect every item until a
+            // deliberate, validated disposal action is implemented.
+            event.setCancelled(true);
+        }
+    }
 
     @EventHandler
     public void onBotDeath(PlayerDeathEvent event) {

@@ -83,7 +83,7 @@ final class AutonomousPlanner {
         double craftBias = "craft".equals(s.preferredBranch()) ? 0.07 : 0.0;
         boolean socialFocus = "social".equals(s.preferredBranch());
         Decision best = decision(GoalPlanner.Goal.EXPLORE, "",
-                Math.min(0.86, 0.38 + curiosity * 0.25 + independentBias + explorerBias),
+                Math.min(0.60, 0.20 + curiosity * 0.18 + independentBias * 0.65 + explorerBias * 0.5),
                 stage >= 3 ? "INDEPENDENT_LIFE" : "DISCOVERY",
                 stage >= 3
                         ? "Основы освоены. Я сам выбираю занятия: могу отправиться в путь, осмотреть окрестности или заняться новым делом."
@@ -162,8 +162,8 @@ final class AutonomousPlanner {
         // Iron is optional until the agent has a stone pick. No pointless digging without it.
         int iron = s.rawIron() + s.ironIngots();
         if (s.pickaxeTier() >= 3 && iron < 6) {
-            best = better(best, collect(s.ironSearchReady(), "iron", 0.61 + craftBias,
-                    "IRON", "Железо даст более прочные инструменты, но я ищу его только с подходящей киркой.", false));
+            best = better(best, collect(s.ironSearchReady(), "iron", 0.93 + craftBias * 0.3,
+                    "IRON", "Железо — обязательная следующая ступень: ищу жилы в большем радиусе, не бросая полезные предметы.", false));
         }
 
         // Furnace is a utility project, not a requirement for every other action.
@@ -179,12 +179,12 @@ final class AutonomousPlanner {
                 best = better(best, decision(GoalPlanner.Goal.IDLE, "", 0.98, "SHELTER_READY",
                         "Все материалы для убежища собраны. Перехожу к строительству."));
             } else if (s.shelterMissingPlanks() > 0) {
-                best = better(best, collect(s.woodSearchReady(), "wood", 0.91,
-                        "SHELTER_WOOD", "Проверил план дома: не хватает " + s.shelterMissingPlanks()
+                best = better(best, collect(s.woodSearchReady(), "wood", 0.96,
+                        "SHELTER_WOOD", "Дом — активный проект. Проверил план и собираю недостающую древесину: " + s.shelterMissingPlanks()
                                 + " блоков древесины. Иду рубить деревья.", true));
             } else if (s.shelterMissingCobblestone() > 0 && s.pickaxeTier() >= 1) {
-                best = better(best, collect(s.stoneSearchReady(), "stone", 0.90,
-                        "SHELTER_STONE", "Проверил план дома: не хватает " + s.shelterMissingCobblestone()
+                best = better(best, collect(s.stoneSearchReady(), "stone", 0.95,
+                        "SHELTER_STONE", "Дом — активный проект. Проверил план и собираю недостающий камень: " + s.shelterMissingCobblestone()
                                 + " булыжника для основания. Иду добывать камень.", true));
             }
         }
@@ -280,7 +280,7 @@ final class AutonomousPlanner {
         if (searchReady) {
             return decision(GoalPlanner.Goal.MINE, mode, utility, phase, reason);
         }
-        double exploreUtility = Math.min(0.88, utility * (fallbackToExplore ? 0.86 : 0.91));
+        double exploreUtility = Math.min(0.62, utility * (fallbackToExplore ? 0.68 : 0.72));
         return decision(GoalPlanner.Goal.EXPLORE, "", exploreUtility, phase,
                 "В доступном районе этого ресурса сейчас недостаточно; меняю местность. " + reason);
     }
