@@ -26,7 +26,7 @@ final class FakeServerGamePacketListener extends ServerGamePacketListenerImpl {
      * aware, so use the server's RegistryAccess when rebuilding the inbound state.
      */
     void rebindPlayListener() {
-        connection.transitionInbound(
+        connection.setupInboundProtocol(
                 net.minecraft.network.protocol.game.GameProtocols.SERVERBOUND_TEMPLATE.bind(
                         net.minecraft.network.RegistryFriendlyByteBuf.decorator(server.registryAccess())),
                 this);
