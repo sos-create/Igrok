@@ -17,6 +17,10 @@ import java.util.Map;
 final class GoalPlanner {
     enum Goal { IDLE, FLEE, DEFEND, FOLLOW, MINE, HUNT, SLEEP, EXPLORE }
 
+    private final MiniBrainNetwork neural = new MiniBrainNetwork();
+    void saveState(org.bukkit.configuration.file.YamlConfiguration data) { neural.saveState(data); }
+    void loadState(org.bukkit.configuration.file.YamlConfiguration data) { neural.loadState(data); }
+
     record Situation(double health, double maxHealth, double threatDistance,
                      boolean threatVisible, boolean followRequested,
                      boolean miningRequested, boolean explorationRequested,
@@ -79,6 +83,18 @@ final class GoalPlanner {
             scores.put(previous, scores.get(previous) + 0.10);
         }
 
+        double[] features = features(s);
+        double[] teacherScores = new double[Goal.values().length];
+        for (Goal candidate : Goal.values()) teacherScores[candidate.ordinal()] = clamp(scores.getOrDefault(candidate, 0.0), 0.0, 1.0);
+        double[] learnedScores = neural.predict(features);
+        if (neural.isTrained()) {
+            for (Goal candidate : Goal.values()) {
+                int index = candidate.ordinal();
+                scores.put(candidate, clamp(teacherScores[index] * 0.85 + learnedScores[index] * 0.15, 0.0, 1.0));
+            }
+        }
+        neural.learn(features, teacherScores);
+
         Goal bestGoal = Goal.IDLE;
         double bestScore = -1.0;
         double secondScore = -1.0;
@@ -105,7 +121,21 @@ final class GoalPlanner {
         };
         double confidence = clamp(bestScore * 0.72
                 + Math.max(0.0, bestScore - Math.max(0.0, secondScore)) * 0.28, 0.0, 1.0);
+        if (neural.isTrained()) reason += " Компактная нейросеть уточнила оценку по накопленным примерам.";
         return new Decision(bestGoal, confidence, reason);
+    }
+
+    private static double[] features(Situation s) {
+        double health = clamp(s.health() / Math.max(1.0, s.maxHealth()), 0.0, 1.0);
+        double distance = Double.isFinite(s.threatDistance()) ? Math.max(0.0, s.threatDistance()) : 14.0;
+        double danger = s.threatVisible() ? clamp(1.0 - distance / 14.0, 0.0, 1.0) : 0.0;
+        double[] v = new double[17];
+        v[0]=health; v[1]=s.threatVisible()?1:0; v[2]=danger;
+        v[3]=s.followRequested()?1:0; v[4]=s.miningRequested()?1:0;
+        v[5]=s.explorationRequested()?1:0; v[6]=s.attackRequested()?1:0;
+        v[7]=clamp(s.bravery(),0,1); v[8]=clamp(s.curiosity(),0,1);
+        Goal current=s.currentGoal()==null?Goal.IDLE:s.currentGoal(); v[9+current.ordinal()]=1;
+        return v;
     }
 
     private static double clamp(double value, double min, double max) {
