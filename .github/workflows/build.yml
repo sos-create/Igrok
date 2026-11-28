@@ -36,8 +36,8 @@ jobs:
       - name: Verify version, size and embedded resources
         shell: bash
         run: |
-          grep -Fq "version: 0.9.79" src/main/resources/plugin.yml
-          grep -Fq 'version = "0.9.79"' build.gradle
+          grep -Fq "version: 0.9.80" src/main/resources/plugin.yml
+          grep -Fq 'version = "0.9.80"' build.gradle
           JAR="$(find build/libs -maxdepth 1 -name 'Igrok-*.jar' -print -quit)"
           test -n "$JAR"
           SIZE="$(stat -c%s "$JAR")"
@@ -108,6 +108,7 @@ jobs:
           grep -q "\\[client-view=5, view=5, send-view=5, simulation=5," server.log
           grep -q "Локальная Minecraft-нейросеть готова" server.log
           grep -q "Локальная Minecraft-нейросеть прошла проверку ответа" server.log
+          grep -q "\\[IgrokAI\\] GAME_POLICY_SELF_TEST_OK" server.log
           python3 - <<'PY'
           from pathlib import Path
           log = Path("server.log").read_text(encoding="utf-8", errors="replace")
@@ -156,13 +157,13 @@ jobs:
       - name: Verify version, size and embedded resources
         shell: pwsh
         run: |
-          if ((Get-Item "build/libs/Igrok-0.9.79.jar").Length -ge 209715200) {
+          if ((Get-Item "build/libs/Igrok-0.9.80.jar").Length -ge 209715200) {
             throw "Igrok JAR exceeds the 200 MiB limit."
           }
           @'
           import zipfile
           from pathlib import Path
-          jar = Path("build/libs/Igrok-0.9.79.jar")
+          jar = Path("build/libs/Igrok-0.9.80.jar")
           with zipfile.ZipFile(jar) as archive:
               names = set(archive.namelist())
               corrupt = archive.testzip()
@@ -184,7 +185,7 @@ jobs:
           $runtime = Join-Path $PWD "runtime"
           New-Item -ItemType Directory -Force -Path (Join-Path $runtime "plugins") | Out-Null
           Invoke-WebRequest -Uri "https://fill-data.papermc.io/v1/objects/5ee4f542f628a14c644410b08c94ea42e772ef4d29fe92973636b6813d4eaffc/paper-1.21.4-232.jar" -OutFile (Join-Path $runtime "paper.jar")
-          Copy-Item "build/libs/Igrok-0.9.79.jar" (Join-Path $runtime "plugins/Igrok.jar")
+          Copy-Item "build/libs/Igrok-0.9.80.jar" (Join-Path $runtime "plugins/Igrok.jar")
           "eula=true" | Set-Content (Join-Path $runtime "eula.txt") -Encoding ASCII
           @(
             "server-port=25565",
@@ -209,6 +210,7 @@ jobs:
           $deadline = (Get-Date).AddSeconds(240)
           $spawned = $false
           $aiReady = $false
+          $policyReady = $false
           while ((Get-Date) -lt $deadline -and -not $process.HasExited) {
             Start-Sleep -Seconds 1
             $process.Refresh()
@@ -229,7 +231,7 @@ jobs:
           if ($output -notmatch "Paper startup is complete; scheduling Igrok spawn after world initialization") {
             throw "Igrok did not wait for the completed server startup event before spawning."
           }
-          if (-not $spawned -or -not $aiReady) {
+          if (-not $spawned -or -not $aiReady -or -not $policyReady) {
             Write-Host $output
             if (Test-Path $err) { Get-Content $err }
             throw "Paper spawn or embedded AI self-test did not finish within 240 seconds."
