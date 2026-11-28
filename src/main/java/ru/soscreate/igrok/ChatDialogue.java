@@ -380,6 +380,9 @@ final class ChatDialogue implements Listener {
         recordBotReply(playerId, response);
         String botName = plugin.getConfig().getString("bot-name", "Igrok");
         if (botName == null || botName.isBlank()) botName = "Igrok";
-        Bukkit.broadcast(Component.text(botName + ": " + response));
+        Player recipient = Bukkit.getPlayer(playerId);
+        if (recipient != null && recipient.isOnline()) {
+            recipient.sendMessage(Component.text(botName + ": " + response));
+        }
     }
 }
