@@ -117,6 +117,10 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         localMind = new LocalMinecraftMind(this);
         localMind.start();
         brain.loadState(stateData);
+        if (!MiniBrainNetwork.replayBufferSelfTest()) {
+            throw new IllegalStateException("Igrok learning replay self-test failed");
+        }
+        getLogger().info("[IgrokAI] LEARNING_REPLAY_SELF_TEST_OK");
         dialogue = new ChatDialogue(this);
         socialLife = new SocialLife(this);
         Bukkit.getPluginManager().registerEvents(this, this);
