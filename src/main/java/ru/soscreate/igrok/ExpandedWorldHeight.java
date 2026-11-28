@@ -54,24 +54,24 @@ final class ExpandedWorldHeight implements Listener {
 
     void register() {
         if (!enabled) {
-            plugin.getLogger().warning("[Igrok] Expanded world-height adapter is disabled in config.yml. "
+            plugin.getLogger().warning("Expanded world-height adapter is disabled in config.yml. "
                     + "Do not load an existing expanded-height world without its height handler.");
             return;
         }
         if (!"1.21.4".equals(Bukkit.getMinecraftVersion())) {
-            plugin.getLogger().severe("[Igrok] Expanded world-height adapter requires Minecraft 1.21.4; "
+            plugin.getLogger().severe("Expanded world-height adapter requires Minecraft 1.21.4; "
                     + "detected " + Bukkit.getMinecraftVersion() + ". It was not registered.");
             return;
         }
         if (worldName.isBlank() || (minY & 15) != 0 || height <= 0 || (height & 15) != 0
                 || logicalHeight <= 0 || logicalHeight > height || minY + height != 320) {
-            plugin.getLogger().severe("[Igrok] Invalid world-height settings. Required values must be "
+            plugin.getLogger().severe("Invalid world-height settings. Required values must be "
                     + "section-aligned and keep the original top at Y=319. No height change was applied.");
             return;
         }
 
         Bukkit.getPluginManager().registerEvents(this, plugin);
-        plugin.getLogger().info("[Igrok] Expanded world-height adapter registered for world '" + worldName
+        plugin.getLogger().info("Expanded world-height adapter registered for world '" + worldName
                 + "' (minY=" + minY + ", maxY=" + (minY + height) + ", logicalHeight=" + logicalHeight
                 + "); it will run before chunk data is read.");
     }
@@ -84,7 +84,7 @@ final class ExpandedWorldHeight implements Listener {
         try {
             apply(world);
         } catch (Throwable error) {
-            plugin.getLogger().severe("[Igrok] CRITICAL: could not restore expanded world height for '"
+            plugin.getLogger().severe("CRITICAL: could not restore expanded world height for '"
                     + worldName + "'. Do not continue opening this world; its saved chunks may be damaged. "
                     + error.getClass().getSimpleName() + ": " + error.getMessage());
             throw new IllegalStateException("Igrok could not restore the saved world height", error);
@@ -93,7 +93,7 @@ final class ExpandedWorldHeight implements Listener {
 
     private void apply(World world) throws ReflectiveOperationException {
         if (world.getMinHeight() == minY && world.getMaxHeight() == minY + height) {
-            plugin.getLogger().info("[Igrok] Expanded world height already active: " + world.getName()
+            plugin.getLogger().info("Expanded world height already active: " + world.getName()
                     + " minY=" + world.getMinHeight() + " maxY=" + world.getMaxHeight()
                     + " (logicalHeight=" + logicalHeight + ").");
             return;
@@ -160,7 +160,7 @@ final class ExpandedWorldHeight implements Listener {
                     + world.getMinHeight() + ", max=" + world.getMaxHeight());
         }
 
-        plugin.getLogger().info("[Igrok] Expanded world height applied: " + world.getName()
+        plugin.getLogger().info("Expanded world height applied: " + world.getName()
                 + " minY=" + world.getMinHeight() + " maxY=" + world.getMaxHeight()
                 + " logicalHeight=" + logicalHeight + " sections=" + sectionsCount + ".");
     }
