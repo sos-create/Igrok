@@ -45,7 +45,6 @@ final class AgentBrain {
     private int defensiveUntilTick;
     private int nextDefensiveMoveTick;
     private Location defensiveDestination;
-    private int nextCombatMessageTick;
     private boolean miningRequested;
     private boolean attackRequested;
     private boolean explorationRequested;
@@ -70,8 +69,6 @@ final class AgentBrain {
     private int nextExploreTick;
     private int tickCounter;
     private Location exploreTarget;
-    private long lastSpeechAtMillis;
-    private String lastSpeechFingerprint = "";
     private String state = "Наблюдаю за миром";
     private String decisionReason = "Пока нет достаточных наблюдений.";
     private double decisionConfidence;
@@ -794,7 +791,7 @@ final class AgentBrain {
                 ? "Привет, " + player.getName() + "! Рад, что заглянул."
                 : "Привет, " + player.getName() + ". Что хотел?";
         rememberBotMessage(playerId, reply);
-        say(reply);
+        replyToPlayer(player, reply);
     }
     void onPlayerAttack(Player player) {
         if (player == null || !player.isOnline()) return;
@@ -831,7 +828,7 @@ final class AgentBrain {
                 ? "Не надо меня бить, " + player.getName() + ". Я отхожу и больше тебе не доверяю."
                 : "Эй, " + player.getName() + "! Не бей меня. Я пытаюсь отойти!";
         rememberBotMessage(playerId, reply);
-        say(reply);
+        replyToPlayer(player, reply);
     }
 
     /** Positive feedback is recorded only for a kill made by Igrok itself. */
@@ -879,10 +876,6 @@ final class AgentBrain {
         faceCombatTarget(bot, attacker.getEyeLocation());
         state = "Отвечаю на атаку " + attacker.getName();
 
-        if (tickCounter >= nextCombatMessageTick) {
-            say("На меня напал " + attacker.getName() + "! Я защищаюсь.");
-            nextCombatMessageTick = tickCounter + 100;
-        }
     }
 
     private boolean handlePlayerDefense(Player bot) {
@@ -1565,7 +1558,6 @@ final class AgentBrain {
                 return;
             }
             if (tickCounter % 100 == 0) {
-                say("Поблизости не нашёл подходящего блока. Перейду в другое место.");
                 survival.deferMining(miningMode, tickCounter);
                 miningRequested = false;
                 manualOrderActive = false;
@@ -1640,7 +1632,6 @@ final class AgentBrain {
                     minedThisTask = 0;
                     resetProspectingForNewOrder();
                     goal = GoalPlanner.Goal.IDLE;
-                    say("Закончил добычу. Теперь у меня в памяти " + memory.totalMined() + " добытых блоков.");
                 } else if (prospectingTotalBlocks >= maxProspectingBlocks()
                         && !miningMode.equals("stone")) {
                     survival.deferMining(miningMode, tickCounter);
@@ -1650,7 +1641,6 @@ final class AgentBrain {
                     goal = GoalPlanner.Goal.EXPLORE;
                     explorationRequested = true;
                     exploreTarget = null;
-                    say("В этом месте не нашёл нужную руду. Перехожу в другой район, чтобы не копать бесконечно.");
                 }
             } else if (wasProspecting) {
                 // Respect region protection. Abandon this tunnel direction and
@@ -1667,7 +1657,6 @@ final class AgentBrain {
                 manualOrderActive = false;
                 goal = GoalPlanner.Goal.IDLE;
                 nextSearchTick = tickCounter + 100;
-                say("Не получилось сломать этот блок. Сервер или регион запретил добычу, поэтому я не обхожу защиту.");
             }
         }
     }
@@ -2251,33 +2240,14 @@ final class AgentBrain {
     }
 
 
-    private void say(String message) {
-        if (message == null || message.isBlank()) return;
-        long now = System.currentTimeMillis();
-        String fingerprint = message.trim().toLowerCase(Locale.ROOT);
-        // Suppress repeated status lines and rapid-fire chatter from autonomous routines.
-        if (fingerprint.equals(lastSpeechFingerprint) && now - lastSpeechAtMillis < 60_000L) return;
-        if (now - lastSpeechAtMillis < 3_500L) return;
-
-        Player bot = plugin.controller().bukkitPlayer();
-        if (bot == null || !bot.isOnline()) return;
-        double radius = Math.max(4.0, plugin.getConfig().getDouble("chat.speech-radius", 20.0));
-        double radiusSquared = radius * radius;
+    /**
+     * Replies only to the player who initiated the interaction. Autonomous work
+     * never broadcasts progress, mining, building or combat-status messages.
+     */
+    private void replyToPlayer(Player recipient, String message) {
+        if (recipient == null || !recipient.isOnline() || message == null || message.isBlank()) return;
         String botName = plugin.getConfig().getString("bot-name", "Igrok");
         if (botName == null || botName.isBlank()) botName = "Igrok";
-        String formatted = "§6" + botName + "§7: §f" + message;
-
-        boolean delivered = false;
-        for (Player recipient : Bukkit.getOnlinePlayers()) {
-            if (recipient.getUniqueId().equals(bot.getUniqueId())
-                    || recipient.getWorld() != bot.getWorld()
-                    || recipient.getLocation().distanceSquared(bot.getLocation()) > radiusSquared) continue;
-            recipient.sendMessage(formatted);
-            delivered = true;
-        }
-        if (delivered) {
-            lastSpeechFingerprint = fingerprint;
-            lastSpeechAtMillis = now;
-        }
+        recipient.sendMessage("§6" + botName + "§7: §f" + message);
     }
 }
