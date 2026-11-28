@@ -1039,7 +1039,8 @@ final class HouseBuilder {
         double radiusSquared = radius * radius;
         boolean delivered = false;
         for (Player recipient : Bukkit.getOnlinePlayers()) {
-            if (recipient.getWorld() != speaker.getWorld()
+            if (recipient.getUniqueId().equals(speaker.getUniqueId())
+                    || recipient.getWorld() != speaker.getWorld()
                     || recipient.getLocation().distanceSquared(speaker.getLocation()) > radiusSquared) continue;
             recipient.sendMessage("§6Igrok§7: §f" + message);
             delivered = true;
