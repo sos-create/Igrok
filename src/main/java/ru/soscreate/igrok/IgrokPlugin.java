@@ -472,7 +472,7 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
                     int z = baseZ + dz;
                     if (!world.isChunkLoaded(x >> 4, z >> 4)) continue;
                     int highest = world.getHighestBlockYAt(x, z);
-                    int lowestFeetY = Math.max(world.getMinHeight() + 1, highest - 10);
+                    int lowestFeetY = Math.max(world.getMinHeight() + 1, highest - 32);
                     for (int feetY = highest + 1; feetY >= lowestFeetY; feetY--) {
                         Location candidate = new Location(world, x + 0.5, feetY, z + 0.5,
                                 origin.getYaw(), origin.getPitch());
