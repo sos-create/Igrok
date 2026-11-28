@@ -84,40 +84,37 @@ final class FakePlayerController {
             }
 
             ClientInformation defaults = ClientInformation.createDefault();
-            ClientInformation limitedClientInfo = new ClientInformation(
-                    defaults.language(), 2, defaults.chatVisibility(), defaults.chatColors(),
+            int playerChunkRadius = configuredPlayerChunkRadius();
+            ClientInformation playerClientInfo = new ClientInformation(
+                    defaults.language(), playerChunkRadius, defaults.chatVisibility(), defaults.chatColors(),
                     defaults.modelCustomisation(), defaults.mainHand(), defaults.textFilteringEnabled(),
                     defaults.allowsListing(), defaults.particleStatus());
-            CommonListenerCookie cookie = new CommonListenerCookie(profile, 0, limitedClientInfo, false);
+            CommonListenerCookie cookie = new CommonListenerCookie(profile, 0, playerClientInfo, false);
 
             Connection networkConnection = new Connection(PacketFlow.SERVERBOUND);
             // PlayerList.placeNewPlayer expects an active channel. A bare Connection has
             // no channel and crashes in setupInboundProtocol. EmbeddedChannel provides
             // a local, socket-free channel for this server-side fake player.
             channel = new EmbeddedChannel(networkConnection);
-            // The real ServerPlayer client settings must be restricted before registration,
-            // because registration immediately creates player chunk tickets.
-            created = new IgrokServerPlayer(server, level, profile, networkConnection, limitedClientInfo);
+            // // Configure the same five-chunk client view as an ordinary player before
+            // registration, because PlayerList immediately creates chunk tickets.
+            created = new IgrokServerPlayer(server, level, profile, networkConnection, playerClientInfo);
             created.setPos(location.getX(), location.getY(), location.getZ());
             created.setYRot(location.getYaw());
             created.setXRot(location.getPitch());
             created.setYHeadRot(location.getYaw());
 
-            // A fake player has no client that needs a large terrain view. Keeping the
-            // default server view distance makes Paper queue hundreds of chunks around
-            // this NPC, needlessly stressing the server and exposing unrelated bad chunk
-            // data far from the bot. Restrict it before registration and re-apply after
-            // PlayerList installs the initial client settings.
+            // Igrok is a registered ServerPlayer. Give Paper's native player chunk
+            // tracker a five-chunk view so terrain stays loaded as the NPC moves.
             Player bukkitBot = created.getBukkitEntity();
-            applySafeChunkDistances(bukkitBot);
+            applyPlayerChunkDistances(bukkitBot);
             server.getPlayerList().placeNewPlayer(networkConnection, created, cookie);
             created.restoreFakeListener();
-            applySafeChunkDistances(bukkitBot);
+            applyPlayerChunkDistances(bukkitBot);
             // Paper's login registration may place a new offline player at the world's
             // spawn position even though setPos was called before registration. Restore
             // the already-validated target only after PlayerList has finished registration.
-            // The constructor already carries the 2-chunk ClientInformation, so this
-            // relocation cannot request the server's full default view radius.
+            // The constructor carries the configured five-chunk ClientInformation.
             if (!created.teleportTo(level, location.getX(), location.getY(), location.getZ(),
                     java.util.Set.of(), location.getYaw(), location.getPitch(), false)) {
                 throw new IllegalStateException("Paper refused the validated Igrok spawn position");
@@ -179,12 +176,16 @@ final class FakePlayerController {
         }
     }
 
-    private void applySafeChunkDistances(Player player) {
-        // Paper accepts values from 2 to 32. Two chunks are enough for the bot's
-        // local sensing radius while avoiding a 15-32 chunk load radius for an NPC.
-        player.setViewDistance(2);
-        player.setSendViewDistance(2);
-        player.setSimulationDistance(2);
+    private int configuredPlayerChunkRadius() {
+        return Math.max(5, Math.min(12,
+                plugin.getConfig().getInt("chunks.player-view-distance", 5)));
+    }
+
+    private void applyPlayerChunkDistances(Player player) {
+        int radius = configuredPlayerChunkRadius();
+        player.setViewDistance(radius);
+        player.setSendViewDistance(radius);
+        player.setSimulationDistance(radius);
     }
 
     void saveInventory() {
