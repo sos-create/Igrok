@@ -1,10 +1,10 @@
 name: Igrok
-version: 0.9.81
+version: 0.9.82
 main: ru.soscreate.igrok.IgrokPlugin
 api-version: '1.21'
 load: STARTUP
 authors: [sos-create]
-description: 'Minecraft survival AI player agent with neural-led goals, surface world-spawn respawn, live recipes, block knowledge, crafting, memory and autonomous survival.'
+description: 'Minecraft survival AI player agent with bounded experience replay, persistent learning, optimized world perception, live recipes and autonomous survival.'
 
 permissions:
   igrok.control:
