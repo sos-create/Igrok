@@ -1043,6 +1043,10 @@ final class AgentBrain {
             decisionConfidence = 0.97;
         }
 
+        // Resource-driven exploration is a real work task, not optional wandering.
+        // It must be allowed to run even while the casual exploration cooldown is active.
+        boolean autonomousResourceExploration = false;
+
         // Autonomous survival goals are considered only when no player directive is active.
         // Immediate combat and fleeing from a critical threat always retain priority.
         if (!manualOrderActive && chosen != GoalPlanner.Goal.FLEE
@@ -1053,12 +1057,20 @@ final class AgentBrain {
                 chosen = autonomous.goal();
                 decisionReason = autonomous.reason();
                 decisionConfidence = autonomous.confidence();
+                if (chosen == GoalPlanner.Goal.EXPLORE) {
+                    int phaseEnd = autonomous.reason().indexOf(']');
+                    String phase = phaseEnd > 1
+                            ? autonomous.reason().substring(1, phaseEnd) : "";
+                    autonomousResourceExploration = !java.util.Set.of(
+                            "DISCOVERY", "INDEPENDENT_LIFE", "PERSONAL_TIME").contains(phase);
+                }
 
                 // Do not immediately restart the same autonomous exploration after
                 // a failed route/empty scan. The combat and survival checks above still
                 // run on every planning pulse; only low-priority wandering is backed off.
-                if (chosen == GoalPlanner.Goal.EXPLORE && exploreTarget == null
-                        && !explorationRequested && tickCounter < nextExploreTick) {
+                if (chosen == GoalPlanner.Goal.EXPLORE && !autonomousResourceExploration
+                        && exploreTarget == null && !explorationRequested
+                        && tickCounter < nextExploreTick) {
                     chosen = GoalPlanner.Goal.IDLE;
                     decisionReason = "Недавняя разведка не дала подходящего пути; выдерживаю паузу перед новой попыткой.";
                     decisionConfidence = 0.60;
@@ -1095,8 +1107,9 @@ final class AgentBrain {
         // Enforce the exploration cooldown for every planner path, not only the
         // autonomous-survival branch. Otherwise GoalPlanner can immediately select
         // EXPLORE again after a failed scan and produce IDLE <-> EXPLORE oscillation.
-        if (chosen == GoalPlanner.Goal.EXPLORE && exploreTarget == null
-                && !explorationRequested && tickCounter < nextExploreTick) {
+        if (chosen == GoalPlanner.Goal.EXPLORE && !autonomousResourceExploration
+                && exploreTarget == null && !explorationRequested
+                && tickCounter < nextExploreTick) {
             chosen = GoalPlanner.Goal.IDLE;
             decisionReason = "Разведка недавно не нашла безопасный путь; жду перед следующей попыткой.";
             decisionConfidence = 0.65;
