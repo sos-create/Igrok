@@ -77,10 +77,15 @@ final class ChatDialogue implements Listener {
         Player sender = Bukkit.getPlayer(senderId);
         boolean addressed = mentionsBot(lower, plugin.getConfig().getString("bot-name", "Igrok"));
         // A nearby solo player may speak naturally without repeating the bot name.
-        // Preserve this mode through the delayed processing stage, not just the queue.
+        // An authorized spectator can also issue an explicit emergency rescue request
+        // remotely; this matters when the bot is trapped far from the owner's camera.
+        boolean remoteRescue = sender != null
+                && sender.getGameMode() == org.bukkit.GameMode.SPECTATOR
+                && sender.hasPermission("igrok.control")
+                && detectPracticalOrder(lower) != null;
         // Do not cache addressed messages sent outside listening range: otherwise
         // repeating the exact same sentence after walking closer is suppressed.
-        if (addressed && (sender == null || !isWithinListenRadius(sender))) return;
+        if (addressed && (sender == null || !isWithinListenRadius(sender)) && !remoteRescue) return;
         long followUpMillis = Math.max(10L,
                 plugin.getConfig().getLong("chat.follow-up-window-seconds", 90)) * 1000L;
         long questionAt = lastBotQuestionAt.getOrDefault(senderId, 0L);
@@ -95,7 +100,7 @@ final class ChatDialogue implements Listener {
 
         // Ignore unrelated public messages before recording their fingerprints.
         // This keeps them from blocking a later, genuinely addressed message.
-        if (!addressed && !continuation && !ordinaryStart) return;
+        if (!addressed && !continuation && !ordinaryStart && !remoteRescue) return;
 
         String previousFingerprint = lastIncomingFingerprint.get(senderId);
         long previousAt = lastIncomingAt.getOrDefault(senderId, 0L);
@@ -249,8 +254,10 @@ final class ChatDialogue implements Listener {
         String message = rawMessage.toLowerCase(Locale.ROOT);
         boolean activeConversation = isConversationSessionActive(senderId, System.currentTimeMillis());
         double radius = Math.max(4.0, plugin.getConfig().getDouble("chat.listen-radius", 16.0));
-        if (sender.getLocation().distanceSquared(bot.getLocation()) > radius * radius) return;
+        if (sender.getLocation().distanceSquared(bot.getLocation()) > radius * radius && !remoteRescue) return;
         boolean addressed = mentionsBot(message, plugin.getConfig().getString("bot-name", "Igrok"));
+        boolean remoteRescue = sender.getGameMode() == org.bukkit.GameMode.SPECTATOR
+                && sender.hasPermission("igrok.control") && detectPracticalOrder(message) != null;
         boolean ordinaryStart = canStartOrdinaryChat(sender);
         long followUpMillis = Math.max(10L,
                 plugin.getConfig().getLong("chat.follow-up-window-seconds", 90)) * 1000L;
@@ -258,7 +265,7 @@ final class ChatDialogue implements Listener {
         boolean continuation = activeConversation || (questionAt > 0L
                 && System.currentTimeMillis() - questionAt <= followUpMillis
                 && isConversationalFollowUp(message));
-        if (!addressed && !continuation && !ordinaryStart) return;
+        if (!addressed && !continuation && !ordinaryStart && !remoteRescue) return;
         if (continuation) lastBotQuestionAt.remove(senderId);
         lastConversationAt.put(senderId, System.currentTimeMillis());
 
