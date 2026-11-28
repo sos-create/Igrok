@@ -62,7 +62,7 @@ brain:
   enabled: true
   think-interval-ticks: 20
   # Embedded language model selects the high-level survival goal asynchronously.
-  neural-decision-interval-ticks: 200
+  neural-decision-interval-ticks: 400
   exploration:
     enabled: true
   idle-wander:
@@ -73,6 +73,8 @@ brain:
   mining:
     search-radius: 10
     scan-interval-ticks: 20
+    # Maximum block reads per brain pulse; prevents large synchronous ore scans.
+    scan-block-budget-per-tick: 384
     break-ticks: 28
     blocks-per-order: 12
     prospecting:
@@ -104,7 +106,7 @@ chunks:
 # The model starts automatically after plugin enable, outside the server tick.
 local-mind:
   enabled: true
-  threads: 2
+  threads: 1
   startup-timeout-seconds: 90
   request-timeout-seconds: 20
   context-tokens: 4096
