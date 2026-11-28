@@ -2,6 +2,8 @@ package ru.soscreate.igrok;
 
 import org.bukkit.configuration.file.YamlConfiguration;
 import java.io.*;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.Base64;
 import java.util.Random;
 import java.util.zip.GZIPInputStream;
@@ -18,17 +20,20 @@ final class MiniBrainNetwork {
     static final int INPUTS=128, HIDDEN_1=480, HIDDEN_2=400, OUTPUTS=GoalPlanner.Goal.values().length;
     private static final long TRAINING_WARMUP=200;
     private static final float LEARNING_RATE=0.0015f, MAX_WEIGHT=3.0f;
+    private final File modelFile;
     private final float[][] w1=new float[HIDDEN_1][INPUTS];
     private final float[][] w2=new float[HIDDEN_2][HIDDEN_1];
     private final float[][] w3=new float[OUTPUTS][HIDDEN_2];
     private final float[] b1=new float[HIDDEN_1], b2=new float[HIDDEN_2], b3=new float[OUTPUTS];
     private long samples;
 
-    MiniBrainNetwork() {
+    MiniBrainNetwork(File modelFile) {
+        this.modelFile = modelFile;
         Random r=new Random(0x1A640064L);
         init(w1,r,(float)Math.sqrt(2.0/INPUTS));
         init(w2,r,(float)Math.sqrt(2.0/HIDDEN_1));
         init(w3,r,(float)Math.sqrt(2.0/HIDDEN_2));
+        loadModel();
     }
     private static void init(float[][] w,Random r,float scale) {
         for(float[] row:w) for(int i=0;i<row.length;i++) row[i]=(r.nextFloat()*2f-1f)*scale;
@@ -103,30 +108,48 @@ final class MiniBrainNetwork {
     private static float bound(float v){return (float)clamp(v,-MAX_WEIGHT,MAX_WEIGHT);}
     private static double clamp(double v,double lo,double hi){return Math.max(lo,Math.min(hi,v));}
 
-    /** Compressed binary snapshot avoids writing 145k decimal numbers to YAML. */
-    void saveState(YamlConfiguration data) {
+    /** Store the standalone one-megabyte policy model outside agent-state.yml. */
+    void saveState(YamlConfiguration ignored) {
+        if (modelFile == null) return;
+        File parent = modelFile.getParentFile();
+        if (parent == null) return;
+        File temporary = new File(parent, modelFile.getName() + ".tmp");
         try {
-            ByteArrayOutputStream bytes=new ByteArrayOutputStream(600_000);
-            try(DataOutputStream out=new DataOutputStream(new GZIPOutputStream(bytes))) {
-                out.writeInt(3); out.writeLong(samples);
-                write(out,w1); write(out,b1); write(out,w2); write(out,b2); write(out,w3); write(out,b3);
+            if (!parent.exists() && !parent.mkdirs()) return;
+            try (DataOutputStream out = new DataOutputStream(new BufferedOutputStream(new FileOutputStream(temporary)))) {
+                out.writeInt(4);
+                out.writeLong(samples);
+                write(out, w1); write(out, b1); write(out, w2); write(out, b2); write(out, w3); write(out, b3);
             }
-            data.set("brain.neural.model-v3",Base64.getEncoder().encodeToString(bytes.toByteArray()));
-        } catch(IOException e) { throw new IllegalStateException("Cannot save neural model",e); }
-    }
-    void loadState(YamlConfiguration data) {
-        String encoded=data.getString("brain.neural.model-v3");
-        if(encoded==null||encoded.isBlank())return;
-        try(DataInputStream in=new DataInputStream(new GZIPInputStream(new ByteArrayInputStream(Base64.getDecoder().decode(encoded))))) {
-            if(in.readInt()!=3)return;
-            long loadedSamples=in.readLong();
-            read(in,w1); read(in,b1); read(in,w2); read(in,b2); read(in,w3); read(in,b3);
-            samples=Math.max(0,loadedSamples);
-        } catch(Exception e) {
-            samples=0;
-            // A corrupt or old snapshot is ignored; deterministic fresh weights remain usable.
+            try {
+                Files.move(temporary.toPath(), modelFile.toPath(), StandardCopyOption.REPLACE_EXISTING,
+                        StandardCopyOption.ATOMIC_MOVE);
+            } catch (java.nio.file.AtomicMoveNotSupportedException unsupported) {
+                Files.move(temporary.toPath(), modelFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            }
+        } catch (IOException error) {
+            org.bukkit.Bukkit.getLogger().warning("[Igrok] Не удалось сохранить отдельную нейросеть: " + error.getMessage());
         }
     }
+
+    void loadState(YamlConfiguration ignored) {
+        loadModel();
+    }
+
+    private void loadModel() {
+        if (modelFile == null || !modelFile.isFile()) return;
+        try (DataInputStream in = new DataInputStream(new BufferedInputStream(new FileInputStream(modelFile)))) {
+            if (in.readInt() != 4) return;
+            long loadedSamples = in.readLong();
+            read(in, w1); read(in, b1); read(in, w2); read(in, b2); read(in, w3); read(in, b3);
+            if (in.read() != -1) return;
+            samples = Math.max(0, loadedSamples);
+        } catch (Exception error) {
+            samples = 0;
+            // Ignore a truncated/old model; deterministic initialized weights remain usable.
+        }
+    }
+
     private static void write(DataOutputStream out,float[][] a)throws IOException{for(float[] r:a)for(float v:r)out.writeFloat(v);}
     private static void write(DataOutputStream out,float[] a)throws IOException{for(float v:a)out.writeFloat(v);}
     private static void read(DataInputStream in,float[][] a)throws IOException{for(float[] r:a)for(int i=0;i<r.length;i++)r[i]=bound(in.readFloat());}
