@@ -111,7 +111,7 @@ def main() -> int:
     )
     notice = """Third-party components bundled in the Igrok plugin
 
-1. dpp-gpt V2.1 Flash 90M, Q4_K_M GGUF
+1. dpp-gpt V2.15 Pro 260M, Q3_K_M GGUF
    Author/project: dikiyplayerpig
    Source: https://huggingface.co/dikiyplayerpig/dpp-gpt-V2.15-Pro-260m
    Model license: Apache License 2.0 (see APACHE-LICENSE-2.0.txt)
