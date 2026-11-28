@@ -23,6 +23,8 @@ import org.bukkit.event.inventory.FurnaceExtractEvent;
 import org.bukkit.event.player.PlayerFishEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.event.player.PlayerDropItemEvent;
+import org.bukkit.event.server.ServerLoadEvent;
+import org.bukkit.event.world.WorldLoadEvent;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitTask;
 
@@ -53,6 +55,9 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
     private BukkitTask respawnWatchdogTask;
     private boolean spawnPending;
     private boolean hasEverSpawned;
+    private boolean startupComplete;
+    private boolean initialSpawnScheduled;
+    private BukkitTask initialSpawnRetryTask;
     private long nextRespawnAttemptAtMillis;
     private BukkitTask brainTask;
     private BukkitTask memorySaveTask;
@@ -127,13 +132,14 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
                 () -> runSafely("respawn-watchdog", this::checkBotRespawn), 40L, 20L);
 
         if (getConfig().getBoolean("auto-spawn", true)) {
-            Bukkit.getScheduler().runTask(this, this::spawnWithConfiguredSkin);
+            getLogger().info("Igrok automatic spawn is armed; waiting for Paper to finish loading worlds.");
         }
         getLogger().info("Igrok " + getDescription().getVersion() + " survival player agent enabled for Paper 1.21.4 (vanilla physics enabled).");
     }
 
     @Override
     public void onDisable() {
+        if (initialSpawnRetryTask != null) initialSpawnRetryTask.cancel();
         if (respawnTask != null) respawnTask.cancel();
         if (respawnWatchdogTask != null) respawnWatchdogTask.cancel();
         if (chunkAreaManager != null) chunkAreaManager.stop();
@@ -154,6 +160,59 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         if (controller != null) controller.remove();
     }
 
+
+    /**
+     * STARTUP plugins are enabled before Bukkit has finished constructing worlds.
+     * Start the fake player only after Paper has emitted its final startup event.
+     * If the configured spawn world is loaded later, onWorldLoad retries scheduling.
+     */
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onServerStartupComplete(ServerLoadEvent event) {
+        if (event.getType() != ServerLoadEvent.LoadType.STARTUP) return;
+        startupComplete = true;
+        scheduleInitialSpawnWhenWorldReady();
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onAdditionalWorldLoad(WorldLoadEvent event) {
+        if (startupComplete) scheduleInitialSpawnWhenWorldReady();
+    }
+
+    private void scheduleInitialSpawnWhenWorldReady() {
+        if (!startupComplete || !isEnabled() || !getConfig().getBoolean("auto-spawn", true)
+                || controller == null || controller.isSpawned() || spawnPending || initialSpawnScheduled
+                || initialSpawnRetryTask != null) return;
+
+        String configuredWorld = getConfig().getString("spawn-world", "").trim();
+        if (!configuredWorld.isBlank() && Bukkit.getWorld(configuredWorld) == null) {
+            getLogger().warning("Igrok is waiting for configured spawn-world '" + configuredWorld
+                    + "' to load before spawning.");
+            return;
+        }
+        if (configuredWorld.isBlank() && Bukkit.getWorlds().isEmpty()) {
+            getLogger().warning("Igrok is waiting for the first world to load before spawning.");
+            return;
+        }
+
+        initialSpawnScheduled = true;
+        getLogger().info("Paper startup is complete; scheduling Igrok spawn after world initialization.");
+        Bukkit.getScheduler().runTaskLater(this, () -> {
+            initialSpawnScheduled = false;
+            if (!isEnabled() || controller == null || controller.isSpawned() || spawnPending) return;
+            spawnWithConfiguredSkin();
+        }, 1L);
+    }
+
+    private void scheduleInitialSpawnRetry(String reason) {
+        if (!isEnabled() || !getConfig().getBoolean("auto-spawn", true) || hasEverSpawned
+                || initialSpawnRetryTask != null || controller == null || controller.isSpawned()) return;
+        getLogger().warning("Igrok could not spawn yet: " + reason + ". Retrying in 10 seconds.");
+        initialSpawnRetryTask = Bukkit.getScheduler().runTaskLater(this, () -> {
+            initialSpawnRetryTask = null;
+            if (!isEnabled() || hasEverSpawned || controller == null || controller.isSpawned()) return;
+            finishSpawn();
+        }, 200L);
+    }
 
     /**
      * Keeps an unexpected plugin exception from cancelling a repeating Bukkit task.
@@ -288,19 +347,28 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
                     nextRespawnAttemptAtMillis = System.currentTimeMillis() + 10_000L;
                     getLogger().warning("Could not asynchronously load Igrok spawn chunk at "
                             + chunkX + ", " + chunkZ + ": " + (error == null ? "chunk unavailable" : error.getMessage()));
-                    if (fallbackToWorldSpawn) spawnAtDefaultWorldSpawn();
+                    if (fallbackToWorldSpawn) {
+                        if (!spawnAtDefaultWorldSpawn()) scheduleInitialSpawnRetry("the saved-location fallback world is unavailable");
+                    } else {
+                        scheduleInitialSpawnRetry("the spawn chunk could not be loaded");
+                    }
                     return;
                 }
                 Location safe = findSafeSpawn(target);
                 if (safe == null) {
                     nextRespawnAttemptAtMillis = System.currentTimeMillis() + 10_000L;
                     getLogger().warning("Configured Igrok spawn is unsafe after chunk load; searching nearby safe ground.");
-                    if (fallbackToWorldSpawn) spawnAtDefaultWorldSpawn();
+                    if (fallbackToWorldSpawn) {
+                        if (!spawnAtDefaultWorldSpawn()) scheduleInitialSpawnRetry("the saved location was unsafe and the fallback world is unavailable");
+                    } else {
+                        scheduleInitialSpawnRetry("no safe surface position was found near the world spawn");
+                    }
                     return;
                 }
                 if (!controller.spawn(safe, getConfig().getString("bot-name", "Igrok"))) {
                     nextRespawnAttemptAtMillis = System.currentTimeMillis() + 10_000L;
                     getLogger().severe("Igrok spawn failed after the target chunk was loaded; see the preceding error.");
+                    scheduleInitialSpawnRetry("Paper rejected the fake-player registration");
                     return;
                 }
                 hasEverSpawned = true;
