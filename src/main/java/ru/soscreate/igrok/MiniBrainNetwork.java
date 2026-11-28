@@ -30,6 +30,7 @@ final class MiniBrainNetwork {
     private final float[] b1 = new float[HIDDEN_1], b2 = new float[HIDDEN_2], b3 = new float[OUTPUTS];
     private long samples;
     private boolean initialized;
+    private boolean modelDirty;
     private long lastTrainingMillis;
     private long lastPredictionMillis;
     private double[] cachedPrediction;
@@ -46,6 +47,8 @@ final class MiniBrainNetwork {
         init(w2, random, (float) Math.sqrt(2.0 / HIDDEN_1));
         init(w3, random, (float) Math.sqrt(2.0 / HIDDEN_2));
         initialized = true;
+        modelDirty = true;
+        cachedPrediction = null;
     }
 
     private static void init(float[][] weights, Random random, float scale) {
@@ -120,6 +123,8 @@ final class MiniBrainNetwork {
             b1[j] = bound(b1[j] - delta);
         }
         samples++;
+        modelDirty = true;
+        cachedPrediction = null;
     }
 
     synchronized void learnFromReward(double[] input, int action, double reward) {
@@ -158,7 +163,7 @@ final class MiniBrainNetwork {
     }
 
     synchronized void saveState(YamlConfiguration ignored) {
-        if (modelFile == null || !initialized) return;
+        if (modelFile == null || !initialized || !modelDirty && modelFile.isFile()) return;
         writeModelToDisk();
     }
 
@@ -178,6 +183,7 @@ final class MiniBrainNetwork {
             replaceFileWithWindowsFallback(temporary, modelFile);
             if (modelFile.length() != EXPECTED_MODEL_BYTES)
                 throw new IOException("saved neural model size verification failed");
+            modelDirty = false;
             return true;
         } catch (IOException error) {
             org.bukkit.Bukkit.getLogger().warning("[Igrok] Не удалось сохранить нейросеть: " + error.getMessage());
@@ -219,9 +225,8 @@ final class MiniBrainNetwork {
         if (legacyState != null) {
             String encoded = legacyState.getString("brain.neural.model-v2");
             if (encoded != null && !encoded.isBlank()) {
-                // Keep the legacy snapshot in agent-state.yml until its new binary
-                // replacement has been verified on disk.
-                migrateLegacyModel(encoded);
+                // Remove the old snapshot only after the replacement has been verified.
+                if (migrateLegacyModel(encoded)) legacyState.set("brain.neural.model-v2", null);
                 return;
             }
         }
@@ -270,6 +275,7 @@ final class MiniBrainNetwork {
                     throw new IOException("neural model length mismatch");
                 samples = Math.max(0, loadedSamples);
                 initialized = true;
+                modelDirty = false;
                 return true;
             }
             if (version == 4) {
