@@ -8,7 +8,6 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Random;
 import java.util.zip.GZIPInputStream;
@@ -120,7 +119,7 @@ final class MiniBrainNetwork {
         if (now - lastTrainingMillis < 15_000L) return;
         lastTrainingMillis = now;
 
-        ReplaySample reward = pollHighestPriorityReward();
+        ReplaySample reward = pollHighestPriorityReward(pendingRewards);
         if (reward != null) {
             trainSample(toDouble(reward.input), toDouble(reward.target));
         } else {
@@ -179,10 +178,11 @@ final class MiniBrainNetwork {
         double[] target = current.clone();
         double boundedReward = clamp(reward, -1.0, 1.0);
         target[action] = clamp(current[action] + boundedReward * 0.30, 0.0, 1.0);
-        enqueueReward(safeInput, target, Math.max(0.05, Math.abs(boundedReward)));
+        if (Math.abs(boundedReward) >= 0.01)
+            enqueueReward(pendingRewards, safeInput, target, Math.abs(boundedReward));
     }
 
-    private void enqueueReward(double[] input, double[] target, double priority) {
+    private static void enqueueReward(ArrayDeque<ReplaySample> queue, double[] input, double[] target, double priority) {
         if (!validVector(input, INPUTS) || !validVector(target, OUTPUTS)) return;
         float[] compactInput = new float[INPUTS];
         float[] compactTarget = new float[OUTPUTS];
@@ -192,50 +192,50 @@ final class MiniBrainNetwork {
             compactTarget[i] = (float) clamp(target[i], 0.0, 1.0);
 
         // Merge repeated states instead of spending replay slots on duplicates.
-        for (ReplaySample sample : pendingRewards) {
+        for (ReplaySample sample : queue) {
             if (!Arrays.equals(sample.input, compactInput)) continue;
             float[] mergedTarget = new float[OUTPUTS];
             for (int i = 0; i < OUTPUTS; i++)
                 mergedTarget[i] = (sample.target[i] + compactTarget[i]) * 0.5f;
             ReplaySample merged = new ReplaySample(sample.input, mergedTarget,
                     Math.max(sample.priority, clamp(priority, 0.0, 1.0)));
-            replaceReplaySample(sample, merged);
+            replaceReplaySample(queue, sample, merged);
             return;
         }
 
         ReplaySample added = new ReplaySample(compactInput, compactTarget, clamp(priority, 0.0, 1.0));
-        if (pendingRewards.size() < MAX_PENDING_REWARDS) {
-            pendingRewards.addLast(added);
+        if (queue.size() < MAX_PENDING_REWARDS) {
+            queue.addLast(added);
             return;
         }
 
         ReplaySample weakest = null;
-        for (ReplaySample sample : pendingRewards)
+        for (ReplaySample sample : queue)
             if (weakest == null || sample.priority < weakest.priority) weakest = sample;
         if (weakest != null && added.priority > weakest.priority) {
-            pendingRewards.remove(weakest);
-            pendingRewards.addLast(added);
+            queue.remove(weakest);
+            queue.addLast(added);
         }
     }
 
-    private void replaceReplaySample(ReplaySample oldSample, ReplaySample replacement) {
-        ArrayDeque<ReplaySample> rebuilt = new ArrayDeque<>(pendingRewards.size());
-        for (ReplaySample sample : pendingRewards)
+    private static void replaceReplaySample(ArrayDeque<ReplaySample> queue, ReplaySample oldSample, ReplaySample replacement) {
+        ArrayDeque<ReplaySample> rebuilt = new ArrayDeque<>(queue.size());
+        for (ReplaySample sample : queue)
             rebuilt.addLast(sample == oldSample ? replacement : sample);
-        pendingRewards.clear();
-        pendingRewards.addAll(rebuilt);
+        queue.clear();
+        queue.addAll(rebuilt);
     }
 
-    private ReplaySample pollHighestPriorityReward() {
+    private static ReplaySample pollHighestPriorityReward(ArrayDeque<ReplaySample> queue) {
         ReplaySample best = null;
-        for (ReplaySample sample : pendingRewards)
+        for (ReplaySample sample : queue)
             if (best == null || sample.priority > best.priority) best = sample;
-        if (best != null) pendingRewards.remove(best);
+        if (best != null) queue.remove(best);
         return best;
     }
 
-    private void restoreReplay(YamlConfiguration state) {
-        pendingRewards.clear();
+    private static void restoreReplay(ArrayDeque<ReplaySample> queue, YamlConfiguration state) {
+        queue.clear();
         if (state == null) return;
         List<?> rows = state.getList(REPLAY_KEY);
         if (rows == null) return;
@@ -257,20 +257,20 @@ final class MiniBrainNetwork {
                 if (!Double.isFinite(target[i])) { valid = false; break; }
             }
             if (!valid) continue;
-            enqueueReward(input, target, priority);
+            enqueueReward(queue, input, target, priority);
             restored++;
             if (restored >= MAX_PENDING_REWARDS) break;
         }
     }
 
-    private void persistReplay(YamlConfiguration state) {
+    private static void persistReplay(ArrayDeque<ReplaySample> queue, YamlConfiguration state) {
         if (state == null) return;
-        if (pendingRewards.isEmpty()) {
+        if (queue.isEmpty()) {
             state.set(REPLAY_KEY, null);
             return;
         }
-        List<List<Double>> rows = new ArrayList<>(pendingRewards.size());
-        for (ReplaySample sample : pendingRewards) {
+        List<List<Double>> rows = new ArrayList<>(queue.size());
+        for (ReplaySample sample : queue) {
             List<Double> row = new ArrayList<>(1 + INPUTS + OUTPUTS);
             row.add(sample.priority);
             for (float value : sample.input) row.add((double) value);
@@ -297,39 +297,41 @@ final class MiniBrainNetwork {
     }
 
     static boolean replayBufferSelfTest() {
-        MiniBrainNetwork network = new MiniBrainNetwork(null);
+        // Exercise the exact production queue and YAML serializer without
+        // constructing the 30 MB neural weight arrays during plugin startup.
+        ArrayDeque<ReplaySample> queue = new ArrayDeque<>();
         double[] target = new double[OUTPUTS];
         Arrays.fill(target, 0.5);
         for (int i = 0; i < MAX_PENDING_REWARDS; i++) {
             double[] input = new double[INPUTS];
             input[0] = i / 100.0;
-            network.enqueueReward(input, target, 0.05 + i / 100.0);
+            enqueueReward(queue, input, target, 0.05 + i / 100.0);
         }
-        if (network.pendingRewards.size() != MAX_PENDING_REWARDS) return false;
+        if (queue.size() != MAX_PENDING_REWARDS) return false;
         double[] priorityInput = new double[INPUTS];
         priorityInput[0] = 0.99;
-        network.enqueueReward(priorityInput, target, 1.0);
-        if (network.pendingRewards.size() != MAX_PENDING_REWARDS) return false;
-        network.enqueueReward(priorityInput, target, 0.8);
-        if (network.pendingRewards.size() != MAX_PENDING_REWARDS) return false;
+        enqueueReward(queue, priorityInput, target, 1.0);
+        if (queue.size() != MAX_PENDING_REWARDS) return false;
+        enqueueReward(queue, priorityInput, target, 0.8);
+        if (queue.size() != MAX_PENDING_REWARDS) return false;
         // A malformed experience is ignored instead of contaminating the model.
         double[] invalid = new double[INPUTS];
         invalid[3] = Double.NaN;
-        network.enqueueReward(invalid, target, 1.0);
-        if (network.pendingRewards.size() != MAX_PENDING_REWARDS) return false;
+        enqueueReward(queue, invalid, target, 1.0);
+        if (queue.size() != MAX_PENDING_REWARDS) return false;
 
         // The bounded replay set must survive the same YAML persistence path used
         // by agent-state.yml, without forcing a training pass during saving.
         YamlConfiguration persisted = new YamlConfiguration();
-        network.persistReplay(persisted);
-        MiniBrainNetwork restored = new MiniBrainNetwork(null);
-        restored.restoreReplay(persisted);
-        if (restored.pendingRewards.size() != MAX_PENDING_REWARDS) return false;
+        persistReplay(queue, persisted);
+        ArrayDeque<ReplaySample> restored = new ArrayDeque<>();
+        restoreReplay(restored, persisted);
+        if (restored.size() != MAX_PENDING_REWARDS) return false;
 
-        ReplaySample strongest = restored.pollHighestPriorityReward();
+        ReplaySample strongest = pollHighestPriorityReward(restored);
         return strongest != null && strongest.priority == 1.0
                 && strongest.input.length == INPUTS && strongest.target.length == OUTPUTS
-                && restored.pendingRewards.size() == MAX_PENDING_REWARDS - 1;
+                && restored.size() == MAX_PENDING_REWARDS - 1;
     }
 
     private static float[] normalize(double[] input) {
@@ -363,7 +365,7 @@ final class MiniBrainNetwork {
     }
 
     synchronized void saveState(YamlConfiguration state) {
-        persistReplay(state);
+        persistReplay(pendingRewards, state);
         if (modelFile == null || !initialized || (!modelDirty && modelFile.isFile())) return;
         // Saving never starts back-propagation on Paper's main thread. Untrained
         // reward samples are written into agent-state.yml and replayed next time.
@@ -423,7 +425,7 @@ final class MiniBrainNetwork {
     void loadState(YamlConfiguration legacyState) {
         if (initialized) return;
         if (modelFile != null && modelFile.isFile() && loadModel()) {
-            restoreReplay(legacyState);
+            restoreReplay(pendingRewards, legacyState);
             return;
         }
 
@@ -435,7 +437,7 @@ final class MiniBrainNetwork {
                 if (migrateLegacyModel(encoded)) legacyState.set("brain.neural.model-v2", null);
             }
         }
-        restoreReplay(legacyState);
+        restoreReplay(pendingRewards, legacyState);
         saveState(null);
     }
 
