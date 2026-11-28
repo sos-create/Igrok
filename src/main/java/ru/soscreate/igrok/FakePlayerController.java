@@ -102,7 +102,22 @@ final class FakePlayerController {
             // PlayerList.placeNewPlayer expects an active channel. A bare Connection has
             // no channel and crashes in setupInboundProtocol. EmbeddedChannel provides
             // a local, socket-free channel for this server-side fake player.
-            channel = new EmbeddedChannel(networkConnection);
+            // Paper 1.21.4 casts the connection's remote address to
+            // InetSocketAddress while handling disconnects. Netty's default
+            // EmbeddedChannel exposes EmbeddedSocketAddress and crashes shutdown.
+            // Keep the channel fully embedded/offline, but provide ordinary
+            // loopback socket addresses for Paper's connection diagnostics.
+            channel = new EmbeddedChannel(networkConnection) {
+                @Override
+                protected java.net.SocketAddress localAddress0() {
+                    return new java.net.InetSocketAddress("127.0.0.1", 0);
+                }
+
+                @Override
+                protected java.net.SocketAddress remoteAddress0() {
+                    return new java.net.InetSocketAddress("127.0.0.1", 25565);
+                }
+            };
             // Configure the same five-chunk client view as an ordinary player before
             // registration, because PlayerList immediately creates chunk tickets.
             created = new IgrokServerPlayer(server, level, profile, networkConnection, registrationClientInfo);
