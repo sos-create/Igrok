@@ -61,6 +61,8 @@ final class HouseBuilder {
     private boolean pausedForCombat;
     private int resumeAttempts;
     private long resumeGeneration;
+    private long lastBuilderMessageAtMillis;
+    private String lastBuilderMessageFingerprint = "";
 
     private record ChunkCoordinate(int x, int z) { }
 
@@ -1022,6 +1024,29 @@ final class HouseBuilder {
     }
 
     private void say(String message) {
-        Bukkit.broadcastMessage("§6Igrok§7: §f" + message);
+        if (message == null || message.isBlank()) return;
+        Player speaker = actor;
+        if (speaker == null || !speaker.isOnline()) speaker = plugin.controller().bukkitPlayer();
+        if (speaker == null || !speaker.isOnline()) return;
+
+        long now = System.currentTimeMillis();
+        String fingerprint = message.trim().toLowerCase(java.util.Locale.ROOT);
+        if (fingerprint.equals(lastBuilderMessageFingerprint)
+                && now - lastBuilderMessageAtMillis < 60_000L) return;
+        if (now - lastBuilderMessageAtMillis < 3_500L) return;
+
+        double radius = Math.max(4.0, plugin.getConfig().getDouble("chat.speech-radius", 20.0));
+        double radiusSquared = radius * radius;
+        boolean delivered = false;
+        for (Player recipient : Bukkit.getOnlinePlayers()) {
+            if (recipient.getWorld() != speaker.getWorld()
+                    || recipient.getLocation().distanceSquared(speaker.getLocation()) > radiusSquared) continue;
+            recipient.sendMessage("§6Igrok§7: §f" + message);
+            delivered = true;
+        }
+        if (delivered) {
+            lastBuilderMessageFingerprint = fingerprint;
+            lastBuilderMessageAtMillis = now;
+        }
     }
 }
