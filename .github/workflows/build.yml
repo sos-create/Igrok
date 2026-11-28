@@ -98,6 +98,10 @@ jobs:
           echo "Standalone neural model verified: $MODEL_SIZE bytes"
           grep -q "321 обучающих примеров сохранено" server.log
           echo "Legacy 0.9.65 neural model migration verified"
+          if grep -q "model-v2:" plugins/Igrok/agent-state.yml; then
+            echo "Legacy neural snapshot was not removed after migration"
+            exit 1
+          fi
       - name: Upload Paper runtime log
         if: always()
         uses: actions/upload-artifact@v4
