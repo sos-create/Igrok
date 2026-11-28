@@ -76,6 +76,8 @@ final class ChatDialogue implements Listener {
         String lower = rawMessage.toLowerCase(Locale.ROOT);
         Player sender = Bukkit.getPlayer(senderId);
         boolean addressed = mentionsBot(lower, plugin.getConfig().getString("bot-name", "Igrok"));
+        // A nearby solo player may speak naturally without repeating the bot name.
+        // Preserve this mode through the delayed processing stage, not just the queue.
         // Do not cache addressed messages sent outside listening range: otherwise
         // repeating the exact same sentence after walking closer is suppressed.
         if (addressed && (sender == null || !isWithinListenRadius(sender))) return;
@@ -246,13 +248,14 @@ final class ChatDialogue implements Listener {
         double radius = Math.max(4.0, plugin.getConfig().getDouble("chat.listen-radius", 16.0));
         if (sender.getLocation().distanceSquared(bot.getLocation()) > radius * radius) return;
         boolean addressed = mentionsBot(message, plugin.getConfig().getString("bot-name", "Igrok"));
+        boolean ordinaryStart = canStartOrdinaryChat(sender);
         long followUpMillis = Math.max(10L,
                 plugin.getConfig().getLong("chat.follow-up-window-seconds", 90)) * 1000L;
         long questionAt = lastBotQuestionAt.getOrDefault(senderId, 0L);
         boolean continuation = activeConversation || (questionAt > 0L
                 && System.currentTimeMillis() - questionAt <= followUpMillis
                 && isConversationalFollowUp(message));
-        if (!addressed && !continuation) return;
+        if (!addressed && !continuation && !ordinaryStart) return;
         if (continuation) lastBotQuestionAt.remove(senderId);
         lastConversationAt.put(senderId, System.currentTimeMillis());
 
@@ -277,6 +280,16 @@ final class ChatDialogue implements Listener {
         }
         if (lastCommunicationXpAt.size() > 512) {
             lastCommunicationXpAt.entrySet().removeIf(entry -> now - entry.getValue() > 600_000L);
+        }
+
+        // Explicit emergency instructions must not be reduced to ordinary dialogue.
+        // The owner may say "dig out", "break blocks", or "build stairs" naturally.
+        String emergencyAction = detectPracticalOrder(message);
+        if (emergencyAction != null) {
+            handleAction(sender, emergencyAction, null, true,
+                    emergencyAction.equals("build") ? "Понял. Попробую выбраться безопасным способом." :
+                    "Понял. Начинаю добычу подходящего блока и поиск выхода.");
+            return;
         }
 
         CognitiveNetwork.Analysis thought = plugin.cognition().think(
@@ -346,6 +359,17 @@ final class ChatDialogue implements Listener {
         });
     }
 
+    private String detectPracticalOrder(String message) {
+        if (message == null || message.isBlank()) return null;
+        boolean escape = contains(message, "выкапывайся", "выкопайся", "выбраться", "выбирайся",
+                "выходи отсюда", "сломай блоки", "ломай блоки", "копай вверх", "прокопай выход");
+        if (escape) return "escape";
+        boolean build = contains(message, "построй лестницу", "строй лестницу", "поставь блоки",
+                "построй мост", "построй путь", "сделай ступени");
+        if (build) return "build";
+        return null;
+    }
+
     private void handleAction(Player sender, String action, CognitiveNetwork.Analysis thought) {
         handleAction(sender, action, thought, false, null);
     }
@@ -377,6 +401,7 @@ final class ChatDialogue implements Listener {
             case "stop" -> { plugin.brain().pauseByPlayer(); started = true; }
             case "wood" -> started = plugin.brain().requestMining("wood");
             case "stone" -> started = plugin.brain().requestMining("stone");
+            case "escape" -> started = plugin.brain().requestMining("stone");
             case "attack" -> started = plugin.brain().attackNearest();
             case "explore" -> { plugin.brain().exploreNow(); started = true; }
             default -> started = false;
