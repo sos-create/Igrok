@@ -50,11 +50,16 @@ final class WaterRescueController {
             direction = lastShore.toVector().subtract(current.toVector());
             direction.setY(0.0);
         } else {
-            // No shoreline in loaded terrain: keep afloat and avoid drifting
-            // deeper into the water while waiting for a new safe opportunity.
-            direction = current.getDirection();
-            direction.setY(0.0);
-            if (direction.lengthSquared() < 0.001) direction = new Vector(1, 0, 0);
+            // No shoreline in loaded terrain: stay afloat in place rather than
+            // blindly swimming in the current facing direction.
+            direction = new Vector(0, 0, 0);
+            if (bot instanceof org.bukkit.craftbukkit.entity.CraftPlayer craft
+                    && craft.getHandle() instanceof IgrokServerPlayer fake) {
+                fake.clearMovementIntent();
+            } else {
+                Vector drift = bot.getVelocity();
+                bot.setVelocity(new Vector(drift.getX() * 0.55, drift.getY(), drift.getZ() * 0.55));
+            }
         }
         if (direction.lengthSquared() > 0.001) {
             direction.normalize();
@@ -72,7 +77,7 @@ final class WaterRescueController {
         Vector velocity = bot.getVelocity();
         // A small positive impulse counters gravity while submerged. At the
         // surface it is reduced to avoid repeatedly launching out of the water.
-        double lift = eyes.isLiquid() ? 0.16 : 0.055;
+        double lift = eyes.isLiquid() ? 0.14 : 0.02;
         double vertical = Math.max(velocity.getY(), lift);
         bot.setVelocity(new Vector(velocity.getX(), vertical, velocity.getZ()));
         bot.setRemainingAir(bot.getMaximumAir());
