@@ -397,7 +397,7 @@ final class LocalMinecraftMind implements AutoCloseable {
         double temperature = clamp(plugin.getConfig().getDouble("local-mind.temperature", 0.30), 0.1, 0.8);
         String prompt = "<|im_start|>user\n"
                 + "[NOTHINK]\n" + ROLE_PROMPT + "\n"
-                + "ИГРОВОЙ КОНТЕКСТ:\n" + clean(context, 6800) + "\n"
+                + "ИГРОВОЙ КОНТЕКСТ:\n" + clean(context, 7600) + "\n"
                 + "СОБЕСЕДНИК: " + clean(playerName, 48) + "\n"
                 + "СООБЩЕНИЕ: " + clean(message, 240) + "\n"
                 + "ОТВЕТ ИГРОКА:\n"
@@ -444,7 +444,7 @@ final class LocalMinecraftMind implements AutoCloseable {
         String prompt = "<|im_start|>user\n[NOTHINK]\n"
                 + GAME_DIRECTOR_PROMPT + "\n"
                 + "АКТУАЛЬНОЕ СОСТОЯНИЕ ИГРОКА:\n"
-                + clean(minecraftContext, 6800) + "\n"
+                + clean(minecraftContext, 7600) + "\n"
                 + "Верни ровно объект JSON вида {\\\"goal\\\":\\\"EXPLORE\\\",\\\"resource\\\":\\\"wood\\\"}.\n"
                 + "<|im_end|>\n<|im_start|>assistant\n";
 
