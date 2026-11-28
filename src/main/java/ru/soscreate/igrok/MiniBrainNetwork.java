@@ -76,6 +76,17 @@ final class MiniBrainNetwork {
         samples++;
     }
 
+    /** Reinforcement update from a real action outcome, not a planner-generated label. */
+    void learnFromReward(double[] input, int action, double reward) {
+        if (input == null || input.length != INPUTS || action < 0 || action >= OUTPUTS) return;
+        double[] current = predict(input);
+        double[] target = current.clone();
+        // A bounded reward changes only the selected action's target. Positive
+        // feedback strengthens it; stalls and deaths weaken it.
+        target[action] = clamp(current[action] + clamp(reward, -1.0, 1.0) * 0.30, 0.0, 1.0);
+        learn(input, target);
+    }
+
     private static float[] normalize(double[] input) {
         float[] x=new float[INPUTS];
         if(input!=null)for(int i=0;i<Math.min(INPUTS,input.length);i++)x[i]=(float)clamp(input[i],-1,1);
