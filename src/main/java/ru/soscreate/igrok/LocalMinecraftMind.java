@@ -274,7 +274,6 @@ final class LocalMinecraftMind implements AutoCloseable {
                 "--threads", Integer.toString(threads),
                 "--threads-batch", Integer.toString(threads),
                 "--batch-size", "128",
-                "--no-webui",
                 "--ubatch-size", "64"
         );
         builder.directory(executable.getParent().toFile());
