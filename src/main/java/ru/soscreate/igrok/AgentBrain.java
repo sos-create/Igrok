@@ -833,6 +833,29 @@ final class AgentBrain {
         say(reply);
     }
 
+    /** Positive feedback is recorded only for a kill made by Igrok itself. */
+    void onMobKilled(LivingEntity killed) {
+        if (killed == null) return;
+        if (goal == GoalPlanner.Goal.HUNT && foodTarget == killed
+                && killed instanceof org.bukkit.entity.Animals) {
+            planner.rewardLastDecision(0.30);
+            survival.deferHunt(tickCounter);
+            foodTarget = null;
+            goal = GoalPlanner.Goal.IDLE;
+            navigator.stop();
+            state = "Пища добыта; возвращаюсь к обычным делам";
+            decisionReason = "Охота завершилась успешно. Запомнил, что выбранный способ добычи еды сработал.";
+        } else if (goal == GoalPlanner.Goal.DEFEND && threat == killed) {
+            planner.rewardLastDecision(0.24);
+            threat = null;
+            attackRequested = false;
+            goal = GoalPlanner.Goal.IDLE;
+            navigator.stop();
+            state = "Угроза устранена";
+            decisionReason = "Защита сработала: противник побеждён, возвращаюсь к самостоятельным делам.";
+        }
+    }
+
     void onMonsterAttack(Monster attacker) {
         if (attacker == null || attacker.isDead() || !attacker.isValid()) return;
         Player bot = plugin.controller().bukkitPlayer();
@@ -1603,6 +1626,7 @@ final class AgentBrain {
                 nextSearchTick = tickCounter + (prospectingActive ? 2 : scanInterval);
                 int limit = Math.max(1, plugin.getConfig().getInt("brain.mining.blocks-per-order", 4));
                 if (minedThisTask >= limit) {
+                    planner.rewardLastDecision(0.25);
                     miningRequested = false;
                     manualOrderActive = false;
                     minedThisTask = 0;
@@ -1957,6 +1981,9 @@ final class AgentBrain {
 
     private void explore(Player bot) {
         if (exploreTarget == null || bot.getLocation().distanceSquared(exploreTarget) < 2.0) {
+            if (exploreTarget != null) {
+                planner.rewardLastDecision(0.18);
+            }
             if (!explorationRequested) {
                 exploreTarget = null;
                 manualOrderActive = false;
