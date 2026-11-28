@@ -166,14 +166,12 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         if (memory != null) memory.save();
         if (skills != null) skills.save();
         if (cognition != null) cognition.save();
-        // Paper 1.21.4 exposes the actual Bukkit shutdown state. The internal
-        // MinecraftServer.isRunning() remains true while plugins are disabled,
-        // before PlayerList.removeAll() runs, so it is not a safe shutdown guard.
-        // During server shutdown Paper owns fake-player teardown; removing it here
-        // would retire its entity scheduler twice and abort the server stop.
-        if (controller != null && !Bukkit.isStopping()) {
-            controller.remove();
-        }
+        // Do not disconnect the embedded ServerPlayer from onDisable().
+        // Paper 1.21.4 disables plugins before PlayerList.removeAll() during
+        // server shutdown, while Bukkit.isStopping() may still be false here.
+        // Calling controller.remove() retires the entity scheduler once, then
+        // Paper retires it again and aborts shutdown with "Already retired".
+        // Inventory and plugin state were saved above; Paper owns player teardown.
     }
 
 
