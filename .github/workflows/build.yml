@@ -118,7 +118,7 @@ jobs:
           assert height < chunks, "Expanded height was not applied before the first Overworld chunk load."
           print("World-height hook ordering verified before Overworld chunk parsing.")
           PY
-          if grep -E "Error occurred while enabling Igrok|Could not load 'plugins/Igrok.jar'|\\[Igrok\\] Ошибка в модуле" server.log; then
+          if grep -E "Invalid plugin\\.yml|Error loading plugin|Error occurred while enabling Igrok|Could not load 'plugins/Igrok.jar'|\\[Igrok\\] Ошибка в модуле" server.log; then
             echo "Paper reported an Igrok startup/runtime error."
             exit 1
           fi
@@ -243,7 +243,7 @@ jobs:
           if ($output -notmatch "\[IgrokAI\] LOCAL_MODEL_READY") {
             throw "Embedded native runtime was not reported ready."
           }
-          if ($output -match "Error occurred while enabling Igrok|Could not load 'plugins/Igrok.jar'|Failed to parse chunk data|chunk data will be lost") {
+          if ($output -match "Invalid plugin\\.yml|Error loading plugin|Error occurred while enabling Igrok|Could not load 'plugins/Igrok.jar'|Failed to parse chunk data|chunk data will be lost") {
             throw "Paper reported an Igrok startup or chunk error."
           }
           $model = Join-Path $runtime "plugins/Igrok/embedded-ai/model/dpp-gptV2.15-pro-260m-Q3_K_M.gguf"
