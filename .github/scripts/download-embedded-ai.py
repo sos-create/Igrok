@@ -15,10 +15,10 @@ RESOURCES = ROOT / "src" / "main" / "resources" / "embedded-ai"
 
 ASSETS = (
     (
-        "https://huggingface.co/dikiyplayerpig/dpp-gpt-V2.1-flash-90m/resolve/main/"
-        "dpp-gptV2.1-flash-90m-q4_k_m.gguf",
-        RESOURCES / "model" / "dpp-gptV2.1-flash-90m-q4_k_m.gguf",
-        "eca39079b13b8490da6fe1a86338c890c76ec98ebcdeabadc5bf428b62fd7326",
+        "https://huggingface.co/dikiyplayerpig/dpp-gpt-V2.15-Pro-260m/resolve/main/"
+        "dpp-gptV2.15-pro-260m-Q3_K_M.gguf",
+        RESOURCES / "model" / "dpp-gptV2.15-pro-260m-Q3_K_M.gguf",
+        "291b93df763c850884639ce8a20370f67ccbedc2b9c5ab0109acf00d03b0b445",
     ),
     (
         "https://github.com/ggml-org/llama.cpp/releases/download/b12835/"
@@ -113,9 +113,9 @@ def main() -> int:
 
 1. dpp-gpt V2.1 Flash 90M, Q4_K_M GGUF
    Author/project: dikiyplayerpig
-   Source: https://huggingface.co/dikiyplayerpig/dpp-gpt-V2.1-flash-90m
+   Source: https://huggingface.co/dikiyplayerpig/dpp-gpt-V2.15-Pro-260m
    Model license: Apache License 2.0 (see APACHE-LICENSE-2.0.txt)
-   Model file SHA-256: eca39079b13b8490da6fe1a86338c890c76ec98ebcdeabadc5bf428b62fd7326
+   Model file SHA-256: 291b93df763c850884639ce8a20370f67ccbedc2b9c5ab0109acf00d03b0b445
 
 2. llama.cpp CPU runtime, release b12835
    Project: ggml-org/llama.cpp
