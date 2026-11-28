@@ -4,7 +4,7 @@ main: ru.soscreate.igrok.IgrokPlugin
 api-version: '1.21'
 load: STARTUP
 authors: [sos-create]
-description: Local Minecraft AI player agent: embedded neural strategy, autonomous survival, memory, dialogue, crafting, building, combat and exploration.
+description: 'Local Minecraft AI player agent: embedded neural strategy, autonomous survival, memory, dialogue, crafting, building, combat and exploration.'
 
 permissions:
   igrok.control:
