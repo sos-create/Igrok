@@ -139,7 +139,10 @@ final class MiniBrainNetwork {
         }
         if (legacyState != null) {
             String encoded = legacyState.getString("brain.neural.model-v2");
-            if (encoded != null && !encoded.isBlank() && migrateLegacyModel(encoded)) return;
+            if (encoded != null && !encoded.isBlank() && migrateLegacyModel(encoded)) {
+                legacyState.set("brain.neural.model-v2", null);
+                return;
+            }
         }
         // First install, or no compatible legacy snapshot: create a clean
         // standalone model immediately so the data file exists after startup.
