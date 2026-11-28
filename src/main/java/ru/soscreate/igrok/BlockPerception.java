@@ -75,10 +75,10 @@ final class BlockPerception {
 
         // Limit the number of expensive ray tests per chat observation.
         int inspected = 0;
-        for (int x = minX; x <= maxX && inspected < 2200; x++) {
-            for (int z = minZ; z <= maxZ && inspected < 2200; z++) {
+        for (int x = minX; x <= maxX && inspected < 900; x++) {
+            for (int z = minZ; z <= maxZ && inspected < 900; z++) {
                 if (!world.isChunkLoaded(x >> 4, z >> 4)) continue;
-                for (int y = minY; y <= maxY && inspected < 2200; y++) {
+                for (int y = minY; y <= maxY && inspected < 900; y++) {
                     Material type = world.getBlockAt(x, y, z).getType();
                     if (!isInteresting(type)) continue;
                     inspected++;
