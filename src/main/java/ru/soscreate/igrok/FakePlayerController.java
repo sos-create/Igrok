@@ -269,7 +269,7 @@ final class FakePlayerController {
         EmbeddedChannel channel = fakeChannel;
         fakeChannel = null;
         try {
-            if (current != null && !current.isRemoved()) {
+            if (current != null && !current.isRemoved() && current.connection.isConnected()) {
                 try {
                     current.connection.onDisconnect(new DisconnectionDetails(Component.literal("Igrok removed")));
                 } catch (Throwable error) {
