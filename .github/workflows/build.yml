@@ -109,7 +109,7 @@ jobs:
           grep -q "Локальная Minecraft-нейросеть готова" server.log
           grep -q "Локальная Minecraft-нейросеть прошла проверку ответа" server.log
           grep -Fq "[IgrokAI] GAME_POLICY_SELF_TEST_OK" server.log
-          grep -Fq "[IgrokAI] Локальная нейросеть выбрала цель" server.log
+          grep -Fq "[IgrokAI] GAME_DECISION_SELECTED" server.log
           python3 - <<'PY'
           from pathlib import Path
           log = Path("server.log").read_text(encoding="utf-8", errors="replace")
@@ -221,7 +221,7 @@ jobs:
               if ($current -match "Igrok spawned successfully") { $spawned = $true }
               if ($current -match "\[IgrokAI\] SELF_TEST_OK") { $aiReady = $true }
               if ($current -match "\[IgrokAI\] GAME_POLICY_SELF_TEST_OK") { $policyReady = $true }
-              if ($current -match "Локальная нейросеть выбрала цель") { $decisionReady = $true }
+              if ($current -match "GAME_DECISION_SELECTED") { $decisionReady = $true }
               if ($spawned -and $aiReady -and $policyReady -and $decisionReady) { break }
             }
           }
