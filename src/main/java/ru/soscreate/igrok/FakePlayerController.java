@@ -96,7 +96,7 @@ final class FakePlayerController {
             // no channel and crashes in setupInboundProtocol. EmbeddedChannel provides
             // a local, socket-free channel for this server-side fake player.
             channel = new EmbeddedChannel(networkConnection);
-            // // Configure the same five-chunk client view as an ordinary player before
+            // Configure the same five-chunk client view as an ordinary player before
             // registration, because PlayerList immediately creates chunk tickets.
             created = new IgrokServerPlayer(server, level, profile, networkConnection, playerClientInfo);
             created.setPos(location.getX(), location.getY(), location.getZ());
