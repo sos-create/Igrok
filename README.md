@@ -1,8 +1,34 @@
-# Igrok 0.9.71
+# Igrok 0.9.76
 
 Paper 1.21.4 server-side player agent (Java 21). Igrok is a lightweight autonomous survival agent built around a fake server-side Player, collision-aware pathfinding with learned obstacle avoidance and jump planning, utility-based goals, associative cognition and compact persistent memory.
 
-## Autonomous survival loop
+### Local Minecraft AI (0.9.76)
+
+Igrok can use an LLM running on the **same machine as the Paper server** through the local Ollama API. The LLM is used for Minecraft-focused conversation and understanding natural-language requests; it is never called from the server tick or movement loop.
+
+### One-time setup
+
+1. Install Ollama on the server machine: https://ollama.com/download
+2. Download the quantized model once:
+   ```bash
+   ollama pull hf.co/ggml-org/Qwen3.5-4B-GGUF:Q4_K_M
+   ```
+   The Q4_K_M model file is approximately 2.8 GB. Allow additional RAM for inference and the context cache.
+3. Keep Ollama available locally. Igrok attempts to start `ollama serve` automatically if the local API is not already running.
+4. Leave the `local-mind` section in `plugins/Igrok/config.yml` enabled. The default endpoint is `http://127.0.0.1:11434/api/chat`.
+
+### What the local model does
+
+- Receives a bounded snapshot of the live world observation, current health/food, inventory, personality, skills, current goal, crafting plan, server recipes, and the recent conversation.
+- Gets Minecraft-only instructions and compact reference knowledge for survival, tool tiers, mobs, farms, dimensions, redstone, and construction. Material names and recipes are supplemented from the actual Paper server.
+- Produces a reply or one of the limited intents already supported by Igrok. Explicit actions still pass through existing permissions, autonomy/refusal checks, and the safe builder/navigation systems. The model cannot run console commands or place/break blocks directly.
+- Runs on one background worker with a small bounded queue and request timeout. If Ollama/model is unavailable, the previous algorithmic dialogue remains the fallback and the game loop continues.
+
+The Qwen weights are a general multilingual model, **not a Minecraft fine-tune**. Minecraft specialization is provided by the system instructions and retrieval of live Minecraft/server knowledge. This keeps the model replaceable without retraining and avoids falsely claiming that the weights were trained only on Minecraft. No chat or world context is sent to a cloud API by this integration; the configured endpoint is restricted to loopback.
+
+To disable the LLM and use only the built-in brain, set `local-mind.enabled: false`. To prevent the plugin from starting Ollama itself, set `local-mind.auto-start: false`.
+
+# Autonomous survival loop
 
 - Chooses between collecting resources, exploring, hunting for food, sleeping, fighting nearby hostiles, following a player or resting.
 - Uses its own inventory: picks up nearby item drops and experience, eats suitable food, selects tools from the full inventory and equips better armor when available.
@@ -37,7 +63,7 @@ Paper 1.21.4 server-side player agent (Java 21). Igrok is a lightweight autonomo
 - The associative cognitive network links language concepts and intentions and learns weighted associations from observed interactions.
 - Dialogue memory uses shared word IDs, phrase IDs and a sparse transition matrix.
 
-This is an algorithmic simulation. It does not provide human-level intelligence, general world knowledge or a pretrained LLM.
+This is a hybrid agent. Its survival policy and hard safety rules remain algorithmic; version 0.9.76 can additionally use an optional local language model for Minecraft dialogue and natural-language intent parsing. It is not human-level intelligence or consciousness.
 
 ## Persistence and performance
 
