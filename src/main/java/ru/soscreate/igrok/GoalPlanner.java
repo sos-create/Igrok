@@ -63,6 +63,7 @@ final class GoalPlanner {
         if (s.threatVisible()
                 && (s.health() <= 7.0 || healthRatio <= 0.40
                     || (healthRatio <= 0.52 && distance <= 8.0))) {
+            lastFeatures = features(s, bot);
             return new Decision(Goal.FLEE, 1.0,
                     "ПРАВИЛО: здоровье уже опасно низкое относительно угрозы — сначала отступить и восстановиться.");
         }
@@ -71,6 +72,7 @@ final class GoalPlanner {
         // but never bypasses the critical-health rule above.
         if (s.threatVisible()
                 && (s.attackRequested() || distance <= 7.0 || s.bravery() > 0.78)) {
+            lastFeatures = features(s, bot);
             return new Decision(Goal.DEFEND, 0.94,
                     "ПРАВИЛО: угроза обнаружена И (она близко ИЛИ включена защита ИЛИ смелость высока) — защищаться.");
         }
@@ -128,6 +130,10 @@ final class GoalPlanner {
         }
 
         double[] features = features(s, bot);
+        // Keep the exact sensory snapshot associated with this chosen action.
+        // Reward/failure feedback previously had no feature snapshot and was
+        // silently ignored because lastFeatures was never assigned.
+        lastFeatures = features.clone();
         double[] teacherScores = new double[Goal.values().length];
         for (Goal candidate : Goal.values()) teacherScores[candidate.ordinal()] = clamp(scores.getOrDefault(candidate, 0.0), 0.0, 1.0);
         double[] learnedScores = neural.predict(features);
