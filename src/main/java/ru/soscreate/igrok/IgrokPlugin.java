@@ -483,7 +483,22 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
                     int x = baseX + dx;
                     int z = baseZ + dz;
                     if (!world.isChunkLoaded(x >> 4, z >> 4)) continue;
-                    for (int supportY = maxSurfaceY; supportY >= minSurfaceY; supportY--) {
+                    // Use a plausible heightmap as a fast hint, but never accept
+                    // stale values outside the official spawn-height band.
+                    int hintedY = world.getHighestBlockYAt(x, z);
+                    if (hintedY >= minSurfaceY && hintedY <= maxSurfaceY) {
+                        Material hintedSupport = world.getBlockAt(x, hintedY, z).getType();
+                        if (isSafeSpawnSupport(hintedSupport)) {
+                            Location hinted = new Location(world, x + 0.5, hintedY + 1, z + 0.5,
+                                    origin.getYaw(), origin.getPitch());
+                            if (isSafeSpawn(hinted)) return hinted;
+                        }
+                    }
+                    // Fallback for custom-height worlds with stale heightmaps:
+                    // only inspect the spawn-height band, not the whole 100-block column.
+                    int fallbackTop = Math.min(maxSurfaceY, origin.getBlockY() + 24);
+                    for (int supportY = fallbackTop; supportY >= minSurfaceY; supportY--) {
+                        if (supportY == hintedY) continue;
                         Material support = world.getBlockAt(x, supportY, z).getType();
                         if (!isSafeSpawnSupport(support)) continue;
                         Location candidate = new Location(world, x + 0.5, supportY + 1, z + 0.5,
