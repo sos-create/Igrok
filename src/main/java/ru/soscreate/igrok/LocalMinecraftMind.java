@@ -41,6 +41,40 @@ import java.util.zip.ZipInputStream;
  */
 final class LocalMinecraftMind implements AutoCloseable {
     record Answer(String reply) { }
+    record GameDecision(String goal, String resource) { }
+
+    private static final String GAME_DIRECTOR_PROMPT = """
+            Ты — управляющий разум Игрока, самостоятельного выживальщика в Minecraft Java 1.21.4.
+            Ты сам выбираешь, чем заняться дальше, опираясь на реальные наблюдения, инвентарь,
+            здоровье, голод, текущую цель, характер, навыки и прошлые ошибки. Это не чат:
+            сейчас нужно принять игровое решение и передать его исполнительной системе.
+
+            Доступные цели:
+            MINE — добывать указанный ресурс, если он нужен для инструментов, еды, укрытия или развития.
+            EXPLORE — исследовать местность, искать ресурсы, структуры, безопасные маршруты и интересные места.
+            HUNT — добыть еду охотой, только если это оправдано запасами и голодом.
+            SLEEP — найти кровать и поспать ночью, если это безопасно и возможно.
+            IDLE — передохнуть, осмотреться, понаблюдать или спокойно погулять.
+
+            Для MINE выбери ресурс wood, stone, coal, iron или redstone.
+            Для остальных целей укажи wood.
+            Не выбирай добычу того, чего уже достаточно в инвентаре. Не повторяй действие,
+            которое недавно приводило к тупику или гибели. Учитывай голод, здоровье, ночь,
+            видимые угрозы и уже начатую работу. Если голод 8/20 или ниже и еды в инвентаре
+            нет, выбирай HUNT. Если текущая добыча или маршрут реально продвигается, сохраняй
+            эту цель до завершения. Не меняй цель без причины. Не выдумывай блоки и предметы.
+
+            Срочное уклонение, столкновения, поиск пути, добыча конкретного блока,
+            крафт и физическое управление выполняют игровые контроллеры; ты выбираешь
+            стратегическую цель. Не выбирай несуществующие команды или действия.
+            Ответ должен соответствовать заданной JSON-схеме, без пояснений вокруг.
+            """;
+
+    private static final String GAME_DECISION_GRAMMAR = """
+            root ::= "{\\\"goal\\\":\\\"" goal "\\\",\\\"resource\\\":\\\"" resource "\\\"}"
+            goal ::= "MINE" | "EXPLORE" | "HUNT" | "SLEEP" | "IDLE"
+            resource ::= "wood" | "stone" | "coal" | "iron" | "redstone"
+            """;
 
     private static final String MODEL_RESOURCE =
             "/embedded-ai/model/dpp-gptV2.15-pro-260m-Q3_K_M.gguf";
@@ -105,7 +139,7 @@ final class LocalMinecraftMind implements AutoCloseable {
             return thread;
         };
         this.worker = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
-                new ArrayBlockingQueue<>(2), factory, new ThreadPoolExecutor.AbortPolicy());
+                new ArrayBlockingQueue<>(4), factory, new ThreadPoolExecutor.AbortPolicy());
     }
 
     boolean enabled() {
@@ -125,6 +159,15 @@ final class LocalMinecraftMind implements AutoCloseable {
                         if (check != null && !check.reply().isBlank()) {
                             plugin.getLogger().info("[Igrok] Локальная Minecraft-нейросеть прошла проверку ответа.");
                             plugin.getLogger().info("[IgrokAI] SELF_TEST_OK");
+                            GameDecision policyCheck = inferGameDecision(
+                                    "Здоровье 20/20, голод 20/20, день, угроза не видна, инвентарь пуст. "
+                                    + "Я стою на безопасной поверхности и могу исследовать мир.");
+                            if (policyCheck != null) {
+                                plugin.getLogger().info("[IgrokAI] GAME_POLICY_SELF_TEST_OK goal="
+                                        + policyCheck.goal() + " resource=" + policyCheck.resource());
+                            } else {
+                                warn("Модель отвечает в диалоге, но не выдала допустимое игровое решение.");
+                            }
                         } else {
                             warn("Модель запустилась, но не прошла проверку генерации. Диалог перейдёт на резервный разум.");
                         }
@@ -136,6 +179,35 @@ final class LocalMinecraftMind implements AutoCloseable {
         } catch (RejectedExecutionException ignored) {
             // Plugin is shutting down.
         }
+    }
+
+    /**
+     * Requests a high-level autonomous gameplay choice. The snapshot is built on
+     * the Paper thread by the caller; model inference stays on the AI worker.
+     */
+    CompletableFuture<GameDecision> chooseGameAction(String minecraftContext) {
+        CompletableFuture<GameDecision> result = new CompletableFuture<>();
+        if (closing || !enabled()) {
+            result.complete(null);
+            return result;
+        }
+        try {
+            worker.execute(() -> {
+                try {
+                    if (closing || !ensureStarted()) {
+                        result.complete(null);
+                        return;
+                    }
+                    result.complete(inferGameDecision(minecraftContext));
+                } catch (Exception error) {
+                    if (!closing) warn("Нейросеть не смогла выбрать игровую цель: " + shortError(error));
+                    result.complete(null);
+                }
+            });
+        } catch (RejectedExecutionException error) {
+            result.complete(null);
+        }
+        return result;
     }
 
     CompletableFuture<Answer> ask(String playerName, String message, String minecraftContext) {
@@ -357,6 +429,58 @@ final class LocalMinecraftMind implements AutoCloseable {
         reply = reply.replaceAll("(?s)^\\s*(?:ОТВЕТ ИГРОКА:|assistant:)\\s*", "").trim();
         if (reply.isBlank()) return null;
         return new Answer(reply);
+    }
+
+    private GameDecision inferGameDecision(String minecraftContext)
+            throws IOException, InterruptedException {
+        URI endpoint = completionEndpoint;
+        if (!ready || endpoint == null) return null;
+
+        String prompt = "<|im_start|>user\n[NOTHINK]\n"
+                + GAME_DIRECTOR_PROMPT + "\n"
+                + "АКТУАЛЬНОЕ СОСТОЯНИЕ ИГРОКА:\n"
+                + clean(minecraftContext, 3300) + "\n"
+                + "Верни ровно объект JSON вида {\\\"goal\\\":\\\"EXPLORE\\\",\\\"resource\\\":\\\"wood\\\"}.\n"
+                + "<|im_end|>\n<|im_start|>assistant\n";
+
+        JsonObject payload = new JsonObject();
+        payload.addProperty("prompt", prompt);
+        payload.addProperty("n_predict", 48);
+        payload.addProperty("temperature", 0.15);
+        payload.addProperty("top_k", 10);
+        payload.addProperty("top_p", 0.90);
+        payload.addProperty("repeat_penalty", 1.05);
+        payload.addProperty("grammar", GAME_DECISION_GRAMMAR);
+        JsonArray stop = new JsonArray();
+        stop.add("<|im_end|>");
+        stop.add("<|im_start|>");
+        payload.add("stop", stop);
+
+        int timeoutSeconds = clamp(plugin.getConfig().getInt("local-mind.request-timeout-seconds", 50), 10, 120);
+        HttpRequest request = HttpRequest.newBuilder(endpoint)
+                .timeout(Duration.ofSeconds(timeoutSeconds))
+                .header("Content-Type", "application/json; charset=utf-8")
+                .POST(HttpRequest.BodyPublishers.ofString(payload.toString(),
+                        java.nio.charset.StandardCharsets.UTF_8))
+                .build();
+        HttpResponse<String> response = http.send(request,
+                HttpResponse.BodyHandlers.ofString(java.nio.charset.StandardCharsets.UTF_8));
+        if (response.statusCode() < 200 || response.statusCode() >= 300) {
+            throw new IOException("llama-server HTTP " + response.statusCode());
+        }
+
+        JsonObject json = JsonParser.parseString(response.body()).getAsJsonObject();
+        if (!json.has("content") || json.get("content").isJsonNull()) return null;
+        String content = json.get("content").getAsString();
+        int start = content.indexOf('{');
+        int end = content.lastIndexOf('}');
+        if (start < 0 || end <= start) return null;
+        JsonObject decision = JsonParser.parseString(content.substring(start, end + 1)).getAsJsonObject();
+        String goal = decision.has("goal") ? decision.get("goal").getAsString().trim().toUpperCase(Locale.ROOT) : "";
+        String resource = decision.has("resource") ? decision.get("resource").getAsString().trim().toLowerCase(Locale.ROOT) : "wood";
+        if (!java.util.Set.of("MINE", "EXPLORE", "HUNT", "SLEEP", "IDLE").contains(goal)) return null;
+        if (!java.util.Set.of("wood", "stone", "coal", "iron", "redstone").contains(resource)) resource = "wood";
+        return new GameDecision(goal, resource);
     }
 
     private void copyEmbeddedResource(String resource, Path target) throws IOException {

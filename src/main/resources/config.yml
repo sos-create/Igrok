@@ -1,4 +1,4 @@
-# Igrok 0.9.79 configuration
+# Igrok 0.9.80 configuration
 # Restore the original NewCart/CustomWorldHeight Overworld bounds before
 # Paper reads saved chunk data. Keep these values for this existing world.
 world-height:
@@ -59,6 +59,8 @@ building:
 brain:
   enabled: true
   think-interval-ticks: 20
+  # Embedded language model selects the high-level survival goal asynchronously.
+  neural-decision-interval-ticks: 200
   exploration:
     enabled: true
   idle-wander:
@@ -94,7 +96,7 @@ chunks:
   scout-cache: 24
   max-async-loads: 2
 
-# Fully embedded local Minecraft dialogue model. No Ollama or manual install.
+# Fully embedded local Minecraft model for dialogue and strategic gameplay decisions. No Ollama or manual install.
 # Native CPU runtime currently supports Windows x64 and Linux x64.
 # The model starts automatically after plugin enable, outside the server tick.
 local-mind:
@@ -104,5 +106,6 @@ local-mind:
   request-timeout-seconds: 50
   context-tokens: 4096
   response-tokens: 128
+  # The model's strategic decisions are limited to safe, predefined gameplay goals.
   temperature: 0.30
   startup-self-test: true
