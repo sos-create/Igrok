@@ -253,9 +253,8 @@ final class GoalPlanner {
         v[113] = (Math.cos(dayAngle) + 1.0) * 0.5;
         String biome = bot.getLocation().getBlock().getBiome().name().toLowerCase(java.util.Locale.ROOT);
         String[] biomeGroups = {"ocean","forest","plains","desert","taiga","swamp","mountain","jungle",
-                "savanna","snow","river","beach","nether","end","cave"};
+                "savanna","snow","river","beach","nether","end"};
         for (int i=0;i<biomeGroups.length;i++) v[114+i]=biome.contains(biomeGroups[i])?1:0;
-        v[127] = 1.0;
         return v;
     }
 
