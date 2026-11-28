@@ -466,7 +466,8 @@ final class AgentBrain {
             return;
         }
         if (goal != GoalPlanner.Goal.MINE && goal != GoalPlanner.Goal.EXPLORE
-                && goal != GoalPlanner.Goal.FOLLOW) return;
+                && goal != GoalPlanner.Goal.FOLLOW
+                && !(goal == GoalPlanner.Goal.IDLE && idleWanderTarget != null)) return;
         if (tickCounter - lastTaskProgressTick < 100) return;
 
         boolean minedSomething = goal == GoalPlanner.Goal.MINE
@@ -495,6 +496,14 @@ final class AgentBrain {
         if (tickCounter - lastTaskProgressTick < 160) return;
         taskRecoveryAttempts++;
         navigator.stop();
+        if (goal == GoalPlanner.Goal.IDLE && idleWanderTarget != null) {
+            rememberFailedRoute(idleWanderTarget);
+            idleWanderTarget = null;
+            nextIdleWanderTick = tickCounter + 80;
+            state = "Прогулка упёрлась в препятствие; запомнил это место и выберу другой путь";
+            decisionReason = "Маршрут не дал продвижения. Исключаю эту точку из ближайших прогулок.";
+            return;
+        }
         if (goal == GoalPlanner.Goal.EXPLORE && exploreTarget != null) {
             rememberFailedRoute(exploreTarget);
         }
@@ -552,6 +561,7 @@ final class AgentBrain {
             }
             state = "Неспешно прогуливаюсь";
             if (!moveTowardSafely(bot, idleWanderTarget, 0.12)) {
+                rememberFailedRoute(idleWanderTarget);
                 idleWanderTarget = null;
                 nextIdleWanderTick = tickCounter + 80;
             }
