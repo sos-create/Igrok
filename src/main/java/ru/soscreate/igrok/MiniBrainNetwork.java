@@ -37,6 +37,10 @@ final class MiniBrainNetwork {
     private long lastTrainingMillis;
     private long lastPredictionMillis;
     private double[] cachedPrediction;
+    // One bounded pending outcome sample: feedback is queued instead of silently
+    // discarded when the 15-second back-propagation throttle is active.
+    private double[] pendingRewardInput;
+    private double[] pendingRewardTarget;
 
     MiniBrainNetwork(File modelFile) {
         this.modelFile = modelFile;
@@ -87,9 +91,22 @@ final class MiniBrainNetwork {
                 || target == null || target.length != OUTPUTS) return;
         long now = System.currentTimeMillis();
         // Full back-propagation over the 30 MB network is intentionally throttled.
-        // It is learning policy preferences, not steering movement every tick.
+        // One queued outcome sample may share this interval, never creating an
+        // unbounded training backlog or more frequent training bursts.
         if (now - lastTrainingMillis < 15_000L) return;
         lastTrainingMillis = now;
+
+        trainSample(input, target);
+        if (pendingRewardInput != null && pendingRewardTarget != null) {
+            double[] rewardInput = pendingRewardInput;
+            double[] rewardTarget = pendingRewardTarget;
+            pendingRewardInput = null;
+            pendingRewardTarget = null;
+            trainSample(rewardInput, rewardTarget);
+        }
+    }
+
+    private void trainSample(double[] input, double[] target) {
         float[] x = normalize(input), a = activate(w1, b1, x), b = activate(w2, b2, a);
         float[] output = new float[OUTPUTS], d3 = new float[OUTPUTS];
         float[] d2 = new float[HIDDEN_2], d1 = new float[HIDDEN_1];
@@ -131,10 +148,17 @@ final class MiniBrainNetwork {
     }
 
     synchronized void learnFromReward(double[] input, int action, double reward) {
-        if (input == null || input.length != INPUTS || action < 0 || action >= OUTPUTS) return;
-        double[] current = predict(input), target = current.clone();
+        if (!initialized || input == null || input.length != INPUTS
+                || action < 0 || action >= OUTPUTS) return;
+        double[] current = predict(input);
+        double[] target = current.clone();
         target[action] = clamp(current[action] + clamp(reward, -1.0, 1.0) * 0.30, 0.0, 1.0);
-        learn(input, target);
+
+        // Keep only the most recent real-world outcome until the next permitted
+        // training interval. This makes success/failure feedback reliable while
+        // bounding RAM usage and preserving the existing CPU throttle.
+        pendingRewardInput = input.clone();
+        pendingRewardTarget = target;
     }
 
     private static float[] normalize(double[] input) {
