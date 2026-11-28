@@ -68,6 +68,8 @@ final class AgentBrain {
     private int nextExploreTick;
     private int tickCounter;
     private Location exploreTarget;
+    private long lastSpeechAtMillis;
+    private String lastSpeechFingerprint = "";
     private String state = "Наблюдаю за миром";
     private String decisionReason = "Пока нет достаточных наблюдений.";
     private double decisionConfidence;
@@ -586,11 +588,28 @@ final class AgentBrain {
             nextIdleLookTick = tickCounter + ThreadLocalRandom.current().nextInt(35, 81);
             state = "Наблюдаю за " + nearby.getName();
         } else if (tickCounter >= nextIdleLookTick) {
-            idleLookTargetYaw = bot.getLocation().getYaw()
-                    + ThreadLocalRandom.current().nextInt(-75, 76);
-            idleLookTargetPitch = ThreadLocalRandom.current().nextInt(-12, 13);
-            idleLookTargetSet = true;
-            nextIdleLookTick = tickCounter + ThreadLocalRandom.current().nextInt(70, 141);
+            // Observe nearby landmarks instead of turning aimlessly when the area is quiet.
+            List<BlockPerception.Observation> sights = BlockPerception.nearbyVisible(bot, 10, 6);
+            BlockPerception.Observation landmark = sights.stream()
+                    .filter(sight -> {
+                        String name = sight.material().name();
+                        return name.endsWith("_ORE") || name.endsWith("_LOG")
+                                || name.endsWith("_WOOD") || name.equals("CRAFTING_TABLE")
+                                || name.equals("CHEST") || name.endsWith("_BED")
+                                || name.equals("FURNACE") || name.equals("BARREL");
+                    })
+                    .min(Comparator.comparingDouble(BlockPerception.Observation::distance))
+                    .orElse(null);
+            if (landmark != null) {
+                face(bot, landmark.location().add(0.5, 0.5, 0.5));
+                nextIdleLookTick = tickCounter + ThreadLocalRandom.current().nextInt(90, 161);
+            } else {
+                idleLookTargetYaw = bot.getLocation().getYaw()
+                        + ThreadLocalRandom.current().nextInt(-75, 76);
+                idleLookTargetPitch = ThreadLocalRandom.current().nextInt(-12, 13);
+                idleLookTargetSet = true;
+                nextIdleLookTick = tickCounter + ThreadLocalRandom.current().nextInt(70, 141);
+            }
         }
         if (idleLookTargetSet) {
             rotateToward(bot, idleLookTargetYaw, idleLookTargetPitch, 7.0F, 4.0F);
@@ -1008,7 +1027,7 @@ final class AgentBrain {
             survival.setLearnedFoodCaution(true);
             lastLesson = "Погиб от голода: еда и её запас теперь имеют более высокий приоритет.";
         }
-        plugin.getLogger().info("Igrok запомнил ошибку: " + lastLesson);
+        plugin.getLogger().fine("Igrok запомнил ошибку: " + lastLesson);
     }
 
     private void rememberFailedRoute(Location target) {
@@ -1233,7 +1252,7 @@ final class AgentBrain {
         }
 
         if (chosen != goal) {
-            plugin.getLogger().info("[Igrok AI] " + goal + " -> " + chosen
+            plugin.getLogger().fine("[Igrok AI] " + goal + " -> " + chosen
                     + " | " + decisionReason);
             navigator.stop();
             goal = chosen;
@@ -1909,9 +1928,13 @@ final class AgentBrain {
             int radius = isLearnedDanger(bot.getLocation())
                     ? 30 + (int) (personality.curiosity() * 4)
                     : 10 + (int) (personality.curiosity() * 8);
-            for (int attempt = 0; attempt < 16; attempt++) {
-                int x = bot.getLocation().getBlockX() + ThreadLocalRandom.current().nextInt(-radius, radius + 1);
-                int z = bot.getLocation().getBlockZ() + ThreadLocalRandom.current().nextInt(-radius, radius + 1);
+            Location origin = bot.getLocation();
+            double bestCandidateScore = Double.POSITIVE_INFINITY;
+            // Score many candidate waypoints, preferring a safe, relatively level route
+            // at a useful scouting distance rather than accepting the first random point.
+            for (int attempt = 0; attempt < 48; attempt++) {
+                int x = origin.getBlockX() + ThreadLocalRandom.current().nextInt(-radius, radius + 1);
+                int z = origin.getBlockZ() + ThreadLocalRandom.current().nextInt(-radius, radius + 1);
                 if (!bot.getWorld().isChunkLoaded(x >> 4, z >> 4)) continue;
                 int groundY = bot.getWorld().getHighestBlockYAt(x, z);
                 while (groundY > bot.getWorld().getMinHeight() + 2) {
@@ -1922,10 +1945,32 @@ final class AgentBrain {
                 }
                 int y = groundY + 1;
                 Location candidate = new Location(bot.getWorld(), x + 0.5, y, z + 0.5);
-                if (navigator.canStandAt(candidate) && !isLearnedDanger(candidate)
-                        && !isLearnedFailedRoute(candidate)) {
+                if (!navigator.canStandAt(candidate) || isLearnedDanger(candidate)
+                        || isLearnedFailedRoute(candidate)) continue;
+
+                double distance = Math.sqrt(candidate.distanceSquared(origin));
+                if (distance < 6.0) continue;
+                double score = Math.abs(distance - radius * 0.68)
+                        + Math.abs(y - origin.getBlockY()) * 1.4;
+                int[][] sides = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+                for (int[] side : sides) {
+                    int nx = x + side[0];
+                    int nz = z + side[1];
+                    if (!bot.getWorld().isChunkLoaded(nx >> 4, nz >> 4)) {
+                        score += 2.0;
+                        continue;
+                    }
+                    int neighborY = bot.getWorld().getHighestBlockYAt(nx, nz);
+                    score += Math.min(6, Math.abs(neighborY - groundY)) * 0.45;
+                    Material neighbor = bot.getWorld().getBlockAt(nx, neighborY, nz).getType();
+                    if (neighbor == Material.WATER || neighbor == Material.LAVA
+                            || neighbor == Material.CACTUS || neighbor == Material.MAGMA_BLOCK
+                            || neighbor == Material.POWDER_SNOW) score += 3.5;
+                }
+                score += ThreadLocalRandom.current().nextDouble(0.0, 1.25);
+                if (score < bestCandidateScore) {
+                    bestCandidateScore = score;
                     exploreTarget = candidate;
-                    break;
                 }
             }
             if (exploreTarget == null) {
@@ -2126,8 +2171,32 @@ final class AgentBrain {
 
 
     private void say(String message) {
+        if (message == null || message.isBlank()) return;
+        long now = System.currentTimeMillis();
+        String fingerprint = message.trim().toLowerCase(Locale.ROOT);
+        // Suppress repeated status lines and rapid-fire chatter from autonomous routines.
+        if (fingerprint.equals(lastSpeechFingerprint) && now - lastSpeechAtMillis < 60_000L) return;
+        if (now - lastSpeechAtMillis < 3_500L) return;
+
+        Player bot = plugin.controller().bukkitPlayer();
+        if (bot == null || !bot.isOnline()) return;
+        double radius = Math.max(4.0, plugin.getConfig().getDouble("chat.speech-radius", 20.0));
+        double radiusSquared = radius * radius;
         String botName = plugin.getConfig().getString("bot-name", "Igrok");
         if (botName == null || botName.isBlank()) botName = "Igrok";
-        Bukkit.broadcastMessage("§6" + botName + "§7: §f" + message);
+        String formatted = "§6" + botName + "§7: §f" + message;
+
+        boolean delivered = false;
+        for (Player recipient : Bukkit.getOnlinePlayers()) {
+            if (recipient.getUniqueId().equals(bot.getUniqueId())
+                    || recipient.getWorld() != bot.getWorld()
+                    || recipient.getLocation().distanceSquared(bot.getLocation()) > radiusSquared) continue;
+            recipient.sendMessage(formatted);
+            delivered = true;
+        }
+        if (delivered) {
+            lastSpeechFingerprint = fingerprint;
+            lastSpeechAtMillis = now;
+        }
     }
 }
