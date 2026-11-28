@@ -1008,7 +1008,9 @@ final class AgentBrain {
             try {
                 int oldX = Integer.parseInt(parts[1]);
                 int oldZ = Integer.parseInt(parts[2]);
-                return (oldX - x) * (oldX - x) + (oldZ - z) * (oldZ - z) <= 64;
+                long dx = (long) oldX - x;
+                long dz = (long) oldZ - z;
+                return dx * dx + dz * dz <= 64L;
             } catch (NumberFormatException ignored) {
                 return true;
             }
