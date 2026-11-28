@@ -1451,7 +1451,8 @@ final class AgentBrain {
                         || (goal == GoalPlanner.Goal.EXPLORE && exploreTarget != null
                                 && tickCounter - lastTaskProgressTick < 160)
                         || (goal == GoalPlanner.Goal.HUNT && foodTarget != null
-                                && foodTarget.isValid() && !foodTarget.isDead())
+                                && foodTarget.isValid() && !foodTarget.isDead()
+                                && tickCounter - lastTaskProgressTick < 160)
                         || (goal == GoalPlanner.Goal.SLEEP && bot.isSleeping());
                 boolean urgentRest = chosen == GoalPlanner.Goal.SLEEP && survival.isNight(bot);
                 if (urgentFood) {
