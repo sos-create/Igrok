@@ -272,7 +272,7 @@ final class AgentBrain {
         String clean = value.replaceAll("[\\p{Cntrl}&&[^\\n\\t]]", " ")
                 .replaceAll("\\s+", " ").trim();
         if (clean.length() > maxChars) clean = clean.substring(0, maxChars);
-        target.append(label).append(clean).append("\\n");
+        target.append(label).append(clean).append("\n");
     }
 
     String craftingPlanSummary() {
