@@ -108,7 +108,7 @@ jobs:
           grep -q "\\[client-view=5, view=5, send-view=5, simulation=5," server.log
           grep -q "Локальная Minecraft-нейросеть готова" server.log
           grep -q "Локальная Minecraft-нейросеть прошла проверку ответа" server.log
-          grep -q "\\[IgrokAI\\] GAME_POLICY_SELF_TEST_OK" server.log
+          grep -Fq "[IgrokAI] GAME_POLICY_SELF_TEST_OK" server.log
           python3 - <<'PY'
           from pathlib import Path
           log = Path("server.log").read_text(encoding="utf-8", errors="replace")
@@ -218,7 +218,8 @@ jobs:
               $current = Get-Content $log -Raw -ErrorAction SilentlyContinue
               if ($current -match "Igrok spawned successfully") { $spawned = $true }
               if ($current -match "\[IgrokAI\] SELF_TEST_OK") { $aiReady = $true }
-              if ($spawned -and $aiReady) { break }
+              if ($current -match "\[IgrokAI\] GAME_POLICY_SELF_TEST_OK") { $policyReady = $true }
+              if ($spawned -and $aiReady -and $policyReady) { break }
             }
           }
           $process.Refresh()
@@ -234,7 +235,7 @@ jobs:
           if (-not $spawned -or -not $aiReady -or -not $policyReady) {
             Write-Host $output
             if (Test-Path $err) { Get-Content $err }
-            throw "Paper spawn or embedded AI self-test did not finish within 240 seconds."
+            throw "Paper spawn, embedded dialogue AI, or neural gameplay-policy self-test did not finish within 240 seconds."
           }
           if ($output -notmatch "\[IgrokAI\] LOCAL_MODEL_READY") {
             throw "Embedded native runtime was not reported ready."
