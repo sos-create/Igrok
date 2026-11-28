@@ -190,7 +190,15 @@ final class MiniBrainNetwork {
     }
 
     synchronized void saveState(YamlConfiguration ignored) {
-        if (modelFile == null || !initialized || !modelDirty && modelFile.isFile()) return;
+        if (modelFile == null || !initialized) return;
+        // Persist the latest bounded outcome feedback on periodic save/shutdown
+        // even when the regular 15-second training window has not elapsed.
+        if (pendingRewardInput != null && pendingRewardTarget != null) {
+            trainSample(pendingRewardInput, pendingRewardTarget);
+            pendingRewardInput = null;
+            pendingRewardTarget = null;
+        }
+        if (!modelDirty && modelFile.isFile()) return;
         writeModelToDisk();
     }
 
