@@ -141,7 +141,7 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
             throw new IllegalStateException("Igrok 512-variant contextual policy self-test failed");
         }
         getLogger().info("[IgrokAI] BEHAVIOR_512_SELF_TEST_OK variants="
-                + GoalPlanner.class.getDeclaredFields().length + " policy=8x8x8");
+                + BehaviorVariantEngine.VARIANT_COUNT + " policy=8x8x8");
         dialogue = new ChatDialogue(this);
         socialLife = new SocialLife(this);
         Bukkit.getPluginManager().registerEvents(this, this);
