@@ -315,7 +315,10 @@ final class GoalPlanner {
         String biome = bot.getLocation().getBlock().getBiome().name().toLowerCase(java.util.Locale.ROOT);
         String[] biomeGroups = {"ocean","forest","plains","desert","taiga","swamp","mountain","jungle",
                 "savanna","snow","river","beach","nether","end"};
-        for (int i=0;i<biomeGroups.length;i++) v[114+i]=biome.contains(biomeGroups[i])?1:0;
+        for (int i=0;i<biomeGroups.length;i++) {
+            boolean matches = i == 6 ? isMountainBiomeName(biome) : biome.contains(biomeGroups[i]);
+            v[114+i] = matches ? 1 : 0;
+        }
 
         // 128-191: hashed inventory vocabulary is accumulated in the same inventory pass.
 
@@ -369,6 +372,25 @@ final class GoalPlanner {
         v[254] = clamp(nearbyMonsters / 8.0, 0, 1);
         v[255] = clamp(nearbyAnimals / 8.0, 0, 1);
         return v;
+    }
+
+    /**
+     * Minecraft 1.21.4 mountain terrain is named by its actual biome family:
+     * peaks, windswept hills/forest and snowy slopes, not by a "mountain" token.
+     */
+    static boolean isMountainBiomeName(String biomeName) {
+        if (biomeName == null || biomeName.isBlank()) return false;
+        String biome = biomeName.toLowerCase(java.util.Locale.ROOT);
+        return biome.contains("mountain")
+                || biome.equals("jagged_peaks")
+                || biome.equals("frozen_peaks")
+                || biome.equals("stony_peaks")
+                || biome.equals("windswept_hills")
+                || biome.equals("windswept_gravelly_hills")
+                || biome.equals("windswept_forest")
+                || biome.equals("snowy_slopes")
+                || biome.equals("meadow")
+                || biome.equals("grove");
     }
 
     private static int toolTier(String name) {

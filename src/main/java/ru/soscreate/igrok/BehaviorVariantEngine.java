@@ -490,6 +490,16 @@ final class BehaviorVariantEngine {
             }
         }
         if (unique.size() != 512 || SOURCE_FEATURES.length != CONTEXT_FEATURES) return false;
+        // The Paper 1.21.4 mountain biome names do not contain "mountain".
+        // Guard the real names so the mountain feature cannot silently stay zero.
+        if (!GoalPlanner.isMountainBiomeName("jagged_peaks")
+                || !GoalPlanner.isMountainBiomeName("frozen_peaks")
+                || !GoalPlanner.isMountainBiomeName("stony_peaks")
+                || !GoalPlanner.isMountainBiomeName("windswept_hills")
+                || !GoalPlanner.isMountainBiomeName("windswept_gravelly_hills")
+                || !GoalPlanner.isMountainBiomeName("snowy_slopes")
+                || GoalPlanner.isMountainBiomeName("plains")
+                || GoalPlanner.isMountainBiomeName("ocean")) return false;
         for (int sourceFeature : SOURCE_FEATURES) {
             if (sourceFeature < 0 || sourceFeature >= MiniBrainNetwork.INPUTS) return false;
         }
