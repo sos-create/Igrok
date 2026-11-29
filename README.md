@@ -1,8 +1,8 @@
-# Igrok 0.9.97
+# Igrok 0.9.98
 
 Paper 1.21.4 server-side player agent (Java 21). Igrok is a lightweight autonomous survival agent built around a fake server-side Player, collision-aware pathfinding with learned obstacle avoidance and jump planning, utility-based goals, associative cognition and compact persistent memory.
 
-### Embedded local Minecraft AI (0.9.97)
+### Embedded local Minecraft AI (0.9.98)
 
 **No Ollama, Python, model download, or separate AI installation is required.** Put the single `Igrok-0.9.83.jar` into the Paper 1.21.4 `plugins` folder and start the server. On Windows x64 and Linux x64, Igrok automatically extracts the model and matching CPU runtime to `plugins/Igrok/embedded-ai/`, starts the local inference process on `127.0.0.1`, waits for it to become ready, and runs a short self-test. This startup work is asynchronous and does not block the Paper tick thread.
 
