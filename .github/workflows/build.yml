@@ -39,8 +39,8 @@ jobs:
       - name: Verify version, size and embedded resources
         shell: bash
         run: |
-          grep -Fq "version: 0.9.104" src/main/resources/plugin.yml
-          grep -Fq 'version = "0.9.104"' build.gradle
+          grep -Fq "version: 0.9.105" src/main/resources/plugin.yml
+          grep -Fq 'version = "0.9.105"' build.gradle
           JAR="$(find build/libs -maxdepth 1 -name 'Igrok-*.jar' -print -quit)"
           test -n "$JAR"
           SIZE="$(stat -c%s "$JAR")"
@@ -113,6 +113,7 @@ jobs:
           grep -q "Локальная Minecraft-нейросеть готова" server.log
           grep -q "Локальная Minecraft-нейросеть прошла проверку ответа" server.log
           grep -Fq "[IgrokAI] GAME_POLICY_SELF_TEST_OK" server.log
+          grep -Fq "[IgrokAI] AUTONOMY_ARBITRATION_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] LEARNING_REPLAY_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] BEHAVIOR_512_SELF_TEST_OK variants=512 policy=8x8x8" server.log
           grep -Fq "[IgrokAI] ROUTE_RISK_ASTAR_SELF_TEST_OK" server.log
@@ -199,13 +200,13 @@ jobs:
       - name: Verify version, size and embedded resources
         shell: pwsh
         run: |
-          if ((Get-Item "build/libs/Igrok-0.9.104.jar").Length -ge 209715200) {
+          if ((Get-Item "build/libs/Igrok-0.9.105.jar").Length -ge 209715200) {
             throw "Igrok JAR exceeds the 200 MiB limit."
           }
           @'
           import zipfile
           from pathlib import Path
-          jar = Path("build/libs/Igrok-0.9.104.jar")
+          jar = Path("build/libs/Igrok-0.9.105.jar")
           with zipfile.ZipFile(jar) as archive:
               names = set(archive.namelist())
               corrupt = archive.testzip()
@@ -227,7 +228,7 @@ jobs:
           $runtime = Join-Path $PWD "runtime"
           New-Item -ItemType Directory -Force -Path (Join-Path $runtime "plugins") | Out-Null
           Invoke-WebRequest -Uri "https://fill-data.papermc.io/v1/objects/5ee4f542f628a14c644410b08c94ea42e772ef4d29fe92973636b6813d4eaffc/paper-1.21.4-232.jar" -OutFile (Join-Path $runtime "paper.jar")
-          Copy-Item "build/libs/Igrok-0.9.104.jar" (Join-Path $runtime "plugins/Igrok.jar")
+          Copy-Item "build/libs/Igrok-0.9.105.jar" (Join-Path $runtime "plugins/Igrok.jar")
           "eula=true" | Set-Content (Join-Path $runtime "eula.txt") -Encoding ASCII
           @(
             "server-port=25565",
@@ -253,6 +254,7 @@ jobs:
           $spawned = $false
           $aiReady = $false
           $policyReady = $false
+          $autonomyReady = $false
           $decisionReady = $false
           $learningReady = $false
           $behaviorReady = $false
@@ -270,6 +272,7 @@ jobs:
               if ($current -match "Igrok spawned successfully") { $spawned = $true }
               if ($current -match "\[IgrokAI\] SELF_TEST_OK") { $aiReady = $true }
               if ($current -match "\[IgrokAI\] GAME_POLICY_SELF_TEST_OK") { $policyReady = $true }
+              if ($current -match "\[IgrokAI\] AUTONOMY_ARBITRATION_SELF_TEST_OK") { $autonomyReady = $true }
               if ($current -match "GAME_DECISION_SELECTED") { $decisionReady = $true }
               if ($current -match "LEARNING_REPLAY_SELF_TEST_OK") { $learningReady = $true }
               if ($current -match "BEHAVIOR_512_SELF_TEST_OK variants=512 policy=8x8x8") { $behaviorReady = $true }
@@ -284,7 +287,7 @@ jobs:
               if ($current -match "RESPAWN_SMOKE_TEST_OK") { $respawnReady = $true }
               if ($current -match "MINING_SMOKE_TEST_OK") { $miningReady = $true }
               if ($current -match "MINING_SMOKE_TEST_FAILED") { throw "Igrok did not physically mine and move into the tunnel." }
-              if ($spawned -and $aiReady -and $policyReady -and $decisionReady -and $learningReady -and $behaviorReady -and $routeRiskReady -and $spawnPolicyReady -and $orderParserReady -and $surfaceReady -and $respawnReady -and $miningReady) { break }
+              if ($spawned -and $aiReady -and $policyReady -and $autonomyReady -and $decisionReady -and $learningReady -and $behaviorReady -and $routeRiskReady -and $spawnPolicyReady -and $orderParserReady -and $surfaceReady -and $respawnReady -and $miningReady) { break }
             }
           }
           $process.Refresh()
@@ -301,7 +304,7 @@ jobs:
             Write-Host $output
             throw "Paper failed to create a replacement NPC after death."
           }
-          if (-not $spawned -or -not $aiReady -or -not $policyReady -or -not $decisionReady -or -not $learningReady -or -not $behaviorReady -or -not $routeRiskReady -or -not $orderParserReady -or -not $surfaceReady -or -not $respawnReady -or -not $miningReady) {
+          if (-not $spawned -or -not $aiReady -or -not $policyReady -or -not $autonomyReady -or -not $decisionReady -or -not $learningReady -or -not $behaviorReady -or -not $routeRiskReady -or -not $orderParserReady -or -not $surfaceReady -or -not $respawnReady -or -not $miningReady) {
             Write-Host $output
             if (Test-Path $err) { Get-Content $err }
             throw "Paper spawn, safe world-spawn surface, embedded AI self-test, or neural gameplay decision did not finish within 240 seconds."
@@ -336,15 +339,15 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.9.104
+          tag_name: v0.9.105
           target_commitish: fix/0.9.84-spawn-respawn-emergency-learning
-          name: Igrok 0.9.104 — Paper 1.21.4
+          name: Igrok 0.9.105 — Paper 1.21.4
           body: |
-            Igrok 0.9.104 для Paper 1.21.4.
+            Igrok 0.9.105 для Paper 1.21.4.
             512 тактических комбинаций, 48 признаков окружения, миграция обученной памяти v1->v2 без потери весов.
             Исправлено распознавание горных биомов 1.21.4; добавлен startup self-test для jagged_peaks, windswept_hills и snowy_slopes.
             Linux и Windows: сборка, запуск Paper, встроенная модель, добыча, смерть и возрождение проверяются до публикации.
-          files: dist/Igrok-0.9.104.jar
+          files: dist/Igrok-0.9.105.jar
           fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

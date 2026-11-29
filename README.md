@@ -1,10 +1,20 @@
-# Igrok 0.9.104
+# Igrok 0.9.105
+
+### Автономность и восстановление задач (0.9.105)
+
+- Запрошенная добыча больше не считается прогрессом сама по себе: для удержания цели MINE нужен найденный блок или фактическое продвижение добычи.
+- После пустого поиска сбрасывается устаревшее стратегическое решение, начисляется отрицательная обратная связь и задаётся пауза перед повторным поиском этого ресурса.
+- При поиске дерева стволы теперь обнаруживаются сквозь листву и в более высокой полосе обзора; для руд и остальных блоков правила видимости не ослабляются.
+- Разведка использует резервные точки по фиксированным направлениям. После неудачного пути бот запоминает точку и проверяет другую, не загружая новые чанки.
+- Self-test проверяет сценарий «запрос добычи есть, блока и прогресса нет».
+
+В сети принятия решений уже 6 000 + 1 024 скрытых нейрона, а 512 тактических профилей составлены из 8 целей, 8 тактик маршрута и 8 профилей риска. Эта версия исправляет связь обучения с реальными действиями, а не добавляет неиспользуемые веса ради большего размера JAR.
 
 Paper 1.21.4 server-side player agent (Java 21). Igrok is a lightweight autonomous survival agent built around a fake server-side Player, collision-aware pathfinding with learned obstacle avoidance and jump planning, utility-based goals, associative cognition and compact persistent memory.
 
-### Embedded local Minecraft AI (0.9.104)
+### Embedded local Minecraft AI (0.9.105)
 
-**No Ollama, Python, model download, or separate AI installation is required.** Put the single `Igrok-0.9.104.jar` into the Paper 1.21.4 `plugins` folder and start the server. On Windows x64 and Linux x64, Igrok automatically extracts the model and matching CPU runtime to `plugins/Igrok/embedded-ai/`, starts the local inference process on `127.0.0.1`, waits for it to become ready, and runs a short self-test. This startup work is asynchronous and does not block the Paper tick thread.
+**No Ollama, Python, model download, or separate AI installation is required.** Put the single `Igrok-0.9.105.jar` into the Paper 1.21.4 `plugins` folder and start the server. On Windows x64 and Linux x64, Igrok automatically extracts the model and matching CPU runtime to `plugins/Igrok/embedded-ai/`, starts the local inference process on `127.0.0.1`, waits for it to become ready, and runs a short self-test. This startup work is asynchronous and does not block the Paper tick thread.
 
 The JAR contains:
 - DPP-GPT V2.15 Pro 260M, Q3_K_M, Russian/English/French, 259M parameters and 4096-token context. The quantized weight file is about 130 MB. The model card describes 11.8 billion pre-training tokens and more than 16.5 million instruction-tuning tokens.
