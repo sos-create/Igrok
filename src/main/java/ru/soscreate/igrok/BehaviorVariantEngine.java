@@ -35,7 +35,7 @@ final class BehaviorVariantEngine {
     private static final String STATE_KEY = "brain.behavior-policy.v1";
     private static final int[] SOURCE_FEATURES = {
             0, 2, 7, 8, 64, 65, 66, 67, 69, 71,
-            75, 78, 79, 81, 82, 83, 86, 96, 252, 254
+            75, 78, 79, 80, 224, 225, 86, 96, 252, 254
     };
 
     enum RouteStyle {
@@ -193,7 +193,7 @@ final class BehaviorVariantEngine {
         double inWater = x[7];
         double night = x[9];
         double hasWeapon = x[11];
-        double pickaxe = x[13];
+        double pickaxeTier = Math.max(x[13], x[14]);
         double torch = x[16];
         double armor = x[17];
 
@@ -207,7 +207,7 @@ final class BehaviorVariantEngine {
                     + danger * 0.16 + inWater * (1.0 - air) * 0.12, 0.0, 1.0);
             case FOOD_CONSERVING -> clamp(0.24 + (1.0 - food) * 0.58
                     + (1.0 - hasWeapon) * 0.08 + (1.0 - health) * 0.10, 0.0, 1.0);
-            case TOOL_CONSERVING -> clamp(0.24 + (1.0 - pickaxe) * 0.36
+            case TOOL_CONSERVING -> clamp(0.24 + (1.0 - pickaxeTier) * 0.36
                     + (1.0 - torch) * 0.20 + (1.0 - armor) * 0.10
                     + (variant.goal() == GoalPlanner.Goal.MINE ? 0.10 : 0.0), 0.0, 1.0);
             case NIGHT_SAFE -> clamp(0.22 + night * 0.50 + (1.0 - torch) * 0.16
