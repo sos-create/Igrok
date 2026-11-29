@@ -132,7 +132,8 @@ final class CognitiveNetwork {
 
     boolean practicalOrderParserSelfTest() {
         return "wood_planks".equals(recognizeAction(
-                "добуть блоки дерева потом переделай в доски"));
+                "добуть блоки дерева потом переделай в дости"))
+                && "wood".equals(recognizeAction("добудь дерево"));
     }
 
     private void boostPlayerBehavior(double[] activation, int[] counts) {
