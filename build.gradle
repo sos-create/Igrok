@@ -4,7 +4,7 @@ plugins {
 }
 
 group = "ru.soscreate"
-version = "0.9.97"
+version = "0.9.98"
 
 java {
     toolchain { languageVersion = JavaLanguageVersion.of(21) }
