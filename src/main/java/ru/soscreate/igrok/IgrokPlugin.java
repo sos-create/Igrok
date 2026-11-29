@@ -137,17 +137,12 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
             throw new IllegalStateException("Igrok mining cooldown persistence self-test failed");
         }
         getLogger().info("[IgrokAI] MINING_COOLDOWN_PERSISTENCE_SELF_TEST_OK");
-        if (!LocalMinecraftMind.inferenceQueueSelfTest()) {
-            throw new IllegalStateException("Igrok local-model queue self-test failed");
-        }
-        getLogger().info("[IgrokAI] LOCAL_MODEL_QUEUE_SELF_TEST_OK chat-priority=true workers=1");
         cognition = new CognitiveNetwork(new File(new File(getDataFolder(), "memory"), "cognition.yml"));
         if (!cognition.practicalOrderParserSelfTest()) {
             throw new IllegalStateException("Igrok practical-order parser self-test failed");
         }
         getLogger().info("[IgrokAI] PRACTICAL_ORDER_SELF_TEST_OK");
         localMind = new LocalMinecraftMind(this);
-        localMind.start();
         brain.loadState(stateData);
         if (!MiniBrainNetwork.replayBufferSelfTest()) {
             throw new IllegalStateException("Igrok learning replay self-test failed");
@@ -194,7 +189,6 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         if (chunkAreaManager != null) chunkAreaManager.stop();
         if (skinFallbackTask != null) skinFallbackTask.cancel();
         if (dialogue != null) dialogue.shutdown();
-        if (localMind != null) localMind.close();
         if (brainTask != null) brainTask.cancel();
         if (stateSaveTask != null) stateSaveTask.cancel();
         if (cognitionSaveTask != null) cognitionSaveTask.cancel();

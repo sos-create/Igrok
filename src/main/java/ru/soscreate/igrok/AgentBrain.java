@@ -21,8 +21,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Main autonomous decision loop. Perception and planning run at a low frequency;
@@ -33,14 +31,6 @@ final class AgentBrain {
     private final AgentPersonality personality;
     private final AgentMemory memory;
     private final GoalPlanner planner;
-    private final AtomicBoolean neuralDecisionPending = new AtomicBoolean();
-    private final java.util.concurrent.atomic.AtomicLong neuralDecisionGeneration =
-            new java.util.concurrent.atomic.AtomicLong();
-    private final AtomicReference<LocalMinecraftMind.GameDecision> completedNeuralDecision = new AtomicReference<>();
-    private LocalMinecraftMind.GameDecision activeNeuralDecision;
-    private String lastLoggedNeuralDecision = "";
-    private int neuralDecisionExpiresAtTick;
-    private int nextNeuralDecisionTick;
     private final Map<UUID, Long> lastInteractionReplyAt = new HashMap<>();
     private final Map<UUID, Long> lastAttackReplyAt = new HashMap<>();
     private final Map<UUID, Long> lastAttackPenaltyAt = new HashMap<>();
@@ -1363,124 +1353,6 @@ final class AgentBrain {
         return false;
     }
 
-    private void requestNeuralDecision() {
-        LocalMinecraftMind mind = plugin.localMind();
-        if (manualOrderActive || pausedByPlayer || mind == null || !mind.enabled()
-                || tickCounter < nextNeuralDecisionTick
-                || !neuralDecisionPending.compareAndSet(false, true)) return;
-
-        // Existing 0.9.91 config files keep their old value after a JAR update.
-        // Enforce a one-minute floor so a slow CPU does not repeatedly queue costly decisions.
-        int interval = Math.max(1200,
-                plugin.getConfig().getInt("brain.neural-decision-interval-ticks", 1200));
-        nextNeuralDecisionTick = tickCounter + interval;
-        // Capture all Bukkit/world data synchronously. The worker receives only text.
-        // This is a deliberately cheap snapshot. Do not call worldObservation() here:
-        // its 2,200-block visibility scan and recipe catalog were being rebuilt on the
-        // Paper tick thread just to ask the language model for a high-level goal.
-        Player bot = plugin.controller() == null ? null : plugin.controller().bukkitPlayer();
-        if (bot == null || !bot.isOnline()) {
-            neuralDecisionPending.set(false);
-            return;
-        }
-        Location position = bot.getLocation();
-        Block below = bot.getWorld().getBlockAt(position.getBlockX(),
-                position.getBlockY() - 1, position.getBlockZ());
-        StringBuilder snapshot = new StringBuilder(1200);
-        snapshot.append("Minecraft Paper 1.21.4; мир=").append(bot.getWorld().getName())
-                .append("; координаты=").append(position.getBlockX()).append(',')
-                .append(position.getBlockY()).append(',').append(position.getBlockZ())
-                .append("; опора=").append(below.getType().name())
-                .append("; здоровье=").append(Math.round(bot.getHealth()))
-                .append('/').append(Math.round(bot.getMaxHealth()))
-                .append("; голод=").append(bot.getFoodLevel())
-                .append("; время мира=").append(bot.getWorld().getTime())
-                .append("; цель=").append(goal)
-                .append("; состояние=").append(state)
-                .append("; задача добычи=").append(miningMode)
-                .append("; добыто=").append(minedThisTask)
-                .append("; последний урок=").append(lastLesson)
-                .append("\\nИнвентарь: ");
-        int shown = 0;
-        for (ItemStack stack : bot.getInventory().getStorageContents()) {
-            if (stack == null || stack.getType().isAir()) continue;
-            if (shown++ > 0) snapshot.append(", ");
-            snapshot.append(stack.getType().name()).append('x').append(stack.getAmount());
-            if (shown >= 16) break;
-        }
-        long requestGeneration = neuralDecisionGeneration.get();
-        mind.chooseGameAction(snapshot.toString()).whenComplete((decision, error) -> {
-            neuralDecisionPending.set(false);
-            if (error == null && decision != null
-                    && requestGeneration == neuralDecisionGeneration.get()
-                    && !manualOrderActive && !pausedByPlayer) {
-                completedNeuralDecision.set(decision);
-            }
-        });
-    }
-
-    private GoalPlanner.Goal parseNeuralGoal(String value) {
-        if (value == null) return null;
-        return switch (value.trim().toUpperCase(Locale.ROOT)) {
-            case "MINE" -> GoalPlanner.Goal.MINE;
-            case "EXPLORE" -> GoalPlanner.Goal.EXPLORE;
-            case "HUNT" -> GoalPlanner.Goal.HUNT;
-            case "SLEEP" -> GoalPlanner.Goal.SLEEP;
-            case "IDLE" -> GoalPlanner.Goal.IDLE;
-            default -> null;
-        };
-    }
-
-    private void applyNeuralDecision(LocalMinecraftMind.GameDecision decision) {
-        GoalPlanner.Goal selected = parseNeuralGoal(decision.goal());
-        if (selected == null) return;
-        String resource = decision.resource() == null ? "wood"
-                : decision.resource().toLowerCase(Locale.ROOT);
-        if (!java.util.Set.of("wood", "stone", "coal", "iron", "redstone").contains(resource)) {
-            resource = "wood";
-        }
-
-        if (selected == GoalPlanner.Goal.MINE) {
-            if (!miningRequested || !miningMode.equals(resource)) {
-                navigator.stop();
-                miningMode = resource;
-                miningRequested = true;
-                minedThisTask = 0;
-                miningTarget = null;
-                clearMiningSearch();
-                miningTicks = 0;
-                resetProspectingForNewOrder();
-                nextSearchTick = 0;
-            }
-            explorationRequested = false;
-            exploreTarget = null;
-        } else {
-            miningRequested = false;
-            miningTarget = null;
-            clearMiningSearch();
-            miningTicks = 0;
-            miningTargetProspecting = false;
-            resetProspectingForNewOrder();
-            nextSearchTick = 0;
-            if (selected == GoalPlanner.Goal.EXPLORE) {
-                if (exploreTarget == null) explorationRequested = true;
-            } else {
-                explorationRequested = false;
-                exploreTarget = null;
-            }
-        }
-
-        state = "Самостоятельная цель выбрана локальной нейросетью: " + selected.name();
-        decisionReason = switch (selected) {
-            case MINE -> "Нейросеть решила добывать " + resource + " с учётом текущих потребностей и запасов.";
-            case EXPLORE -> "Нейросеть решила исследовать местность и искать полезные ресурсы или безопасный маршрут.";
-            case HUNT -> "Нейросеть решила добыть пищу, оценивая голод и имеющиеся запасы.";
-            case SLEEP -> "Нейросеть решила искать кровать и восстановиться ночью.";
-            default -> "Нейросеть решила передохнуть и осмотреться перед следующим действием.";
-        };
-        decisionConfidence = 0.82;
-    }
-
     private void chooseGoal(Player bot) {
         double health = bot.getHealth();
         double maxHealth = bot.getMaxHealth();
@@ -1654,91 +1526,8 @@ final class AgentBrain {
             decisionReason = "Запрошена защита, а противник обнаружен; риск проверен правилом безопасности.";
         }
 
-        // Deterministic survival planning checks real inventory, resources, tools,
-        // hunger, beds, construction materials and search cooldowns. Keep its
-        // concrete task as the arbitration baseline; the compact language model may
-        // choose an activity only when no verified task is active.
-        GoalPlanner.Goal deterministicPlan = chosen;
-        requestNeuralDecision();
-        LocalMinecraftMind.GameDecision incomingNeuralDecision = completedNeuralDecision.getAndSet(null);
-        if (incomingNeuralDecision != null && !manualOrderActive && !pausedByPlayer) {
-            activeNeuralDecision = incomingNeuralDecision;
-            neuralDecisionExpiresAtTick = tickCounter + Math.max(400,
-                    plugin.getConfig().getInt("brain.neural-decision-interval-ticks", 200) * 3);
-            String selectedDecision = incomingNeuralDecision.goal().toUpperCase(Locale.ROOT)
-                    + ":" + incomingNeuralDecision.resource().toLowerCase(Locale.ROOT);
-            if (!selectedDecision.equals(lastLoggedNeuralDecision)) {
-                lastLoggedNeuralDecision = selectedDecision;
-                plugin.getLogger().info("[IgrokAI] GAME_DECISION_SELECTED goal="
-                        + incomingNeuralDecision.goal().toUpperCase(Locale.ROOT)
-                        + " resource=" + incomingNeuralDecision.resource().toLowerCase(Locale.ROOT)
-                        + " (Локальная нейросеть выбрала самостоятельную цель).");
-            }
-        }
-        if (activeNeuralDecision != null && tickCounter <= neuralDecisionExpiresAtTick
-                && !manualOrderActive && followed == null && !attackRequested
-                && chosen != GoalPlanner.Goal.FLEE && chosen != GoalPlanner.Goal.DEFEND) {
-            GoalPlanner.Goal neuralGoal = parseNeuralGoal(activeNeuralDecision.goal());
-            if (neuralGoal != null) {
-                boolean resourceSearchReady = neuralGoal != GoalPlanner.Goal.MINE
-                        || survival.isMiningSearchReady(activeNeuralDecision.resource(), tickCounter);
-                GoalPlanner.Goal guardedNeuralGoal = gateNeuralMiningAfterFailure(
-                        neuralGoal, manualOrderActive, resourceSearchReady);
-                if (guardedNeuralGoal != neuralGoal) {
-                    activeNeuralDecision = new LocalMinecraftMind.GameDecision(
-                            guardedNeuralGoal.name(), activeNeuralDecision.resource());
-                    neuralGoal = guardedNeuralGoal;
-                    decisionReason = "Недавний поиск этого ресурса не дал результата: сначала меняю район, а не повторяю ту же добычу.";
-                    decisionConfidence = 0.88;
-                    plugin.getLogger().fine("[IgrokAI] GAME_DECISION_REJECTED suggested=MINE reason=resource-search-cooldown action=EXPLORE");
-                }
-                boolean urgentFood = bot.getFoodLevel() <= 8 && !survival.hasFood(bot);
-                boolean currentTaskIsMakingProgress =
-                        // A request flag is not proof of progress. A mine with no
-                        // selected block and no recent break progress must yield.
-                        (goal == GoalPlanner.Goal.MINE && hasVerifiedMiningProgress(
-                                miningRequested, miningTarget != null || prospectingActive,
-                                minedThisTask != lastTaskMinedCount || miningTicks > lastTaskMiningTicks,
-                                tickCounter - lastTaskProgressTick))
-                        || (goal == GoalPlanner.Goal.EXPLORE && exploreTarget != null
-                                && tickCounter - lastTaskProgressTick < 160)
-                        || (goal == GoalPlanner.Goal.HUNT && foodTarget != null
-                                && foodTarget.isValid() && !foodTarget.isDead()
-                                && tickCounter - lastTaskProgressTick < 160)
-                        || (goal == GoalPlanner.Goal.SLEEP && bot.isSleeping());
-                boolean urgentRest = chosen == GoalPlanner.Goal.SLEEP && survival.isNight(bot);
-                if (urgentFood) {
-                    // The survival planner has already verified that no food is carried
-                    // and that hunting is due; do not let a casual LLM choice cause starvation.
-                    chosen = GoalPlanner.Goal.HUNT;
-                    applyNeuralDecision(new LocalMinecraftMind.GameDecision("HUNT", "wood"));
-                } else if (urgentRest) {
-                    // Keep the planner's verified night-rest choice when a bed is available.
-                    chosen = GoalPlanner.Goal.SLEEP;
-                } else if (currentTaskIsMakingProgress && neuralGoal != goal) {
-                    // A human player does not abandon a working mine/route every few seconds.
-                    // Let the current task finish unless survival requires a new task.
-                    chosen = goal;
-                    decisionReason = "Сохраняю текущую задачу: она приносит результат; нейросеть пересмотрит цель после завершения или остановки прогресса.";
-                    decisionConfidence = 0.90;
-                } else {
-                    GoalPlanner.Goal approvedGoal = arbitrateNeuralGoal(deterministicPlan, neuralGoal);
-                    if (approvedGoal != neuralGoal) {
-                        chosen = approvedGoal;
-                        decisionReason = "Сохраняю самостоятельную задачу выживания: нейросеть не может отменить её выбором ожидания или менее приоритетной цели.";
-                        decisionConfidence = Math.max(decisionConfidence, 0.82);
-                        plugin.getLogger().fine("[IgrokAI] GAME_DECISION_REJECTED suggested="
-                                + neuralGoal.name() + " preserved=" + approvedGoal.name()
-                                + " reason=deterministic-survival-priority");
-                    } else {
-                        chosen = neuralGoal;
-                        applyNeuralDecision(activeNeuralDecision);
-                    }
-                }
-            }
-        } else if (tickCounter > neuralDecisionExpiresAtTick) {
-            activeNeuralDecision = null;
-        }
+        // The verified in-process survival planner is authoritative. It compares real
+        // needs and available resources; no language model can replace its selected task.
 
         // Construction evolves into new projects only after the first shelter
         // and enough building practice. Each project still requires real materials,
@@ -2814,10 +2603,6 @@ final class AgentBrain {
     }
     void resumeForCommand() {
         pausedByPlayer = false;
-        neuralDecisionGeneration.incrementAndGet();
-        completedNeuralDecision.set(null);
-        activeNeuralDecision = null;
-        neuralDecisionExpiresAtTick = 0;
     }
 
     void pauseByPlayer() {
@@ -2835,9 +2620,6 @@ final class AgentBrain {
         survival.cancelRequestedPlanks();
         manualWoodWideSearchRequired = false;
         manualWoodLastSearchWasWide = false;
-        neuralDecisionGeneration.incrementAndGet();
-        completedNeuralDecision.set(null);
-        activeNeuralDecision = null;
         foodTarget = null;
         threat = null;
         followTarget = null;
