@@ -458,6 +458,19 @@ final class SurvivalController {
         cachedAutonomyTick = Integer.MIN_VALUE;
     }
 
+    /** Shared cooldown check for both the deterministic planner and neural suggestions. */
+    boolean isMiningSearchReady(String mode, int tick) {
+        String resource = mode == null ? "wood" : mode.toLowerCase(java.util.Locale.ROOT);
+        return switch (resource) {
+            case "wood" -> tick >= nextWoodGoalTick;
+            case "coal" -> tick >= nextCoalGoalTick;
+            case "iron" -> tick >= nextIronGoalTick;
+            case "redstone" -> tick >= nextRedstoneGoalTick;
+            case "stone" -> tick >= nextStoneGoalTick;
+            default -> true;
+        };
+    }
+
     Animals findFoodAnimal(Player bot, double radius) {
         List<Animals> candidates = bot.getNearbyEntities(radius, 8.0, radius).stream()
                 .filter(entity -> entity instanceof Animals)
