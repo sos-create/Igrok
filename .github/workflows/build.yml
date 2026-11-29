@@ -103,6 +103,11 @@ jobs:
           grep -Fq "[IgrokAI] RESPAWN_SMOKE_TEST_OK" server.log
           grep -Fq "[IgrokAI] MINING_SMOKE_TEST_OK" server.log
           grep -Fq "[IgrokAI] EXPLORATION_SMOKE_TEST_OK" server.log
+          POLICY="plugins/Igrok/neural/brain.bin"
+          test -f "$POLICY"
+          POLICY_SIZE="$(stat -c%s "$POLICY")"
+          test "$POLICY_SIZE" -lt 1048576
+          echo "Compact learned policy size: $POLICY_SIZE bytes"
           if grep -E "MINING_SMOKE_TEST_FAILED|EXPLORATION_SMOKE_TEST_FAILED" server.log; then
             echo "Igrok failed a real mining or exploration movement smoke test."
             exit 1

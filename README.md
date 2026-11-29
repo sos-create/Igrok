@@ -14,10 +14,11 @@ Igrok is a server-side player agent for **Paper 1.21.4 / Java 21**. It is not a 
 ## What changed in 1.0.0
 
 - Removed the embedded DPP-GPT 260M model and the Linux/Windows llama.cpp native runtimes. They accounted for most of the previous ~178 MB JAR but only suggested high-level goals; they did not execute Minecraft actions.
+- Reduced the learned survival policy from 6,000/1,024 hidden units (~30.8 MB of weights) to 512/128 (~0.8 MB), cutting its weight storage and dense inference work by about 39x. The old oversized policy is reset once; replay and agent memories remain.
 - Removed model extraction, native process startup, loopback HTTP inference and the background inference queue.
 - Made the in-process Minecraft-aware planners authoritative for strategic decisions. No language-model output can cancel a verified task or bypass safety checks.
 - Chat uses the local intent, memory and personality system. It does not pretend that template-based dialogue is a general-purpose language model.
-- The build rejects oversized JARs and accidental reintroduction of embedded model/runtime assets.
+- The build rejects oversized JARs and accidental reintroduction of embedded model/runtime assets. The Paper smoke test also verifies that the learned policy file stays below 1 MiB.
 
 ## Gameplay systems
 
