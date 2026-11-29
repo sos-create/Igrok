@@ -751,7 +751,8 @@ final class AgentBrain {
             decisionReason = "Добыча не давала результата минуту: прекращаю повторять маршрут и меняю место поиска.";
             state = "Меняю место добычи после отсутствия прогресса";
         } else {
-            if (goal == GoalPlanner.Goal.HUNT) {
+            boolean failedHunt = goal == GoalPlanner.Goal.HUNT;
+            if (failedHunt) {
                 foodTarget = null;
                 survival.deferHunt(tickCounter);
                 goal = GoalPlanner.Goal.EXPLORE;
@@ -767,7 +768,7 @@ final class AgentBrain {
                 state = "Не нашёл безопасный маршрут; временно осматриваюсь";
                 decisionReason = "Несколько маршрутов подряд не дали прогресса; прекращаю зацикливание и попробую позже.";
             } else {
-                state = goal == GoalPlanner.Goal.HUNT
+                state = failedHunt
                         ? "Не смог добраться до животного; меняю район охоты"
                         : "Маршрут не дал прогресса; выбираю другую точку";
                 decisionReason = "Путь не продвинулся; исключаю неудачную цель и пробую другой участок.";
