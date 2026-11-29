@@ -586,6 +586,7 @@ final class AgentBrain {
         monitorTaskProgress(bot);
         int thinkInterval = Math.max(10, plugin.getConfig().getInt("brain.think-interval-ticks", 20));
         if (tickCounter % thinkInterval == 0) chooseGoal(bot);
+        if (navigator != null) navigator.setBehaviorProfile(activeBehaviorVariant);
 
         switch (goal) {
             case FLEE -> flee(bot);
