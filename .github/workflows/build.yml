@@ -240,7 +240,7 @@ jobs:
           $runtime = Join-Path $PWD "runtime"
           $log = Join-Path $runtime "server-windows.log"
           $err = Join-Path $runtime "server-windows.err"
-          $process = Start-Process -FilePath "java" -ArgumentList @("-Digrok.test.respawn=true -Digrok.test.mining=true", "-Xms512M", "-Xmx2G", "-jar", "paper.jar", "--nogui") -WorkingDirectory $runtime -RedirectStandardOutput $log -RedirectStandardError $err -PassThru
+          $process = Start-Process -FilePath "java" -ArgumentList @("-Digrok.test.respawn=true", "-Digrok.test.mining=true", "-Xms512M", "-Xmx2G", "-jar", "paper.jar", "--nogui") -WorkingDirectory $runtime -RedirectStandardOutput $log -RedirectStandardError $err -PassThru
           $deadline = (Get-Date).AddSeconds(240)
           $spawned = $false
           $aiReady = $false
