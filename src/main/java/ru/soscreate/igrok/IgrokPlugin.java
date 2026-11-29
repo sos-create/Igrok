@@ -449,7 +449,7 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
             IgrokServerPlayer handle = (IgrokServerPlayer) craftTarget.getHandle();
             handle.setInvulnerable(false);
             handle.setNoDamageTicks(0);
-            handle.setLastDamage(0.0F);
+            target.setLastDamage(0.0);
             handle.setHealth(handle.getMaxHealth());
             boolean damageAccepted = handle.hurtServer(
                     ((org.bukkit.craftbukkit.CraftWorld) target.getWorld()).getHandle(),
