@@ -34,6 +34,8 @@ final class AgentBrain {
     private final AgentMemory memory;
     private final GoalPlanner planner;
     private final AtomicBoolean neuralDecisionPending = new AtomicBoolean();
+    private final java.util.concurrent.atomic.AtomicLong neuralDecisionGeneration =
+            new java.util.concurrent.atomic.AtomicLong();
     private final AtomicReference<LocalMinecraftMind.GameDecision> completedNeuralDecision = new AtomicReference<>();
     private LocalMinecraftMind.GameDecision activeNeuralDecision;
     private String lastLoggedNeuralDecision = "";
@@ -82,7 +84,7 @@ final class AgentBrain {
     private double decisionConfidence;
     private final SurvivalController survival;
     private final WeatherShelterRoutine weatherShelter;
-    private boolean manualOrderActive;
+    private volatile boolean manualOrderActive;
     /** Explicit player pause: keep position while the owner transfers items. */
     private boolean pausedByPlayer;
     private org.bukkit.entity.Animals foodTarget;
@@ -1106,6 +1108,9 @@ final class AgentBrain {
         if (goal == GoalPlanner.Goal.FLEE || goal == GoalPlanner.Goal.DEFEND
                 || plugin.houseBuilder().isBuilding()) return false;
 
+        Player requester = Bukkit.getPlayer(playerId);
+        if (directOrder && requester != null && requester.hasPermission("igrok.control")) return true;
+
         int trust = memory.trust(playerId);
         // Every request is evaluated, including gathering wood and stone. Personality,
         // relationship, urgency and the current independent goal affect willingness.
@@ -1248,7 +1253,8 @@ final class AgentBrain {
 
     private void requestNeuralDecision() {
         LocalMinecraftMind mind = plugin.localMind();
-        if (mind == null || !mind.enabled() || tickCounter < nextNeuralDecisionTick
+        if (manualOrderActive || pausedByPlayer || mind == null || !mind.enabled()
+                || tickCounter < nextNeuralDecisionTick
                 || !neuralDecisionPending.compareAndSet(false, true)) return;
 
         int interval = Math.max(100,
@@ -1288,9 +1294,14 @@ final class AgentBrain {
             snapshot.append(stack.getType().name()).append('x').append(stack.getAmount());
             if (shown >= 16) break;
         }
+        long requestGeneration = neuralDecisionGeneration.get();
         mind.chooseGameAction(snapshot.toString()).whenComplete((decision, error) -> {
             neuralDecisionPending.set(false);
-            if (error == null && decision != null) completedNeuralDecision.set(decision);
+            if (error == null && decision != null
+                    && requestGeneration == neuralDecisionGeneration.get()
+                    && !manualOrderActive && !pausedByPlayer) {
+                completedNeuralDecision.set(decision);
+            }
         });
     }
 
@@ -1495,7 +1506,7 @@ final class AgentBrain {
         // are never overridden by a language-model suggestion.
         requestNeuralDecision();
         LocalMinecraftMind.GameDecision incomingNeuralDecision = completedNeuralDecision.getAndSet(null);
-        if (incomingNeuralDecision != null) {
+        if (incomingNeuralDecision != null && !manualOrderActive && !pausedByPlayer) {
             activeNeuralDecision = incomingNeuralDecision;
             neuralDecisionExpiresAtTick = tickCounter + Math.max(400,
                     plugin.getConfig().getInt("brain.neural-decision-interval-ticks", 200) * 3);
@@ -1516,7 +1527,10 @@ final class AgentBrain {
             if (neuralGoal != null) {
                 boolean urgentFood = bot.getFoodLevel() <= 8 && !survival.hasFood(bot);
                 boolean currentTaskIsMakingProgress =
-                        (goal == GoalPlanner.Goal.MINE && miningTarget != null
+                        // A bounded resource scan is part of the mining task too.
+                        // Keep it alive even before the first target block is found.
+                        (goal == GoalPlanner.Goal.MINE && miningRequested)
+                        || (goal == GoalPlanner.Goal.MINE && miningTarget != null
                                 && tickCounter - lastTaskProgressTick < 160)
                         || (goal == GoalPlanner.Goal.EXPLORE && exploreTarget != null
                                 && tickCounter - lastTaskProgressTick < 160)
@@ -1843,6 +1857,7 @@ final class AgentBrain {
             }
             if (tickCounter % 100 == 0) {
                 survival.deferMining(miningMode, tickCounter);
+                if (miningMode.equals("wood")) survival.finishRequestedWood();
                 miningRequested = false;
                 manualOrderActive = false;
                 minedThisTask = 0;
@@ -1911,6 +1926,7 @@ final class AgentBrain {
                 int limit = Math.max(1, plugin.getConfig().getInt("brain.mining.blocks-per-order", 4));
                 if (minedThisTask >= limit) {
                     planner.rewardLastDecision(0.25);
+                    if (miningMode.equals("wood")) survival.finishRequestedWood();
                     miningRequested = false;
                     manualOrderActive = false;
                     minedThisTask = 0;
@@ -1937,6 +1953,7 @@ final class AgentBrain {
                 state = "Проход закрыт защитой; проверяю другое направление";
             } else {
                 miningScanReset();
+                if (miningMode.equals("wood")) survival.finishRequestedWood();
                 miningRequested = false;
                 manualOrderActive = false;
                 goal = GoalPlanner.Goal.IDLE;
@@ -2416,6 +2433,7 @@ final class AgentBrain {
     boolean requestMining(String mode) {
         String value = mode == null ? "wood" : mode.toLowerCase(Locale.ROOT);
         if (!java.util.Set.of("wood", "stone", "coal", "iron", "redstone").contains(value)) return false;
+        survival.cancelRequestedPlanks();
         pausedByPlayer = false;
         miningMode = value;
         manualOrderActive = true;
@@ -2431,6 +2449,12 @@ final class AgentBrain {
         nextSearchTick = 0;
         if (navigator != null) navigator.stop();
         // Confirmation is sent by the command/chat layer.
+        return true;
+    }
+
+    boolean requestWoodAndPlanks() {
+        if (!requestMining("wood")) return false;
+        survival.beginRequestedPlanks();
         return true;
     }
 
@@ -2475,6 +2499,10 @@ final class AgentBrain {
     }
     void resumeForCommand() {
         pausedByPlayer = false;
+        neuralDecisionGeneration.incrementAndGet();
+        completedNeuralDecision.set(null);
+        activeNeuralDecision = null;
+        neuralDecisionExpiresAtTick = 0;
     }
 
     void pauseByPlayer() {
@@ -2489,6 +2517,10 @@ final class AgentBrain {
     void stop() {
         pausedByPlayer = false;
         manualOrderActive = false;
+        survival.cancelRequestedPlanks();
+        neuralDecisionGeneration.incrementAndGet();
+        completedNeuralDecision.set(null);
+        activeNeuralDecision = null;
         foodTarget = null;
         threat = null;
         followTarget = null;
