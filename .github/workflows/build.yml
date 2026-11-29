@@ -39,8 +39,8 @@ jobs:
       - name: Verify version, size and embedded resources
         shell: bash
         run: |
-          grep -Fq "version: 0.9.106" src/main/resources/plugin.yml
-          grep -Fq 'version = "0.9.106"' build.gradle
+          grep -Fq "version: 0.9.107" src/main/resources/plugin.yml
+          grep -Fq 'version = "0.9.107"' build.gradle
           JAR="$(find build/libs -maxdepth 1 -name 'Igrok-*.jar' -print -quit)"
           test -n "$JAR"
           SIZE="$(stat -c%s "$JAR")"
@@ -201,13 +201,13 @@ jobs:
       - name: Verify version, size and embedded resources
         shell: pwsh
         run: |
-          if ((Get-Item "build/libs/Igrok-0.9.106.jar").Length -ge 209715200) {
+          if ((Get-Item "build/libs/Igrok-0.9.107.jar").Length -ge 209715200) {
             throw "Igrok JAR exceeds the 200 MiB limit."
           }
           @'
           import zipfile
           from pathlib import Path
-          jar = Path("build/libs/Igrok-0.9.106.jar")
+          jar = Path("build/libs/Igrok-0.9.107.jar")
           with zipfile.ZipFile(jar) as archive:
               names = set(archive.namelist())
               corrupt = archive.testzip()
@@ -229,7 +229,7 @@ jobs:
           $runtime = Join-Path $PWD "runtime"
           New-Item -ItemType Directory -Force -Path (Join-Path $runtime "plugins") | Out-Null
           Invoke-WebRequest -Uri "https://fill-data.papermc.io/v1/objects/5ee4f542f628a14c644410b08c94ea42e772ef4d29fe92973636b6813d4eaffc/paper-1.21.4-232.jar" -OutFile (Join-Path $runtime "paper.jar")
-          Copy-Item "build/libs/Igrok-0.9.106.jar" (Join-Path $runtime "plugins/Igrok.jar")
+          Copy-Item "build/libs/Igrok-0.9.107.jar" (Join-Path $runtime "plugins/Igrok.jar")
           "eula=true" | Set-Content (Join-Path $runtime "eula.txt") -Encoding ASCII
           @(
             "server-port=25565",
@@ -342,15 +342,15 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.9.106
+          tag_name: v0.9.107
           target_commitish: fix/0.9.84-spawn-respawn-emergency-learning
-          name: Igrok 0.9.106 — Paper 1.21.4
+          name: Igrok 0.9.107 — Paper 1.21.4
           body: |
-            Igrok 0.9.106 для Paper 1.21.4.
+            Igrok 0.9.107 для Paper 1.21.4.
             512 тактических комбинаций, 48 признаков окружения, миграция обученной памяти v1->v2 без потери весов.
             Исправлено распознавание горных биомов 1.21.4; добавлен startup self-test для jagged_peaks, windswept_hills и snowy_slopes.
             Linux и Windows: сборка, запуск Paper, встроенная модель, добыча, смерть и возрождение проверяются до публикации.
-          files: dist/Igrok-0.9.106.jar
+          files: dist/Igrok-0.9.107.jar
           fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
