@@ -39,8 +39,8 @@ jobs:
       - name: Verify version, size and embedded resources
         shell: bash
         run: |
-          grep -Fq "version: 0.9.99" src/main/resources/plugin.yml
-          grep -Fq 'version = "0.9.99"' build.gradle
+          grep -Fq "version: 0.9.100" src/main/resources/plugin.yml
+          grep -Fq 'version = "0.9.100"' build.gradle
           JAR="$(find build/libs -maxdepth 1 -name 'Igrok-*.jar' -print -quit)"
           test -n "$JAR"
           SIZE="$(stat -c%s "$JAR")"
@@ -199,13 +199,13 @@ jobs:
       - name: Verify version, size and embedded resources
         shell: pwsh
         run: |
-          if ((Get-Item "build/libs/Igrok-0.9.99.jar").Length -ge 209715200) {
+          if ((Get-Item "build/libs/Igrok-0.9.100.jar").Length -ge 209715200) {
             throw "Igrok JAR exceeds the 200 MiB limit."
           }
           @'
           import zipfile
           from pathlib import Path
-          jar = Path("build/libs/Igrok-0.9.99.jar")
+          jar = Path("build/libs/Igrok-0.9.100.jar")
           with zipfile.ZipFile(jar) as archive:
               names = set(archive.namelist())
               corrupt = archive.testzip()
@@ -227,7 +227,7 @@ jobs:
           $runtime = Join-Path $PWD "runtime"
           New-Item -ItemType Directory -Force -Path (Join-Path $runtime "plugins") | Out-Null
           Invoke-WebRequest -Uri "https://fill-data.papermc.io/v1/objects/5ee4f542f628a14c644410b08c94ea42e772ef4d29fe92973636b6813d4eaffc/paper-1.21.4-232.jar" -OutFile (Join-Path $runtime "paper.jar")
-          Copy-Item "build/libs/Igrok-0.9.99.jar" (Join-Path $runtime "plugins/Igrok.jar")
+          Copy-Item "build/libs/Igrok-0.9.100.jar" (Join-Path $runtime "plugins/Igrok.jar")
           "eula=true" | Set-Content (Join-Path $runtime "eula.txt") -Encoding ASCII
           @(
             "server-port=25565",
@@ -336,13 +336,13 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.9.99
+          tag_name: v0.9.100
           target_commitish: fix/0.9.84-spawn-respawn-emergency-learning
-          name: Igrok 0.9.99 — Paper 1.21.4
+          name: Igrok 0.9.100 — Paper 1.21.4
           body: |
-            Сборка плагина Igrok 0.9.99 для Paper 1.21.4.
+            Сборка плагина Igrok 0.9.100 для Paper 1.21.4.
             Проверки Linux и Windows, включая тест смерти и повторного появления бота, должны завершиться успешно до публикации.
-          files: dist/Igrok-0.9.99.jar
+          files: dist/Igrok-0.9.100.jar
           fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

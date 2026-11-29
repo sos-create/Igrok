@@ -21,7 +21,7 @@ import java.util.zip.GZIPOutputStream;
  * x 8 risk policies. Each candidate is scored against the same live sensory
  * snapshot, hard-coded safety facts and the learned outcome of previous choices.
  *
- * It is deliberately small (512 x 20 weights) so inference is cheap on Paper's
+ * It is deliberately small (512 x 48 weights) so inference is cheap on Paper's
  * main thread. Updates are online contextual-bandit gradients from real outcomes;
  * hard survival rules remain outside this policy and can never be overridden.
  */
@@ -29,13 +29,18 @@ final class BehaviorVariantEngine {
     static final int ROUTE_COUNT = 8;
     static final int RISK_COUNT = 8;
     static final int VARIANT_COUNT = GoalPlanner.Goal.values().length * ROUTE_COUNT * RISK_COUNT;
-    static final int CONTEXT_FEATURES = 20;
+    static final int CONTEXT_FEATURES = 48;
     static final int FORMAT_MAGIC = 0x49425631; // IBV1
-    private static final int FORMAT_VERSION = 1;
-    private static final String STATE_KEY = "brain.behavior-policy.v1";
+    private static final int FORMAT_VERSION = 2;
+    private static final String STATE_KEY = "brain.behavior-policy.v2";
+    private static final String LEGACY_STATE_KEY = "brain.behavior-policy.v1";
+    // First 20 positions preserve the original feature ordering for lossless weight migration.
     private static final int[] SOURCE_FEATURES = {
             0, 2, 7, 8, 64, 65, 66, 67, 69, 71,
-            75, 78, 79, 80, 224, 225, 86, 96, 252, 254
+            75, 78, 79, 80, 224, 225, 86, 96, 252, 254,
+            81, 82, 83, 84, 87, 88, 89, 90, 91, 92,
+            93, 94, 95, 97, 98, 99, 101, 103, 105, 106,
+            109, 114, 115, 116, 118, 119, 121, 255
     };
 
     enum RouteStyle {
@@ -152,6 +157,24 @@ final class BehaviorVariantEngine {
 
     Selection selectForGoal(GoalPlanner.Goal goal, double[] sensory, GoalPlanner.Goal currentGoal) {
         if (goal == null) goal = GoalPlanner.Goal.IDLE;
+        // Verify that the tactical encoder does not confuse backpack occupancy
+        // with a weapon or tool. A full inventory alone is not combat equipment.
+        double[] mappingProbe = new double[MiniBrainNetwork.INPUTS];
+        mappingProbe[78] = 0.98; // almost full inventory
+        mappingProbe[80] = 0.0;  // no sword
+        mappingProbe[82] = 0.0;  // no pickaxe
+        mappingProbe[224] = 0.0; // no pickaxe tier
+        float[] mapped = context(mappingProbe);
+        if (Math.abs(mapped[11] - 0.98f) > 0.001f
+                || mapped[13] != 0.0f || mapped[14] != 0.0f
+                || mapped[21] != 0.0f) return false;
+        Variant aggressiveMine = engine.variants[index(GoalPlanner.Goal.MINE,
+                RouteStyle.FASTEST_PATH, RiskStyle.ADVENTUROUS)];
+        double noWeaponRisk = engine.riskFit(aggressiveMine, mapped);
+        mappingProbe[80] = 1.0; // now actually holds a sword
+        double armedRisk = engine.riskFit(aggressiveMine, context(mappingProbe));
+        if (armedRisk <= noWeaponRisk) return false;
+
         double[] scores = new double[GoalPlanner.Goal.values().length];
         scores[goal.ordinal()] = 1.0;
         return select(scores, sensory, currentGoal);
@@ -266,20 +289,28 @@ final class BehaviorVariantEngine {
             case FASTEST_PATH -> 0.48 + (variant.goal() == GoalPlanner.Goal.FOLLOW ? 0.28 : 0.0)
                     + (variant.goal() == GoalPlanner.Goal.FLEE ? 0.18 : 0.0)
                     + (currentGoal == variant.goal() ? 0.06 : 0.0);
-            case SAFE_GROUND -> clamp(0.30 + (1.0 - health) * 0.30 + danger * 0.28
-                    + inWater * 0.12 + night * 0.06, 0.0, 1.0);
-            case WIDE_SCOUT -> clamp(0.24 + curiosity * 0.42 + (exploring ? 0.22 : 0.0)
-                    + (1.0 - danger) * 0.12, 0.0, 1.0);
-            case CAVE_SYSTEMS -> clamp(0.24 + (mining ? 0.42 : 0.0)
-                    + (exploring ? 0.20 : 0.0) + (1.0 - light) * 0.14, 0.0, 1.0);
-            case RESOURCE_EDGES -> clamp(0.28 + (mining ? 0.36 : 0.0)
-                    + (exploring ? 0.30 : 0.0) + hasFood * 0.06, 0.0, 1.0);
+            case SAFE_GROUND -> clamp(0.22 + (1.0 - health) * 0.26 + danger * 0.24
+                    + inWater * 0.10 + night * 0.06 + x[38] * 0.08
+                    + x[39] * 0.12, 0.0, 1.0);
+            case WIDE_SCOUT -> clamp(0.18 + curiosity * 0.34 + (exploring ? 0.20 : 0.0)
+                    + (1.0 - danger) * 0.10 + health * 0.08 + food * 0.05
+                    + (1.0 - x[11]) * 0.05, 0.0, 1.0);
+            case CAVE_SYSTEMS -> clamp(0.20 + (mining ? 0.38 : 0.0)
+                    + (exploring ? 0.16 : 0.0) + (1.0 - light) * 0.10
+                    + x[21] * 0.06 + x[27] * 0.04 - x[35] * 0.24
+                    - x[37] * 0.22, 0.0, 1.0);
+            case RESOURCE_EDGES -> clamp(0.22 + (mining ? 0.32 : 0.0)
+                    + (exploring ? 0.24 : 0.0) + hasFood * 0.05
+                    + (1.0 - x[11]) * 0.08 + x[24] * 0.06
+                    + x[21] * 0.04, 0.0, 1.0);
             case HIGH_GROUND -> clamp(0.32 + (exploring ? 0.34 : 0.0)
                     + (1.0 - danger) * 0.14 + (1.0 - inWater) * 0.20, 0.0, 1.0);
             case KNOWN_CORRIDOR -> clamp(0.36 + (currentGoal == variant.goal() ? 0.28 : 0.0)
                     + (1.0 - danger) * 0.20 + health * 0.16, 0.0, 1.0);
-            case UNSEEN_TERRITORY -> clamp(0.20 + curiosity * 0.52
-                    + (exploring ? 0.22 : 0.0) + food * 0.06, 0.0, 1.0);
+            case UNSEEN_TERRITORY -> clamp(0.14 + curiosity * 0.38
+                    + (exploring ? 0.22 : 0.0) + food * 0.06 + health * 0.08
+                    + (1.0 - x[11]) * 0.05 - danger * 0.12
+                    - x[35] * 0.20, 0.0, 1.0);
         };
     }
 
@@ -290,28 +321,57 @@ final class BehaviorVariantEngine {
         double air = x[6];
         double inWater = x[7];
         double night = x[9];
-        double hasWeapon = x[11];
-        double pickaxeTier = Math.max(x[13], x[14]);
+        // Context index 11 is inventory occupancy, not a weapon flag.
+        // Weapon, shield and tool facts have dedicated sensory inputs.
+        double hasWeapon = Math.max(x[13], x[31]); // sword or bow
+        double hasShield = x[20];
+        double hasPickaxe = x[21];
+        double pickaxeTier = x[14];
+        double axeTier = x[15];
         double torch = x[16];
         double armor = x[17];
+        double inventoryPressure = x[11];
+        double hasBlocks = x[24];
+        double hasBed = x[25];
+        double hasFurnace = x[27];
+        double hasBucket = x[28];
+        double hasArrows = x[32];
+        double inNether = x[34];
+        double inEnd = x[35];
+        double skyLight = x[36];
+        double belowLava = x[37];
+        double lowAir = x[38];
+        double emergency = x[39];
+        double nearbyAnimals = x[47];
 
         return switch (variant.riskStyle()) {
-            case CAUTIOUS -> clamp(0.30 + danger * 0.30 + (1.0 - health) * 0.24
-                    + (1.0 - air) * inWater * 0.16, 0.0, 1.0);
-            case BALANCED -> 0.62;
-            case ADVENTUROUS -> clamp(0.18 + health * 0.35 + hasWeapon * 0.18
-                    + armor * 0.14 + food * 0.15 - danger * 0.12, 0.0, 1.0);
-            case HEALTH_FIRST -> clamp(0.22 + (1.0 - health) * 0.58
-                    + danger * 0.16 + inWater * (1.0 - air) * 0.12, 0.0, 1.0);
-            case FOOD_CONSERVING -> clamp(0.24 + (1.0 - food) * 0.58
-                    + (1.0 - hasWeapon) * 0.08 + (1.0 - health) * 0.10, 0.0, 1.0);
-            case TOOL_CONSERVING -> clamp(0.24 + (1.0 - pickaxeTier) * 0.36
-                    + (1.0 - torch) * 0.20 + (1.0 - armor) * 0.10
-                    + (variant.goal() == GoalPlanner.Goal.MINE ? 0.10 : 0.0), 0.0, 1.0);
-            case NIGHT_SAFE -> clamp(0.22 + night * 0.50 + (1.0 - torch) * 0.16
-                    + danger * 0.12, 0.0, 1.0);
-            case OPPORTUNISTIC -> clamp(0.22 + (1.0 - danger) * 0.34
-                    + health * 0.22 + food * 0.14 + curiosity(x) * 0.08, 0.0, 1.0);
+            case CAUTIOUS -> clamp(0.22 + danger * 0.28 + (1.0 - health) * 0.22
+                    + (1.0 - air) * inWater * 0.12 + lowAir * 0.10
+                    + belowLava * 0.10 + emergency * 0.12, 0.0, 1.0);
+            case BALANCED -> clamp(0.58 + hasShield * 0.04 - danger * 0.08
+                    - emergency * 0.20, 0.0, 1.0);
+            case ADVENTUROUS -> clamp(0.12 + health * 0.30 + hasWeapon * 0.16
+                    + hasShield * 0.08 + armor * 0.12 + food * 0.12
+                    + nearbyAnimals * 0.08 - danger * 0.16 - night * 0.06
+                    - emergency * 0.20, 0.0, 1.0);
+            case HEALTH_FIRST -> clamp(0.16 + (1.0 - health) * 0.48
+                    + danger * 0.16 + inWater * (1.0 - air) * 0.10
+                    + lowAir * 0.10 + emergency * 0.20, 0.0, 1.0);
+            case FOOD_CONSERVING -> clamp(0.18 + (1.0 - food) * 0.48
+                    + (1.0 - hasFood) * 0.16 + (1.0 - health) * 0.10
+                    + inventoryPressure * 0.08, 0.0, 1.0);
+            case TOOL_CONSERVING -> clamp(0.12 + (1.0 - pickaxeTier) * 0.24
+                    + (1.0 - hasPickaxe) * 0.12 + (1.0 - axeTier) * 0.08
+                    + (1.0 - torch) * 0.14 + (1.0 - armor) * 0.10
+                    + inventoryPressure * 0.08
+                    + (variant.goal() == GoalPlanner.Goal.MINE ? 0.14 : 0.0), 0.0, 1.0);
+            case NIGHT_SAFE -> clamp(0.14 + night * 0.36 + (1.0 - torch) * 0.14
+                    + danger * 0.12 + (1.0 - skyLight) * 0.10
+                    + (inNether + inEnd) * 0.07, 0.0, 1.0);
+            case OPPORTUNISTIC -> clamp(0.12 + (1.0 - danger) * 0.24
+                    + health * 0.16 + food * 0.10 + curiosity(x) * 0.08
+                    + nearbyAnimals * 0.12 + hasBlocks * 0.06 + hasBed * 0.03
+                    + hasFurnace * 0.03 + hasBucket * 0.04 + hasArrows * 0.02, 0.0, 1.0);
         };
     }
 
@@ -370,25 +430,34 @@ final class BehaviorVariantEngine {
     void loadState(YamlConfiguration state) {
         if (state == null) return;
         String encoded = state.getString(STATE_KEY, "");
+        boolean migratingLegacy = encoded.isBlank();
+        if (migratingLegacy) encoded = state.getString(LEGACY_STATE_KEY, "");
         if (encoded.isBlank()) return;
         try (DataInputStream in = new DataInputStream(new GZIPInputStream(
                 new ByteArrayInputStream(Base64.getDecoder().decode(encoded))))) {
-            if (in.readInt() != FORMAT_MAGIC || in.readInt() != FORMAT_VERSION
-                    || in.readInt() != VARIANT_COUNT || in.readInt() != CONTEXT_FEATURES) {
-                throw new IOException("unsupported behavior policy format");
+            int magic = in.readInt();
+            int storedVersion = in.readInt();
+            int storedVariants = in.readInt();
+            int storedFeatures = in.readInt();
+            boolean supportedLegacy = storedVersion == 1 && storedFeatures == 20;
+            boolean supportedCurrent = storedVersion == FORMAT_VERSION
+                    && storedFeatures == CONTEXT_FEATURES;
+            if (magic != FORMAT_MAGIC || storedVariants != VARIANT_COUNT
+                    || (!supportedLegacy && !supportedCurrent)) {
+                throw new IOException("unsupported behavior policy format v" + storedVersion
+                        + " with " + storedFeatures + " features");
             }
             int restoredTrials = in.readInt();
             float[] newBaseline = new float[rewardBaseline.length];
             float[] newBias = new float[VARIANT_COUNT];
             int[] newTrials = new int[VARIANT_COUNT];
             float[][] newWeights = new float[VARIANT_COUNT][CONTEXT_FEATURES];
-            for (int i = 0; i < newBaseline.length; i++) {
-                newBaseline[i] = finite(in.readFloat());
-            }
+            for (int i = 0; i < newBaseline.length; i++) newBaseline[i] = finite(in.readFloat());
             for (int id = 0; id < VARIANT_COUNT; id++) {
                 newBias[id] = finite(in.readFloat());
                 newTrials[id] = Math.max(0, in.readInt());
-                for (int i = 0; i < CONTEXT_FEATURES; i++) newWeights[id][i] = finite(in.readFloat());
+                // v1 learned weights keep their original feature slots; new facts start neutral.
+                for (int i = 0; i < storedFeatures; i++) newWeights[id][i] = finite(in.readFloat());
             }
             if (in.read() != -1) throw new IOException("trailing behavior policy data");
             System.arraycopy(newBaseline, 0, rewardBaseline, 0, rewardBaseline.length);
@@ -397,7 +466,12 @@ final class BehaviorVariantEngine {
             for (int id = 0; id < VARIANT_COUNT; id++)
                 System.arraycopy(newWeights[id], 0, weights[id], 0, CONTEXT_FEATURES);
             totalTrials = Math.max(0, restoredTrials);
-            dirty = false;
+            dirty = true; // Save migrated state in v2 on the next normal persistence cycle.
+            if (migratingLegacy) {
+                org.bukkit.Bukkit.getLogger().info("[IgrokAI] BEHAVIOR_POLICY_MIGRATED oldFeatures="
+                        + storedFeatures + " newFeatures=" + CONTEXT_FEATURES
+                        + "; learned tactical history preserved.");
+            }
         } catch (Exception error) {
             org.bukkit.Bukkit.getLogger().warning("[IgrokAI] Не удалось загрузить тактическую память 512 вариантов: "
                     + error.getMessage() + ". Создаю новую политику; исходная запись в agent-state.yml сохранена.");
@@ -453,9 +527,38 @@ final class BehaviorVariantEngine {
         BehaviorVariantEngine restored = new BehaviorVariantEngine();
         restored.loadState(saved);
         int id = first.variant().id();
-        return restored.trials[id] == 1
-                && Math.abs(restored.bias[id] - engine.bias[id]) < 0.000001f
-                && restored.variantCount() == 512;
+        if (restored.trials[id] != 1
+                || Math.abs(restored.bias[id] - engine.bias[id]) >= 0.000001f
+                || restored.variantCount() != 512) return false;
+
+        // Build a real v1 payload and confirm the previous 20 weights survive migration.
+        try {
+            YamlConfiguration legacy = new YamlConfiguration();
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            try (DataOutputStream out = new DataOutputStream(new GZIPOutputStream(bytes))) {
+                out.writeInt(FORMAT_MAGIC);
+                out.writeInt(1);
+                out.writeInt(VARIANT_COUNT);
+                out.writeInt(20);
+                out.writeInt(7);
+                for (int i = 0; i < GoalPlanner.Goal.values().length; i++) out.writeFloat(0.0f);
+                for (int variant = 0; variant < VARIANT_COUNT; variant++) {
+                    out.writeFloat(0.0f);
+                    out.writeInt(variant == id ? 3 : 0);
+                    for (int feature = 0; feature < 20; feature++)
+                        out.writeFloat(variant == id && feature == 0 ? 0.75f : 0.0f);
+                }
+            }
+            legacy.set(LEGACY_STATE_KEY, Base64.getEncoder().encodeToString(bytes.toByteArray()));
+            BehaviorVariantEngine migrated = new BehaviorVariantEngine();
+            migrated.loadState(legacy);
+            return migrated.trials[id] == 3
+                    && Math.abs(migrated.weights[id][0] - 0.75f) < 0.000001f
+                    && migrated.weights[id][CONTEXT_FEATURES - 1] == 0.0f
+                    && migrated.variantCount() == 512;
+        } catch (IOException error) {
+            return false;
+        }
     }
 
     private static int index(GoalPlanner.Goal goal, RouteStyle route, RiskStyle risk) {
