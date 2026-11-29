@@ -1,8 +1,8 @@
-# Igrok 0.9.83
+# Igrok 0.9.97
 
 Paper 1.21.4 server-side player agent (Java 21). Igrok is a lightweight autonomous survival agent built around a fake server-side Player, collision-aware pathfinding with learned obstacle avoidance and jump planning, utility-based goals, associative cognition and compact persistent memory.
 
-### Embedded local Minecraft AI (0.9.83)
+### Embedded local Minecraft AI (0.9.97)
 
 **No Ollama, Python, model download, or separate AI installation is required.** Put the single `Igrok-0.9.83.jar` into the Paper 1.21.4 `plugins` folder and start the server. On Windows x64 and Linux x64, Igrok automatically extracts the model and matching CPU runtime to `plugins/Igrok/embedded-ai/`, starts the local inference process on `127.0.0.1`, waits for it to become ready, and runs a short self-test. This startup work is asynchronous and does not block the Paper tick thread.
 
@@ -31,7 +31,7 @@ Third-party notices and license texts for the model and llama.cpp are packaged i
 - Looks for a bed at night and sleeps when one is available. If it has enough materials, it plans and builds one compact shelter from its own inventory. The builder checks the full material bill first and consumes one item for every block placed.
 - Avoids searching or building through unloaded chunks. Creepers within a larger danger radius trigger retreat rather than closing into melee range.
 
-## Minecraft knowledge, crafting and block interaction (0.9.83)
+## Minecraft knowledge, crafting and block interaction (0.9.97)
 
 - The embedded model receives a larger Minecraft knowledge branch covering survival progression, tool tiers, ore-mining requirements, crafting-table versus personal-inventory recipes, furnaces, blast furnaces, smokers, stonecutters, smithing, anvils, brewing, farms, redstone, combat, building and dimensions.
 - Recipe information is read from the live Paper recipe registry, including server/datapack registrations. The index counts recipe families and stations; exact output queries resolve ingredient amounts, alternatives such as any plank type, and the required station from the registered recipe instead of guessing.
@@ -40,7 +40,17 @@ Third-party notices and license texts for the model and llama.cpp are packaged i
 - Supported actions are described separately from knowledge-only mechanics. Igrok can mine and place blocks through player events, open ordinary wooden doors/trapdoors/gates while pathfinding, use accessible chests/barrels, craft registered shaped/shapeless recipes and operate its supported furnace workflows. Protection events remain authoritative.
 - Knowledge about an anvil, enchanting table, brewing stand, stonecutter, grindstone or complex redstone component does not imply automatic control of every inventory UI or mechanism. The model is told which interactions are currently supported and must not invent capabilities.
 - The existing saved memory, skills, learned routes, reward-policy weights and bot state files are retained. The knowledge pack is expanded in the JAR; no memory wipe or external data download is required.
-## Self-learning and performance safeguards (0.9.83)
+## Contextual tactical neural policy (0.9.97)
+
+- The strategic policy is now paired with a second compact contextual neural head containing **512 distinct behavior variants**: 8 high-level goals × 8 route tactics × 8 risk profiles.
+- Route tactics include fastest path, safe ground, wide scouting, cave-system approaches, resource-edge scouting, high-ground scouting, known corridors and unseen-territory exploration.
+- Risk profiles include cautious, balanced, adventurous, health-first, food-conserving, tool-conserving, night-safe and opportunistic behavior. Critical survival checks remain hard rules and cannot be overridden by this layer.
+- Each candidate is scored from a 20-feature summary of live health, danger, personality, food, air, water, current task, equipment, light and nearby threats. The selected variant also receives a small learned contextual score.
+- Success and failure feedback train the selected 512-way policy head. Its compact weights, reward baselines and per-variant trial counts are compressed into the existing `agent-state.yml`; the old `brain.bin` format and learned strategic weights are preserved.
+- The large embedded language model remains responsible for strategic goal proposals. It receives the current tactical strategy and more explicit multi-step planning guidance; route selection and risk handling are verified by the deterministic controllers.
+- Startup runs a policy self-test that verifies all 512 goal/route/risk combinations are unique and that a rewarded choice changes the learned output. Linux and Windows Paper smoke tests require the self-test to pass.
+
+## Self-learning and performance safeguards (0.9.97)
 
 - Real action outcomes now enter a bounded replay buffer of up to 24 examples. Repeated observations of the same state are merged, and stronger success/failure feedback is selected before generic teacher examples.
 - The replay buffer is serialized into the existing `agent-state.yml` and restored on restart. The neural architecture, `brain.bin` format and existing learned weights remain unchanged.
