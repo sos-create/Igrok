@@ -129,6 +129,10 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
             throw new IllegalStateException("Igrok autonomy arbitration self-test failed");
         }
         getLogger().info("[IgrokAI] AUTONOMY_ARBITRATION_SELF_TEST_OK");
+        if (!WeatherShelterRoutine.stallPolicySelfTest()) {
+            throw new IllegalStateException("Igrok rain-shelter route watchdog self-test failed");
+        }
+        getLogger().info("[IgrokAI] RAIN_SHELTER_WATCHDOG_SELF_TEST_OK timeout-ticks=160");
         if (!SurvivalController.miningCooldownPersistenceSelfTest()) {
             throw new IllegalStateException("Igrok mining cooldown persistence self-test failed");
         }
