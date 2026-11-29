@@ -117,6 +117,10 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         skills = new AgentSkillBook(new File(getDataFolder(), "skills.yml"));
         skills.load();
         brain = new AgentBrain(this, memory);
+        if (!AgentBrain.autonomyArbitrationSelfTest()) {
+            throw new IllegalStateException("Igrok autonomy arbitration self-test failed");
+        }
+        getLogger().info("[IgrokAI] AUTONOMY_ARBITRATION_SELF_TEST_OK");
         cognition = new CognitiveNetwork(new File(new File(getDataFolder(), "memory"), "cognition.yml"));
         if (!cognition.practicalOrderParserSelfTest()) {
             throw new IllegalStateException("Igrok practical-order parser self-test failed");

@@ -144,6 +144,23 @@ final class AgentBrain {
     AgentMemory memory() { return memory; }
     String state() { return state; }
 
+    /**
+     * Deterministic survival planning has priority over the compact language model.
+     * The model may suggest an activity when there is no concrete plan, but it must
+     * never cancel a verified task by returning IDLE (or a lower-priority option).
+     */
+    static GoalPlanner.Goal arbitrateNeuralGoal(GoalPlanner.Goal planned, GoalPlanner.Goal suggested) {
+        if (planned != null && planned != GoalPlanner.Goal.IDLE) return planned;
+        return suggested == null ? GoalPlanner.Goal.IDLE : suggested;
+    }
+
+    static boolean autonomyArbitrationSelfTest() {
+        return arbitrateNeuralGoal(GoalPlanner.Goal.MINE, GoalPlanner.Goal.IDLE) == GoalPlanner.Goal.MINE
+                && arbitrateNeuralGoal(GoalPlanner.Goal.EXPLORE, GoalPlanner.Goal.IDLE) == GoalPlanner.Goal.EXPLORE
+                && arbitrateNeuralGoal(GoalPlanner.Goal.IDLE, GoalPlanner.Goal.EXPLORE) == GoalPlanner.Goal.EXPLORE
+                && arbitrateNeuralGoal(GoalPlanner.Goal.IDLE, GoalPlanner.Goal.IDLE) == GoalPlanner.Goal.IDLE;
+    }
+
     /** Social speech may accompany independent idle or self-chosen exploration, never urgent work. */
     boolean isSociallyAvailable() {
         return !pausedByPlayer && !manualOrderActive
@@ -700,8 +717,8 @@ final class AgentBrain {
             }
             if (bot.getLocation().distanceSquared(idleWanderTarget) <= 2.25) {
                 idleWanderTarget = null;
-                idlePauseUntilTick = tickCounter + ThreadLocalRandom.current().nextInt(30, 91);
-                nextIdleWanderTick = tickCounter + ThreadLocalRandom.current().nextInt(240, 481);
+                idlePauseUntilTick = tickCounter + ThreadLocalRandom.current().nextInt(25, 56);
+                nextIdleWanderTick = tickCounter + ThreadLocalRandom.current().nextInt(80, 141);
                 navigator.stop();
                 state = "Остановился осмотреться";
                 return;
@@ -791,7 +808,7 @@ final class AgentBrain {
                 // First try a nearby stroll. If those positions are inside a learned
                 // danger zone, try a wider radius so one old death cannot immobilize
                 // Igrok around the respawn point forever.
-                int radius = attempt < 8 ? 8 : 20 + (int) (personality.curiosity() * 12);
+                int radius = attempt < 24 ? 7 + (attempt / 8) : 12 + (int) (personality.curiosity() * 4);
                 int dx = ThreadLocalRandom.current().nextInt(-radius, radius + 1);
                 int dz = ThreadLocalRandom.current().nextInt(-radius, radius + 1);
                 if (dx * dx + dz * dz < 9) continue;
@@ -1520,10 +1537,11 @@ final class AgentBrain {
             decisionReason = "Запрошена защита, а противник обнаружен; риск проверен правилом безопасности.";
         }
 
-        // The embedded language model is the primary strategic controller for
-        // voluntary play. The small policy network remains a safe fallback when
-        // local inference is unavailable; urgent survival and player orders above
-        // are never overridden by a language-model suggestion.
+        // Deterministic survival planning checks real inventory, resources, tools,
+        // hunger, beds, construction materials and search cooldowns. Keep its
+        // concrete task as the arbitration baseline; the compact language model may
+        // choose an activity only when no verified task is active.
+        GoalPlanner.Goal deterministicPlan = chosen;
         requestNeuralDecision();
         LocalMinecraftMind.GameDecision incomingNeuralDecision = completedNeuralDecision.getAndSet(null);
         if (incomingNeuralDecision != null && !manualOrderActive && !pausedByPlayer) {
@@ -1574,8 +1592,18 @@ final class AgentBrain {
                     decisionReason = "Сохраняю текущую задачу: она приносит результат; нейросеть пересмотрит цель после завершения или остановки прогресса.";
                     decisionConfidence = 0.90;
                 } else {
-                    chosen = neuralGoal;
-                    applyNeuralDecision(activeNeuralDecision);
+                    GoalPlanner.Goal approvedGoal = arbitrateNeuralGoal(deterministicPlan, neuralGoal);
+                    if (approvedGoal != neuralGoal) {
+                        chosen = approvedGoal;
+                        decisionReason = "Сохраняю самостоятельную задачу выживания: нейросеть не может отменить её выбором ожидания или менее приоритетной цели.";
+                        decisionConfidence = Math.max(decisionConfidence, 0.82);
+                        plugin.getLogger().fine("[IgrokAI] GAME_DECISION_REJECTED suggested="
+                                + neuralGoal.name() + " preserved=" + approvedGoal.name()
+                                + " reason=deterministic-survival-priority");
+                    } else {
+                        chosen = neuralGoal;
+                        applyNeuralDecision(activeNeuralDecision);
+                    }
                 }
             }
         } else if (tickCounter > neuralDecisionExpiresAtTick) {
