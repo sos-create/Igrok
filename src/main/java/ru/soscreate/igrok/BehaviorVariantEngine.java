@@ -318,6 +318,7 @@ final class BehaviorVariantEngine {
         double health = x[0];
         double danger = x[1];
         double food = x[4];
+        double hasFood = x[12];
         double air = x[6];
         double inWater = x[7];
         double night = x[9];
