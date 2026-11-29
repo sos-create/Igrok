@@ -22,7 +22,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.Locale;
-import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.LinkedBlockingDeque;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadFactory;
@@ -160,7 +160,9 @@ final class LocalMinecraftMind implements AutoCloseable {
 
     private final IgrokPlugin plugin;
     private final HttpClient http;
+    private final LinkedBlockingDeque<Runnable> inferenceQueue = new LinkedBlockingDeque<>(8);
     private final ThreadPoolExecutor worker;
+    private final Object queueLock = new Object();
     private final Object startupLock = new Object();
 
     private volatile Process serverProcess;
@@ -182,7 +184,30 @@ final class LocalMinecraftMind implements AutoCloseable {
             return thread;
         };
         this.worker = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
-                new ArrayBlockingQueue<>(4), factory, new ThreadPoolExecutor.AbortPolicy());
+                inferenceQueue, factory, new ThreadPoolExecutor.AbortPolicy());
+    }
+
+    /** One inference thread caps CPU/RAM. Chat is prioritized over queued strategy requests. */
+    private void submit(Runnable task, boolean prioritize) {
+        synchronized (queueLock) {
+            if (closing || worker.isShutdown()) throw new RejectedExecutionException("inference worker is closing");
+            if (worker.getPoolSize() == 0) { worker.execute(task); return; }
+            boolean accepted = prioritize ? inferenceQueue.offerFirst(task) : inferenceQueue.offerLast(task);
+            if (!accepted) throw new RejectedExecutionException("inference queue is full");
+        }
+    }
+
+    static int dialogueTokenBudget(int configured) { return clamp(configured, 48, 96); }
+    static int dialogueTimeoutSeconds(int configured) { return clamp(configured, 25, 60); }
+    static int gameplayTimeoutSeconds(int configured) { return clamp(configured, 25, 60); }
+
+    static boolean inferenceQueueSelfTest() {
+        LinkedBlockingDeque<Integer> queue = new LinkedBlockingDeque<>(3);
+        return queue.offerLast(1) && queue.offerLast(2) && queue.offerFirst(0)
+                && queue.pollFirst() == 0 && queue.pollFirst() == 1
+                && queue.pollFirst() == 2 && queue.isEmpty()
+                && dialogueTokenBudget(128) == 96 && dialogueTokenBudget(72) == 72
+                && dialogueTimeoutSeconds(20) == 25 && gameplayTimeoutSeconds(20) == 25;
     }
 
     boolean enabled() {
@@ -193,7 +218,7 @@ final class LocalMinecraftMind implements AutoCloseable {
     void start() {
         if (closing || !enabled()) return;
         try {
-            worker.execute(() -> {
+            submit(() -> {
                 if (closing || !ensureStarted()) return;
                 if (plugin.getConfig().getBoolean("local-mind.startup-self-test", true)) {
                     try {
@@ -218,64 +243,42 @@ final class LocalMinecraftMind implements AutoCloseable {
                         if (!closing) warn("Проверка генерации не прошла: " + shortError(error));
                     }
                 }
-            });
-        } catch (RejectedExecutionException ignored) {
-            // Plugin is shutting down.
-        }
+            }, false);
+        } catch (RejectedExecutionException ignored) { }
     }
 
-    /**
-     * Requests a high-level autonomous gameplay choice. The snapshot is built on
-     * the Paper thread by the caller; model inference stays on the AI worker.
-     */
     CompletableFuture<GameDecision> chooseGameAction(String minecraftContext) {
         CompletableFuture<GameDecision> result = new CompletableFuture<>();
-        if (closing || !enabled()) {
-            result.complete(null);
-            return result;
-        }
+        if (closing || !enabled()) { result.complete(null); return result; }
         try {
-            worker.execute(() -> {
+            submit(() -> {
                 try {
-                    if (closing || !ensureStarted()) {
-                        result.complete(null);
-                        return;
-                    }
+                    if (closing || !ensureStarted()) { result.complete(null); return; }
                     result.complete(inferGameDecision(minecraftContext));
                 } catch (Exception error) {
                     if (!closing) warn("Нейросеть не смогла выбрать игровую цель: " + shortError(error));
                     result.complete(null);
                 }
-            });
-        } catch (RejectedExecutionException error) {
-            result.complete(null);
-        }
+            }, false);
+        } catch (RejectedExecutionException error) { result.complete(null); }
         return result;
     }
 
     CompletableFuture<Answer> ask(String playerName, String message, String minecraftContext) {
         CompletableFuture<Answer> result = new CompletableFuture<>();
-        if (closing || !enabled()) {
-            result.complete(null);
-            return result;
-        }
+        if (closing || !enabled()) { result.complete(null); return result; }
         try {
-            worker.execute(() -> {
+            submit(() -> {
                 try {
-                    if (closing || !ensureStarted()) {
-                        result.complete(null);
-                        return;
-                    }
+                    if (closing || !ensureStarted()) { result.complete(null); return; }
                     result.complete(infer(playerName, message, minecraftContext));
                 } catch (Exception error) {
                     warn("Локальная модель не ответила: " + shortError(error)
                             + ". Использую встроенный резервный диалог.");
                     result.complete(null);
                 }
-            });
-        } catch (RejectedExecutionException error) {
-            result.complete(null);
-        }
+            }, true);
+        } catch (RejectedExecutionException error) { result.complete(null); }
         return result;
     }
 
@@ -395,7 +398,7 @@ final class LocalMinecraftMind implements AutoCloseable {
     }
 
     private void startProcess(Path executable, Path model, int port) throws IOException {
-        int threads = 1; // Keep the embedded inference process from competing with Paper for CPU time.
+        int threads = clamp(plugin.getConfig().getInt("local-mind.threads", 1), 1, 2); // Single-threaded by default.
         ProcessBuilder builder = new ProcessBuilder(
                 executable.toAbsolutePath().toString(),
                 "--model", model.toAbsolutePath().toString(),
@@ -431,11 +434,11 @@ final class LocalMinecraftMind implements AutoCloseable {
         URI endpoint = completionEndpoint;
         if (!ready || endpoint == null) return null;
 
-        int outputTokens = clamp(plugin.getConfig().getInt("local-mind.response-tokens", 128), 48, 180);
+        int outputTokens = dialogueTokenBudget(plugin.getConfig().getInt("local-mind.response-tokens", 72));
         double temperature = clamp(plugin.getConfig().getDouble("local-mind.temperature", 0.30), 0.1, 0.8);
         String prompt = "<|im_start|>user\n"
                 + "[NOTHINK]\n" + ROLE_PROMPT + "\n"
-                + "ИГРОВОЙ КОНТЕКСТ:\n" + clean(context, 7600) + "\n"
+                + "ИГРОВОЙ КОНТЕКСТ:\n" + clean(context, 4800) + "\n"
                 + "СОБЕСЕДНИК: " + clean(playerName, 48) + "\n"
                 + "СООБЩЕНИЕ: " + clean(message, 240) + "\n"
                 + "ОТВЕТ ИГРОКА:\n"
@@ -453,7 +456,7 @@ final class LocalMinecraftMind implements AutoCloseable {
         stop.add("<|im_start|>");
         payload.add("stop", stop);
 
-        int timeoutSeconds = clamp(plugin.getConfig().getInt("local-mind.request-timeout-seconds", 20), 8, 60);
+        int timeoutSeconds = dialogueTimeoutSeconds(plugin.getConfig().getInt("local-mind.request-timeout-seconds", 30));
         HttpRequest request = HttpRequest.newBuilder(endpoint)
                 .timeout(Duration.ofSeconds(timeoutSeconds))
                 .header("Content-Type", "application/json; charset=utf-8")
@@ -499,9 +502,8 @@ final class LocalMinecraftMind implements AutoCloseable {
         stop.add("<|im_start|>");
         payload.add("stop", stop);
 
-        // Old config files used a 20s timeout; CPU inference needs a longer
-        // window, while still running only on the single background AI worker.
-        int timeoutSeconds = clamp(plugin.getConfig().getInt("local-mind.request-timeout-seconds", 50), 40, 120);
+        // Strategy output is a short JSON decision; cap its wait so queued chat can be served.
+        int timeoutSeconds = gameplayTimeoutSeconds(plugin.getConfig().getInt("local-mind.request-timeout-seconds", 30));
         HttpRequest request = HttpRequest.newBuilder(endpoint)
                 .timeout(Duration.ofSeconds(timeoutSeconds))
                 .header("Content-Type", "application/json; charset=utf-8")
@@ -670,8 +672,10 @@ final class LocalMinecraftMind implements AutoCloseable {
 
     @Override
     public void close() {
-        closing = true;
-        worker.shutdownNow();
+        synchronized (queueLock) {
+            closing = true;
+            worker.shutdownNow();
+        }
         synchronized (startupLock) {
             stopProcess();
         }
