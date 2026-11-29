@@ -1,4 +1,4 @@
-# Igrok 0.9.105 configuration
+# Igrok 1.0.0 configuration
 # Restore the original NewCart/CustomWorldHeight Overworld bounds before
 # Paper reads saved chunk data. Keep these values for this existing world.
 world-height:
@@ -61,8 +61,6 @@ building:
 brain:
   enabled: true
   think-interval-ticks: 20
-  # Embedded language model selects the high-level survival goal asynchronously.
-  neural-decision-interval-ticks: 1200
   exploration:
     enabled: true
   idle-wander:
