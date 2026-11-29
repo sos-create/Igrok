@@ -1,5 +1,10 @@
 name: Build Igrok
 
+# Do not waste hosted runners on superseded pushes; validate the newest branch head.
+concurrency:
+  group: igrok-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
     branches: [ "main", "fix/0.9.84-spawn-respawn-emergency-learning" ]
