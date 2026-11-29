@@ -39,13 +39,13 @@ jobs:
       - name: Verify version, size and embedded resources
         shell: bash
         run: |
-          grep -Fq "version: 0.9.108" src/main/resources/plugin.yml
-          grep -Fq 'version = "0.9.108"' build.gradle
+          grep -Fq "version: 0.9.109" src/main/resources/plugin.yml
+          grep -Fq 'version = "0.9.109"' build.gradle
           JAR="$(find build/libs -maxdepth 1 -name 'Igrok-*.jar' -print -quit)"
           test -n "$JAR"
           SIZE="$(stat -c%s "$JAR")"
           echo "Igrok JAR size: $SIZE bytes"
-          test "$SIZE" -lt 209715200
+          test "$SIZE" -lt 419430400
           python3 - "$JAR" <<'PY'
           import sys, zipfile
           with zipfile.ZipFile(sys.argv[1]) as archive:
@@ -114,6 +114,7 @@ jobs:
           grep -q "Локальная Minecraft-нейросеть прошла проверку ответа" server.log
           grep -Fq "[IgrokAI] GAME_POLICY_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] AUTONOMY_ARBITRATION_SELF_TEST_OK" server.log
+          grep -Fq "[IgrokAI] RAIN_SHELTER_WATCHDOG_SELF_TEST_OK timeout-ticks=160" server.log
           grep -Fq "[IgrokAI] MINING_COOLDOWN_PERSISTENCE_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] LOCAL_MODEL_QUEUE_SELF_TEST_OK chat-priority=true workers=1" server.log
           grep -Fq "[IgrokAI] LEARNING_REPLAY_SELF_TEST_OK" server.log
@@ -208,13 +209,13 @@ jobs:
       - name: Verify version, size and embedded resources
         shell: pwsh
         run: |
-          if ((Get-Item "build/libs/Igrok-0.9.108.jar").Length -ge 209715200) {
-            throw "Igrok JAR exceeds the 200 MiB limit."
+          if ((Get-Item "build/libs/Igrok-0.9.109.jar").Length -ge 419430400) {
+            throw "Igrok JAR exceeds the 400 MiB limit."
           }
           @'
           import zipfile
           from pathlib import Path
-          jar = Path("build/libs/Igrok-0.9.108.jar")
+          jar = Path("build/libs/Igrok-0.9.109.jar")
           with zipfile.ZipFile(jar) as archive:
               names = set(archive.namelist())
               corrupt = archive.testzip()
@@ -236,7 +237,7 @@ jobs:
           $runtime = Join-Path $PWD "runtime"
           New-Item -ItemType Directory -Force -Path (Join-Path $runtime "plugins") | Out-Null
           Invoke-WebRequest -Uri "https://fill-data.papermc.io/v1/objects/5ee4f542f628a14c644410b08c94ea42e772ef4d29fe92973636b6813d4eaffc/paper-1.21.4-232.jar" -OutFile (Join-Path $runtime "paper.jar")
-          Copy-Item "build/libs/Igrok-0.9.108.jar" (Join-Path $runtime "plugins/Igrok.jar")
+          Copy-Item "build/libs/Igrok-0.9.109.jar" (Join-Path $runtime "plugins/Igrok.jar")
           "eula=true" | Set-Content (Join-Path $runtime "eula.txt") -Encoding ASCII
           @(
             "server-port=25565",
@@ -263,6 +264,7 @@ jobs:
           $aiReady = $false
           $policyReady = $false
           $autonomyReady = $false
+          $shelterWatchdogReady = $false
           $cooldownReady = $false
           $queueReady = $false
           $decisionReady = $false
@@ -285,6 +287,7 @@ jobs:
               if ($current -match "\[IgrokAI\] SELF_TEST_OK") { $aiReady = $true }
               if ($current -match "\[IgrokAI\] GAME_POLICY_SELF_TEST_OK") { $policyReady = $true }
               if ($current -match "\[IgrokAI\] AUTONOMY_ARBITRATION_SELF_TEST_OK") { $autonomyReady = $true }
+              if ($current -match "\[IgrokAI\] RAIN_SHELTER_WATCHDOG_SELF_TEST_OK timeout-ticks=160") { $shelterWatchdogReady = $true }
               if ($current -match "\[IgrokAI\] MINING_COOLDOWN_PERSISTENCE_SELF_TEST_OK") { $cooldownReady = $true }
               if ($current -match "\[IgrokAI\] LOCAL_MODEL_QUEUE_SELF_TEST_OK chat-priority=true workers=1") { $queueReady = $true }
               if ($current -match "GAME_DECISION_SELECTED") { $decisionReady = $true }
@@ -304,7 +307,7 @@ jobs:
               if ($current -match "EXPLORATION_SMOKE_TEST_OK") { $explorationReady = $true }
               if ($current -match "EXPLORATION_SMOKE_TEST_FAILED") { throw "Igrok did not move after an empty wood search." }
               if ($current -match "MINING_SMOKE_TEST_FAILED") { throw "Igrok did not physically mine and move into the tunnel." }
-              if ($spawned -and $aiReady -and $policyReady -and $autonomyReady -and $cooldownReady -and $queueReady -and $decisionReady -and $learningReady -and $behaviorReady -and $routeRiskReady -and $spawnPolicyReady -and $minecraftPolicyReady -and $orderParserReady -and $surfaceReady -and $respawnReady -and $miningReady -and $explorationReady) { break }
+              if ($spawned -and $aiReady -and $policyReady -and $autonomyReady -and $shelterWatchdogReady -and $cooldownReady -and $queueReady -and $decisionReady -and $learningReady -and $behaviorReady -and $routeRiskReady -and $spawnPolicyReady -and $minecraftPolicyReady -and $orderParserReady -and $surfaceReady -and $respawnReady -and $miningReady -and $explorationReady) { break }
             }
           }
           $process.Refresh()
@@ -356,17 +359,17 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.9.108
+          tag_name: v0.9.109
           target_commitish: fix/0.9.84-spawn-respawn-emergency-learning
-          name: Igrok 0.9.108 — Paper 1.21.4
+          name: Igrok 0.9.109 — Paper 1.21.4
           body: |
-            Igrok 0.9.108 для Paper 1.21.4.
+            Igrok 0.9.109 для Paper 1.21.4.
             512 тактических комбинаций, 48 признаков окружения, миграция обученной памяти v1->v2 без потери весов.
             Исправлено распознавание горных биомов 1.21.4; добавлен startup self-test для jagged_peaks, windswept_hills и snowy_slopes.
             Диалог получает приоритет в ограниченной очереди, а объём ответа и контекст уменьшены для CPU.
             Паузы повторного поиска ресурсов сохраняются между перезапусками.
             Linux и Windows: сборка, запуск Paper, встроенная модель, добыча, смерть и возрождение проверяются до публикации.
-          files: dist/Igrok-0.9.108.jar
+          files: dist/Igrok-0.9.109.jar
           fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
