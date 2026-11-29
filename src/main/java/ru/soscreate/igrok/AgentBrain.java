@@ -168,6 +168,10 @@ final class AgentBrain {
                 && ticksSinceProgress >= 0 && ticksSinceProgress < 160;
     }
 
+    static boolean hasVerifiedHuntProgress(boolean targetSelected, int ticksSinceProgress) {
+        return targetSelected && ticksSinceProgress >= 0 && ticksSinceProgress < 160;
+    }
+
     static GoalPlanner.Goal gateNeuralMiningAfterFailure(GoalPlanner.Goal suggested,
                                                                boolean manualOrderActive,
                                                                boolean resourceSearchReady) {
@@ -220,6 +224,9 @@ final class AgentBrain {
                     == GoalPlanner.Goal.IDLE
                 && preserveActiveTaskFromIdle(GoalPlanner.Goal.FLEE, false, true, false, false)
                     == GoalPlanner.Goal.FLEE
+                && hasVerifiedHuntProgress(true, 40)
+                && !hasVerifiedHuntProgress(true, 160)
+                && !hasVerifiedHuntProgress(false, 40)
                 && !hasVerifiedMiningProgress(true, false, false, 0)
                 && !hasVerifiedMiningProgress(true, false, false, 80)
                 && !hasVerifiedMiningProgress(true, true, false, 160)
@@ -681,7 +688,7 @@ final class AgentBrain {
             return;
         }
         if (goal != GoalPlanner.Goal.MINE && goal != GoalPlanner.Goal.EXPLORE
-                && goal != GoalPlanner.Goal.FOLLOW
+                && goal != GoalPlanner.Goal.HUNT && goal != GoalPlanner.Goal.FOLLOW
                 && !(goal == GoalPlanner.Goal.IDLE && idleWanderTarget != null)) return;
 
         if (tickCounter - lastTaskProgressTick < 100) return;
@@ -744,16 +751,26 @@ final class AgentBrain {
             decisionReason = "Добыча не давала результата минуту: прекращаю повторять маршрут и меняю место поиска.";
             state = "Меняю место добычи после отсутствия прогресса";
         } else {
-            exploreTarget = null;
-            explorationRequested = taskRecoveryAttempts < 3;
+            if (goal == GoalPlanner.Goal.HUNT) {
+                foodTarget = null;
+                survival.deferHunt(tickCounter);
+                goal = GoalPlanner.Goal.EXPLORE;
+                explorationRequested = taskRecoveryAttempts < 3;
+                nextExploreSearchTick = tickCounter + 20;
+            } else {
+                exploreTarget = null;
+                explorationRequested = taskRecoveryAttempts < 3;
+            }
             nextExploreTick = tickCounter + 40;
             if (taskRecoveryAttempts >= 3) {
                 goal = GoalPlanner.Goal.IDLE;
                 state = "Не нашёл безопасный маршрут; временно осматриваюсь";
-                decisionReason = "Три маршрута подряд не дали прогресса; прекращаю зацикливание и попробую позже.";
+                decisionReason = "Несколько маршрутов подряд не дали прогресса; прекращаю зацикливание и попробую позже.";
             } else {
-                state = "Маршрут не дал прогресса; выбираю другую точку";
-                decisionReason = "Путь не продвинулся; пересчитываю точку исследования.";
+                state = goal == GoalPlanner.Goal.HUNT
+                        ? "Не смог добраться до животного; меняю район охоты"
+                        : "Маршрут не дал прогресса; выбираю другую точку";
+                decisionReason = "Путь не продвинулся; исключаю неудачную цель и пробую другой участок.";
             }
         }
         lastTaskPosition = bot.getLocation().clone();
@@ -1597,7 +1614,8 @@ final class AgentBrain {
                 minedThisTask != lastTaskMinedCount || miningTicks > lastTaskMiningTicks,
                 tickCounter - lastTaskProgressTick);
         boolean verifiedHuntTask = goal == GoalPlanner.Goal.HUNT && foodTarget != null
-                && foodTarget.isValid() && !foodTarget.isDead();
+                && foodTarget.isValid() && !foodTarget.isDead()
+                && hasVerifiedHuntProgress(true, tickCounter - lastTaskProgressTick);
         GoalPlanner.Goal idleGuardedGoal = preserveActiveTaskFromIdle(chosen,
                 verifiedMiningTask, explorationRequested || exploreTarget != null,
                 verifiedHuntTask, bot.isSleeping());
