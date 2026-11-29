@@ -30,8 +30,8 @@ jobs:
       - name: Verify compact model-free JAR
         shell: bash
         run: |
-          grep -Fq "version: 1.0.0" src/main/resources/plugin.yml
-          grep -Fq 'version = "1.0.0"' build.gradle
+          grep -Fq "version: 1.0.1" src/main/resources/plugin.yml
+          grep -Fq 'version = "1.0.1"' build.gradle
           JAR="$(find build/libs -maxdepth 1 -name 'Igrok-*.jar' -print -quit)"
           test -n "$JAR"
           SIZE="$(stat -c%s "$JAR")"
@@ -138,12 +138,12 @@ jobs:
       - name: Verify compact model-free JAR
         shell: pwsh
         run: |
-          $jar = Get-Item "build/libs/Igrok-1.0.0.jar"
+          $jar = Get-Item "build/libs/Igrok-1.0.1.jar"
           if ($jar.Length -ge 15728640) { throw "Model-free Igrok JAR unexpectedly exceeds 15 MiB." }
           @'
           import zipfile
           from pathlib import Path
-          jar = Path("build/libs/Igrok-1.0.0.jar")
+          jar = Path("build/libs/Igrok-1.0.1.jar")
           with zipfile.ZipFile(jar) as archive:
               names = set(archive.namelist())
               corrupt = archive.testzip()
@@ -169,15 +169,15 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.0
+          tag_name: v1.0.1
           target_commitish: main
-          name: Igrok 1.0.0 — model-free Paper 1.21.4
+          name: Igrok 1.0.1 — model-free Paper 1.21.4
           body: |
-            Igrok 1.0.0 для Paper 1.21.4.
+            Igrok 1.0.1 для Paper 1.21.4.
             Удалены встроенная языковая модель и нативные llama.cpp runtime.
             Стратегические решения принимает внутренняя Minecraft-aware система планирования.
             Linux и Windows: сборка; Linux дополнительно проверяет запуск Paper, добычу, исследование, смерть и возрождение.
-          files: dist/Igrok-1.0.0.jar
+          files: dist/Igrok-1.0.1.jar
           fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
