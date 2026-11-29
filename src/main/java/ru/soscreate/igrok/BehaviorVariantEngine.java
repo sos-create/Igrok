@@ -40,7 +40,7 @@ final class BehaviorVariantEngine {
             75, 78, 79, 80, 224, 225, 86, 96, 252, 254,
             81, 82, 83, 84, 87, 88, 89, 90, 91, 92,
             93, 94, 95, 97, 98, 99, 101, 103, 105, 106,
-            109, 114, 115, 116, 118, 119, 121, 255
+            109, 114, 115, 116, 118, 119, 120, 255
     };
 
     enum RouteStyle {
@@ -503,6 +503,21 @@ final class BehaviorVariantEngine {
         float[] mapped = context(mappingProbe);
         if (Math.abs(mapped[11] - 0.98f) > 0.001f
                 || mapped[13] != 0.0f || mapped[14] != 0.0f || mapped[21] != 0.0f) return false;
+
+        // Biome vocabulary follows GoalPlanner's explicit 114..127 layout:
+        // 114 ocean, 115 forest, 116 plains, 118 taiga, 119 swamp, 120 mountain.
+        double[] biomeProbe = new double[MiniBrainNetwork.INPUTS];
+        biomeProbe[114] = 1.0;
+        biomeProbe[115] = 1.0;
+        biomeProbe[116] = 1.0;
+        biomeProbe[118] = 1.0;
+        biomeProbe[119] = 1.0;
+        biomeProbe[120] = 1.0;
+        float[] biomeContext = context(biomeProbe);
+        if (biomeContext[41] != 1.0f || biomeContext[42] != 1.0f
+                || biomeContext[43] != 1.0f || biomeContext[44] != 1.0f
+                || biomeContext[45] != 1.0f || biomeContext[46] != 1.0f) return false;
+
         Variant combatProbe = engine.variants[index(GoalPlanner.Goal.MINE,
                 RouteStyle.FASTEST_PATH, RiskStyle.ADVENTUROUS)];
         double noWeaponRisk = engine.riskFit(combatProbe, mapped);
