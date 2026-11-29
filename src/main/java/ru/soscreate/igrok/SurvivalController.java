@@ -688,7 +688,7 @@ final class SurvivalController {
                 || name.equals("COD") || name.equals("SALMON");
     }
 
-    private int foodValue(Material material) {
+    private static int foodValue(Material material) {
         String name = material.name();
         // Values match vanilla hunger points (not item stack size or saturation).
         return switch (name) {
@@ -701,7 +701,8 @@ final class SurvivalController {
             case "COOKED_COD", "COOKED_RABBIT", "BREAD", "BAKED_POTATO",
                     "GOLDEN_CARROT" -> 5;
             case "GOLDEN_APPLE", "ENCHANTED_GOLDEN_APPLE", "CHORUS_FRUIT" -> 4;
-            case "APPLE", "BEEF", "PORKCHOP", "RABBIT" -> 3;
+            case "BEEF", "PORKCHOP", "RABBIT" -> 3;
+            case "APPLE" -> 4;
             case "CARROT" -> 3;
             case "CHICKEN", "MUTTON", "COD", "SALMON", "MELON_SLICE",
                     "COOKIE", "SWEET_BERRIES", "GLOW_BERRIES" -> 2;
@@ -711,7 +712,7 @@ final class SurvivalController {
     }
 
     /** Vanilla saturation modifier for the foods supported by foodValue(). */
-    private float foodSaturation(Material material) {
+    private static float foodSaturation(Material material) {
         return switch (material.name()) {
             case "COOKED_BEEF", "COOKED_PORKCHOP", "COOKED_MUTTON",
                     "COOKED_SALMON" -> 0.8F;
@@ -724,6 +725,19 @@ final class SurvivalController {
                     "COD", "SALMON", "POTATO", "MELON_SLICE" -> 0.3F;
             default -> 0.1F;
         };
+    }
+
+    static boolean foodNutritionSelfTest() {
+        return foodValue(Material.APPLE) == 4
+                && foodValue(Material.COOKED_BEEF) == 8
+                && foodValue(Material.COOKED_COD) == 5
+                && foodValue(Material.RABBIT_STEW) == 10
+                && foodValue(Material.GOLDEN_CARROT) == 5
+                && foodValue(Material.HONEY_BOTTLE) == 6
+                && foodValue(Material.DRIED_KELP) == 1
+                && foodValue(Material.ROTTEN_FLESH) == 0
+                && Math.abs(foodSaturation(Material.GOLDEN_CARROT) - 1.2F) < 0.001F
+                && Math.abs(foodSaturation(Material.SWEET_BERRIES) - 0.1F) < 0.001F;
     }
 
     private void craftUsefulItems(Player bot, int tick) {
