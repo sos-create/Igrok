@@ -422,6 +422,14 @@ final class BehaviorVariantEngine {
     }
 
     void loadState(YamlConfiguration state) {
+        loadState(state, true);
+    }
+
+    /**
+     * The startup self-test feeds a synthetic v1 policy through the real loader.
+     * Suppress the production migration log for that synthetic test payload.
+     */
+    private void loadState(YamlConfiguration state, boolean reportMigration) {
         if (state == null) return;
         String encoded = state.getString(STATE_KEY, "");
         boolean migratingLegacy = encoded.isBlank();
@@ -461,7 +469,7 @@ final class BehaviorVariantEngine {
                 System.arraycopy(newWeights[id], 0, weights[id], 0, CONTEXT_FEATURES);
             totalTrials = Math.max(0, restoredTrials);
             dirty = storedVersion < FORMAT_VERSION; // Only migrated v1 data needs rewriting.
-            if (migratingLegacy) {
+            if (migratingLegacy && reportMigration) {
                 org.bukkit.Bukkit.getLogger().info("[IgrokAI] BEHAVIOR_POLICY_MIGRATED oldFeatures="
                         + storedFeatures + " newFeatures=" + CONTEXT_FEATURES
                         + "; learned tactical history preserved.");
@@ -565,7 +573,7 @@ final class BehaviorVariantEngine {
         int id = first.variant().id();
         if (restored.trials[id] != 1
                 || Math.abs(restored.bias[id] - engine.bias[id]) >= 0.000001f
-                || restored.variantCount() != 512) return false;
+                || restored.variantCount() != 512 || restored.dirty) return false;
 
         // Build a real v1 payload and confirm the previous 20 weights survive migration.
         try {
@@ -587,11 +595,11 @@ final class BehaviorVariantEngine {
             }
             legacy.set(LEGACY_STATE_KEY, Base64.getEncoder().encodeToString(bytes.toByteArray()));
             BehaviorVariantEngine migrated = new BehaviorVariantEngine();
-            migrated.loadState(legacy);
+            migrated.loadState(legacy, false);
             return migrated.trials[id] == 3
                     && Math.abs(migrated.weights[id][0] - 0.75f) < 0.000001f
                     && migrated.weights[id][CONTEXT_FEATURES - 1] == 0.0f
-                    && migrated.variantCount() == 512;
+                    && migrated.variantCount() == 512 && migrated.dirty;
         } catch (IOException error) {
             return false;
         }
