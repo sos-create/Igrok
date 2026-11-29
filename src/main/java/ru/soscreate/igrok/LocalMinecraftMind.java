@@ -479,7 +479,9 @@ final class LocalMinecraftMind implements AutoCloseable {
         stop.add("<|im_start|>");
         payload.add("stop", stop);
 
-        int timeoutSeconds = clamp(plugin.getConfig().getInt("local-mind.request-timeout-seconds", 50), 10, 120);
+        // Old config files used a 20s timeout; CPU inference needs a longer
+        // window, while still running only on the single background AI worker.
+        int timeoutSeconds = clamp(plugin.getConfig().getInt("local-mind.request-timeout-seconds", 50), 40, 120);
         HttpRequest request = HttpRequest.newBuilder(endpoint)
                 .timeout(Duration.ofSeconds(timeoutSeconds))
                 .header("Content-Type", "application/json; charset=utf-8")
