@@ -55,6 +55,27 @@ final class AgentNavigator {
     private int jumpStartedTick = Integer.MIN_VALUE;
     private int routeVariant;
     private int lastTurnUpdateTick = Integer.MIN_VALUE;
+    private BehaviorVariantEngine.RouteStyle routeStyle =
+            BehaviorVariantEngine.RouteStyle.SAFE_GROUND;
+    private BehaviorVariantEngine.RiskStyle riskStyle =
+            BehaviorVariantEngine.RiskStyle.BALANCED;
+    private int behaviorVariantId = -1;
+
+    /**
+     * Installs the selected tactical profile into A*. A changed profile invalidates
+     * only the cached path, never the current velocity or server physics state.
+     */
+    void setBehaviorProfile(BehaviorVariantEngine.Variant variant) {
+        if (variant == null || variant.id() == behaviorVariantId) return;
+        behaviorVariantId = variant.id();
+        routeStyle = variant.routeStyle();
+        riskStyle = variant.riskStyle();
+        path.clear();
+        pathIndex = 0;
+        plannedDestination = null;
+        cachedGoal = null;
+        goalLookupCooldown = 0;
+    }
 
     AgentNavigator(Player bot) {
         this(bot, null);
@@ -601,8 +622,11 @@ final class AgentNavigator {
                             + verticalCost;
                     // On equal-cost routes, rotate the preferred direction after
                     // a failed attempt so the bot does not repeat the same approach.
-                    double directionBias = Math.floorMod(directionIndex + routeVariant, DIRECTIONS.length) * 0.0015;
-                    double nextCost = current.g() + step + terrainPenalty(world, candidate)
+                    double directionBias = Math.floorMod(directionIndex + routeVariant, DIRECTIONS.length)
+                            * directionBiasScale() * 0.0015;
+                    double nextCost = current.g() + step
+                            + terrainPenalty(world, candidate) * terrainRiskMultiplier()
+                            + behaviorRoutePenalty(world, current.node(), candidate)
                             + directionBias;
                     if (nextCost >= costs.getOrDefault(candidate, Double.POSITIVE_INFINITY)) continue;
                     costs.put(candidate, nextCost);
@@ -798,6 +822,67 @@ final class AgentNavigator {
                 && floor.getType().isSolid() && !floor.isLiquid() && !isHazard(floor.getType());
     }
 
+    private double directionBiasScale() {
+        return switch (routeStyle) {
+            case FASTEST_PATH, KNOWN_CORRIDOR -> 0.35;
+            case WIDE_SCOUT, UNSEEN_TERRITORY -> 0.75;
+            case HIGH_GROUND, RESOURCE_EDGES, CAVE_SYSTEMS -> 1.10;
+            case SAFE_GROUND -> 1.0;
+        };
+    }
+
+    private double terrainRiskMultiplier() {
+        return riskMultiplierForTest(routeStyle, riskStyle);
+    }
+
+    /**
+     * Adds a small, non-negative A* cost for the selected route style.
+     * All candidate cells are already standable, loaded and collision-safe;
+     * this only changes preference, never permits a hazardous shortcut.
+     */
+    private double behaviorRoutePenalty(World world, Node from, Node to) {
+        double dy = to.y() - from.y();
+        double penalty = 0.0;
+        switch (routeStyle) {
+            case FASTEST_PATH -> penalty += Math.abs(dy) * 0.04;
+            case SAFE_GROUND -> {
+                penalty += terrainPenalty(world, to) * 0.45;
+                if (dy < -1) penalty += Math.abs(dy) * 0.16;
+            }
+            case WIDE_SCOUT, UNSEEN_TERRITORY ->
+                    penalty += Math.floorMod(to.x() * 31 + to.z() * 17 + routeVariant, 7) * 0.025;
+            case CAVE_SYSTEMS -> {
+                int roofY = Math.min(world.getMaxHeight() - 1, to.y() + 3);
+                Block roof = world.getBlockAt(to.x(), roofY, to.z());
+                if (!roof.getType().isSolid()) penalty += 0.22;
+                if (world.getBlockAt(to.x(), to.y(), to.z()).getLightLevel() > 10) penalty += 0.08;
+            }
+            case RESOURCE_EDGES -> {
+                int exposed = 0;
+                int[][] sides = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+                for (int[] side : sides) {
+                    int x = to.x() + side[0], z = to.z() + side[1];
+                    if (!world.isChunkLoaded(x >> 4, z >> 4)) continue;
+                    Block sideBlock = world.getBlockAt(x, to.y(), z);
+                    Block upperBlock = world.getBlockAt(x, to.y() + 1, z);
+                    if (sideBlock.isPassable() || upperBlock.isPassable()) exposed++;
+                }
+                penalty += Math.max(0, 2 - exposed) * 0.06;
+            }
+            case HIGH_GROUND -> {
+                if (dy < 0) penalty += Math.abs(dy) * 0.28;
+            }
+            case KNOWN_CORRIDOR ->
+                    penalty += Math.floorMod(to.x() * 13 + to.z() * 7, 5) * 0.018;
+        }
+        if (riskStyle == BehaviorVariantEngine.RiskStyle.NIGHT_SAFE
+                && bot.getWorld().getTime() >= 12500 && bot.getWorld().getTime() <= 23500) {
+            int light = world.getBlockAt(to.x(), to.y(), to.z()).getLightLevel();
+            if (light < 7) penalty += (7 - light) * 0.045;
+        }
+        return penalty;
+    }
+
     /** Prefer paths with support underfoot and a little room from fire, lava and ledges. */
     private double terrainPenalty(World world, Node node) {
         int unsupportedSides = 0;
@@ -839,6 +924,47 @@ final class AgentNavigator {
             case FIRE, SOUL_FIRE, MAGMA_BLOCK, CACTUS, CAMPFIRE, SOUL_CAMPFIRE,
                     WITHER_ROSE, SWEET_BERRY_BUSH, POWDER_SNOW, POINTED_DRIPSTONE -> true;
             default -> false;
+        };
+    }
+
+    static boolean behaviorCostSelfTest() {
+        double balanced = riskMultiplierForTest(
+                BehaviorVariantEngine.RouteStyle.WIDE_SCOUT,
+                BehaviorVariantEngine.RiskStyle.BALANCED);
+        double cautious = riskMultiplierForTest(
+                BehaviorVariantEngine.RouteStyle.WIDE_SCOUT,
+                BehaviorVariantEngine.RiskStyle.CAUTIOUS);
+        double fastest = directionBiasForTest(BehaviorVariantEngine.RouteStyle.FASTEST_PATH);
+        double safe = directionBiasForTest(BehaviorVariantEngine.RouteStyle.SAFE_GROUND);
+        return balanced > 0.0 && cautious > balanced && fastest < safe
+                && BehaviorVariantEngine.VARIANT_COUNT == 512;
+    }
+
+    private static double riskMultiplierForTest(BehaviorVariantEngine.RouteStyle route,
+                                                BehaviorVariantEngine.RiskStyle risk) {
+        double riskScale = switch (risk) {
+            case CAUTIOUS, HEALTH_FIRST, NIGHT_SAFE -> 1.85;
+            case BALANCED -> 1.0;
+            case ADVENTUROUS, OPPORTUNISTIC -> 0.72;
+            case FOOD_CONSERVING -> 1.12;
+            case TOOL_CONSERVING -> 1.25;
+        };
+        double routeScale = switch (route) {
+            case SAFE_GROUND -> 1.35;
+            case FASTEST_PATH -> 0.68;
+            case HIGH_GROUND -> 1.08;
+            case RESOURCE_EDGES, CAVE_SYSTEMS -> 0.92;
+            case WIDE_SCOUT, UNSEEN_TERRITORY, KNOWN_CORRIDOR -> 1.0;
+        };
+        return riskScale * routeScale;
+    }
+
+    private static double directionBiasForTest(BehaviorVariantEngine.RouteStyle route) {
+        return switch (route) {
+            case FASTEST_PATH, KNOWN_CORRIDOR -> 0.35;
+            case WIDE_SCOUT, UNSEEN_TERRITORY -> 0.75;
+            case HIGH_GROUND, RESOURCE_EDGES, CAVE_SYSTEMS -> 1.10;
+            case SAFE_GROUND -> 1.0;
         };
     }
 
