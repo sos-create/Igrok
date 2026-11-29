@@ -168,12 +168,25 @@ final class AgentBrain {
                 && ticksSinceProgress >= 0 && ticksSinceProgress < 160;
     }
 
+    static GoalPlanner.Goal gateNeuralMiningAfterFailure(GoalPlanner.Goal suggested,
+                                                               boolean manualOrderActive,
+                                                               boolean resourceSearchReady) {
+        if (suggested == GoalPlanner.Goal.MINE && !manualOrderActive && !resourceSearchReady) {
+            return GoalPlanner.Goal.EXPLORE;
+        }
+        return suggested;
+    }
+
     static boolean autonomyArbitrationSelfTest() {
         return arbitrateNeuralGoal(GoalPlanner.Goal.MINE, GoalPlanner.Goal.IDLE) == GoalPlanner.Goal.MINE
                 && arbitrateNeuralGoal(GoalPlanner.Goal.MINE, GoalPlanner.Goal.EXPLORE) == GoalPlanner.Goal.EXPLORE
                 && arbitrateNeuralGoal(GoalPlanner.Goal.EXPLORE, GoalPlanner.Goal.IDLE) == GoalPlanner.Goal.EXPLORE
                 && arbitrateNeuralGoal(GoalPlanner.Goal.IDLE, GoalPlanner.Goal.EXPLORE) == GoalPlanner.Goal.EXPLORE
                 && arbitrateNeuralGoal(GoalPlanner.Goal.IDLE, GoalPlanner.Goal.IDLE) == GoalPlanner.Goal.IDLE
+                && gateNeuralMiningAfterFailure(GoalPlanner.Goal.MINE, false, false) == GoalPlanner.Goal.EXPLORE
+                && gateNeuralMiningAfterFailure(GoalPlanner.Goal.MINE, false, true) == GoalPlanner.Goal.MINE
+                && gateNeuralMiningAfterFailure(GoalPlanner.Goal.MINE, true, false) == GoalPlanner.Goal.MINE
+                && gateNeuralMiningAfterFailure(GoalPlanner.Goal.EXPLORE, false, false) == GoalPlanner.Goal.EXPLORE
                 && !hasVerifiedMiningProgress(true, false, false, 0)
                 && !hasVerifiedMiningProgress(true, false, false, 80)
                 && !hasVerifiedMiningProgress(true, true, false, 160)
@@ -1577,6 +1590,18 @@ final class AgentBrain {
                 && chosen != GoalPlanner.Goal.FLEE && chosen != GoalPlanner.Goal.DEFEND) {
             GoalPlanner.Goal neuralGoal = parseNeuralGoal(activeNeuralDecision.goal());
             if (neuralGoal != null) {
+                boolean resourceSearchReady = neuralGoal != GoalPlanner.Goal.MINE
+                        || survival.isMiningSearchReady(activeNeuralDecision.resource(), tickCounter);
+                GoalPlanner.Goal guardedNeuralGoal = gateNeuralMiningAfterFailure(
+                        neuralGoal, manualOrderActive, resourceSearchReady);
+                if (guardedNeuralGoal != neuralGoal) {
+                    activeNeuralDecision = new LocalMinecraftMind.GameDecision(
+                            guardedNeuralGoal.name(), activeNeuralDecision.resource());
+                    neuralGoal = guardedNeuralGoal;
+                    decisionReason = "Недавний поиск этого ресурса не дал результата: сначала меняю район, а не повторяю ту же добычу.";
+                    decisionConfidence = 0.88;
+                    plugin.getLogger().fine("[IgrokAI] GAME_DECISION_REJECTED suggested=MINE reason=resource-search-cooldown action=EXPLORE");
+                }
                 boolean urgentFood = bot.getFoodLevel() <= 8 && !survival.hasFood(bot);
                 boolean currentTaskIsMakingProgress =
                         // A request flag is not proof of progress. A mine with no
@@ -1959,8 +1984,14 @@ final class AgentBrain {
                 goal = GoalPlanner.Goal.EXPLORE;
                 explorationRequested = true;
                 exploreTarget = null;
+                // Do not inherit a previous exploration delay after an empty resource scan.
+                // The next brain tick must immediately select a fresh safe waypoint.
+                nextExploreSearchTick = tickCounter;
+                navigator.stop();
+                state = "Ресурс рядом не найден; ухожу исследовать новый участок";
+                decisionReason = "Пустой поиск завершён. Отхожу в другой район и не повторяю добычу до окончания паузы.";
             }
-            state = "Ищу ресурсы";
+            if (goal != GoalPlanner.Goal.EXPLORE) state = "Ищу ресурсы";
             return;
         }
 
