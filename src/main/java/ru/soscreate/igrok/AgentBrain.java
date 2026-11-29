@@ -310,6 +310,8 @@ final class AgentBrain {
                 goal.name() + "; " + state + ". " + decisionReason
                         + "; добыто в текущей задаче: " + minedThisTask
                         + "; цель добычи: " + miningMode, 420);
+        appendMindContext(context, "ТАКТИЧЕСКАЯ СТРАТЕГИЯ ИЗ 512 ВАРИАНТОВ: ",
+                behaviorSummary(), 220);
         appendMindContext(context, "МОЙ ХАРАКТЕР: ", personalityDescription(), 180);
         appendMindContext(context, "НАВЫКИ И РЕЦЕПТНЫЙ ОПЫТ: ", skillSummary(), 360);
         appendMindContext(context, "МОЙ ЧЕРТЁЖ И НЕДОСТАЮЩИЕ МАТЕРИАЛЫ: ",
