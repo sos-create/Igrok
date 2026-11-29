@@ -113,16 +113,21 @@ final class BehaviorVariantEngine {
             double routeFit = routeFit(candidate, context, currentGoal);
             double riskFit = riskFit(candidate, context);
             double learned = sigmoid(dot(weights[candidate.id()], context) + bias[candidate.id()]);
-            double learnedAdjustment = (learned - 0.5) * 0.12;
-            double exploration = Math.min(0.025,
-                    Math.sqrt(Math.log(totalTrials + 2.0) / (trials[candidate.id()] + 1.0)) * 0.008);
+            // Learned outcomes matter only after this exact tactic has been tried;
+            // a never-tested variant must not beat a proven safe one by random bias.
+            double learnedMaturity = Math.min(1.0, Math.sqrt(trials[candidate.id()] / 8.0));
+            double learnedAdjustment = (learned - 0.5) * 0.18 * learnedMaturity;
+            double exploration = Math.min(0.04,
+                    Math.sqrt(Math.log(totalTrials + 2.0) / (trials[candidate.id()] + 1.0)) * 0.012);
+            double synergy = synergyFit(candidate);
             double inertia = candidate.goal() == currentGoal ? 0.035 : 0.0;
             if (candidate.id() == lastSelectedId) inertia += 0.018;
 
-            // Goal scores dominate. Route/risk styles refine the choice but cannot
-            // outvote a large survival-priority difference.
-            double score = base * 0.84 + routeFit * 0.075 + riskFit * 0.085
-                    + learnedAdjustment + exploration + inertia;
+            // The strategic goal remains dominant. A context-specific compatibility
+            // score prevents absurd combinations such as night-safe mining routes
+            // being preferred for fleeing, while learned outcomes refine close calls.
+            double score = base * 0.72 + routeFit * 0.09 + riskFit * 0.09
+                    + synergy * 0.10 + learnedAdjustment + exploration + inertia;
             if (score > bestScore) {
                 secondScore = bestScore;
                 bestScore = score;
@@ -150,6 +155,99 @@ final class BehaviorVariantEngine {
         double[] scores = new double[GoalPlanner.Goal.values().length];
         scores[goal.ordinal()] = 1.0;
         return select(scores, sensory, currentGoal);
+    }
+
+    /**
+     * Compatibility between the selected goal and the actual way of carrying it
+     * out. This is intentionally separate from route/risk scoring so the policy
+     * compares complete tactics, not just three unrelated labels.
+     */
+    private double synergyFit(Variant variant) {
+        double route = switch (variant.goal()) {
+            case FLEE -> switch (variant.routeStyle()) {
+                case SAFE_GROUND, KNOWN_CORRIDOR, HIGH_GROUND -> 1.0;
+                case FASTEST_PATH -> 0.78;
+                default -> 0.30;
+            };
+            case DEFEND -> switch (variant.routeStyle()) {
+                case FASTEST_PATH, SAFE_GROUND, RESOURCE_EDGES -> 0.90;
+                case KNOWN_CORRIDOR -> 0.82;
+                default -> 0.42;
+            };
+            case MINE -> switch (variant.routeStyle()) {
+                case CAVE_SYSTEMS, RESOURCE_EDGES -> 1.0;
+                case KNOWN_CORRIDOR, SAFE_GROUND -> 0.76;
+                default -> 0.48;
+            };
+            case HUNT -> switch (variant.routeStyle()) {
+                case FASTEST_PATH, WIDE_SCOUT, RESOURCE_EDGES -> 1.0;
+                case HIGH_GROUND -> 0.82;
+                default -> 0.46;
+            };
+            case SLEEP -> switch (variant.routeStyle()) {
+                case KNOWN_CORRIDOR, SAFE_GROUND -> 1.0;
+                case HIGH_GROUND -> 0.72;
+                default -> 0.36;
+            };
+            case EXPLORE -> switch (variant.routeStyle()) {
+                case WIDE_SCOUT, UNSEEN_TERRITORY, HIGH_GROUND -> 1.0;
+                case RESOURCE_EDGES, CAVE_SYSTEMS -> 0.78;
+                default -> 0.48;
+            };
+            case FOLLOW -> switch (variant.routeStyle()) {
+                case FASTEST_PATH, KNOWN_CORRIDOR -> 1.0;
+                case SAFE_GROUND, HIGH_GROUND -> 0.78;
+                default -> 0.44;
+            };
+            case IDLE -> switch (variant.routeStyle()) {
+                case SAFE_GROUND, KNOWN_CORRIDOR -> 1.0;
+                case HIGH_GROUND -> 0.76;
+                default -> 0.50;
+            };
+        };
+        double risk = switch (variant.goal()) {
+            case FLEE -> switch (variant.riskStyle()) {
+                case HEALTH_FIRST, CAUTIOUS, NIGHT_SAFE -> 1.0;
+                case BALANCED -> 0.65;
+                default -> 0.28;
+            };
+            case DEFEND -> switch (variant.riskStyle()) {
+                case HEALTH_FIRST, CAUTIOUS, BALANCED -> 0.92;
+                case OPPORTUNISTIC -> 0.76;
+                default -> 0.42;
+            };
+            case MINE -> switch (variant.riskStyle()) {
+                case TOOL_CONSERVING, CAUTIOUS, FOOD_CONSERVING -> 1.0;
+                case BALANCED, NIGHT_SAFE -> 0.78;
+                default -> 0.48;
+            };
+            case HUNT -> switch (variant.riskStyle()) {
+                case OPPORTUNISTIC, BALANCED, CAUTIOUS -> 1.0;
+                case HEALTH_FIRST -> 0.82;
+                default -> 0.50;
+            };
+            case SLEEP -> switch (variant.riskStyle()) {
+                case NIGHT_SAFE, HEALTH_FIRST, CAUTIOUS -> 1.0;
+                case BALANCED -> 0.72;
+                default -> 0.38;
+            };
+            case EXPLORE -> switch (variant.riskStyle()) {
+                case BALANCED, CAUTIOUS, OPPORTUNISTIC -> 1.0;
+                case NIGHT_SAFE, HEALTH_FIRST -> 0.80;
+                default -> 0.54;
+            };
+            case FOLLOW -> switch (variant.riskStyle()) {
+                case BALANCED, CAUTIOUS, HEALTH_FIRST -> 1.0;
+                case FOOD_CONSERVING -> 0.78;
+                default -> 0.54;
+            };
+            case IDLE -> switch (variant.riskStyle()) {
+                case BALANCED, FOOD_CONSERVING, NIGHT_SAFE -> 1.0;
+                case CAUTIOUS -> 0.84;
+                default -> 0.52;
+            };
+        };
+        return route * 0.58 + risk * 0.42;
     }
 
     private double routeFit(Variant variant, float[] x, GoalPlanner.Goal currentGoal) {
@@ -233,7 +331,7 @@ final class BehaviorVariantEngine {
         int id = lastSelectedId;
         double prediction = sigmoid(dot(weights[id], lastSelectedContext) + bias[id]);
         double direction = advantage >= 0.0 ? 1.0 - prediction : -prediction;
-        double learningRate = 0.075 / Math.sqrt(1.0 + trials[id] / 24.0);
+        double learningRate = 0.09 / Math.sqrt(1.0 + trials[id] / 16.0);
         double gradient = direction * clamp(Math.abs(advantage), 0.0, 1.0);
         bias[id] = (float) clamp(bias[id] + learningRate * gradient, -3.0, 3.0);
         for (int i = 0; i < CONTEXT_FEATURES; i++) {
