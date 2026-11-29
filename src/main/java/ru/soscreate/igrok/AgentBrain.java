@@ -1571,7 +1571,7 @@ final class AgentBrain {
                 // The later arbitration guard is intentionally too late to restore
                 // those flags once the old task has been released.
                 if (chosen == GoalPlanner.Goal.IDLE && goal == GoalPlanner.Goal.MINE
-                        && hasVerifiedMiningProgress(miningRequested, miningTarget != null,
+                        && hasVerifiedMiningProgress(miningRequested, miningTarget != null || prospectingActive,
                                 minedThisTask != lastTaskMinedCount || miningTicks > lastTaskMiningTicks,
                                 tickCounter - lastTaskProgressTick)) {
                     chosen = GoalPlanner.Goal.MINE;
@@ -1624,7 +1624,7 @@ final class AgentBrain {
         // the arbitration baseline, so neither policy can turn an active task into
         // IDLE while its executor is still working.
         boolean verifiedMiningTask = goal == GoalPlanner.Goal.MINE && hasVerifiedMiningProgress(
-                miningRequested, miningTarget != null,
+                miningRequested, miningTarget != null || prospectingActive,
                 minedThisTask != lastTaskMinedCount || miningTicks > lastTaskMiningTicks,
                 tickCounter - lastTaskProgressTick);
         boolean verifiedHuntTask = goal == GoalPlanner.Goal.HUNT && foodTarget != null
@@ -1694,7 +1694,7 @@ final class AgentBrain {
                         // A request flag is not proof of progress. A mine with no
                         // selected block and no recent break progress must yield.
                         (goal == GoalPlanner.Goal.MINE && hasVerifiedMiningProgress(
-                                miningRequested, miningTarget != null,
+                                miningRequested, miningTarget != null || prospectingActive,
                                 minedThisTask != lastTaskMinedCount || miningTicks > lastTaskMiningTicks,
                                 tickCounter - lastTaskProgressTick))
                         || (goal == GoalPlanner.Goal.EXPLORE && exploreTarget != null
