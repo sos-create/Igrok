@@ -86,7 +86,7 @@ final class AgentBrain {
     private final WeatherShelterRoutine weatherShelter;
     private volatile boolean manualOrderActive;
     /** Explicit player pause: keep position while the owner transfers items. */
-    private boolean pausedByPlayer;
+    private volatile boolean pausedByPlayer;
     private org.bukkit.entity.Animals foodTarget;
     private int nextHuntAttackTick;
     private boolean rewardedSleepSession;
@@ -1857,7 +1857,10 @@ final class AgentBrain {
             }
             if (tickCounter % 100 == 0) {
                 survival.deferMining(miningMode, tickCounter);
-                if (miningMode.equals("wood")) survival.finishRequestedWood();
+                if (miningMode.equals("wood")) {
+                    plugin.getLogger().info("[IgrokAI] WOOD_SEARCH_EMPTY no_breakable_tree_in_loaded_search=true");
+                    survival.finishRequestedWood();
+                }
                 miningRequested = false;
                 manualOrderActive = false;
                 minedThisTask = 0;
@@ -1956,12 +1959,13 @@ final class AgentBrain {
                 nextSearchTick = tickCounter + 20;
                 state = "Проход закрыт защитой; проверяю другое направление";
             } else {
+                // A protected tree must not abort the whole gathering order.
+                // Remember this exact block and continue searching other loaded trees.
+                failedMiningTarget = miningTarget.getLocation().clone();
+                failedMiningTargetUntilTick = tickCounter + 20 * 60;
                 miningScanReset();
-                if (miningMode.equals("wood")) survival.finishRequestedWood();
-                miningRequested = false;
-                manualOrderActive = false;
-                goal = GoalPlanner.Goal.IDLE;
-                nextSearchTick = tickCounter + 100;
+                nextSearchTick = tickCounter + 20;
+                state = "Дерево защищено; ищу другое место для добычи";
             }
         }
     }
@@ -2242,7 +2246,9 @@ final class AgentBrain {
                 plugin.getConfig().getInt("brain.mining.search-radius", 10)
                         + Math.min(2, miningSkill / 4)));
         int radius = miningMode.equals("coal") || miningMode.equals("iron") || miningMode.equals("redstone")
-                ? Math.min(20, configuredRadius + 8 + awarenessSkill / 3) : configuredRadius;
+                ? Math.min(20, configuredRadius + 8 + awarenessSkill / 3)
+                : miningMode.equals("wood") && manualOrderActive
+                    ? Math.min(20, configuredRadius + 8) : configuredRadius;
         int minimumToolTier = miningMode.equals("redstone") ? 4 : miningMode.equals("iron") ? 3 : 1;
         if (!miningMode.equals("wood") && survivalToolTier(bot, "PICKAXE") < minimumToolTier) return;
         miningSearchWorld = world;
@@ -2250,7 +2256,8 @@ final class AgentBrain {
         miningSearchOriginY = origin.getBlockY();
         miningSearchOriginZ = origin.getBlockZ();
         miningSearchRadius = radius;
-        int verticalRange = miningMode.equals("wood") ? 8 : radius + 2;
+        int verticalRange = miningMode.equals("wood")
+                ? (manualOrderActive ? 10 : 8) : radius + 2;
         miningSearchMinY = Math.max(world.getMinHeight() + 1, miningSearchOriginY - verticalRange);
         miningSearchMaxY = Math.min(world.getMaxHeight() - 2, miningSearchOriginY + verticalRange);
         miningSearchX = miningSearchOriginX - radius;
