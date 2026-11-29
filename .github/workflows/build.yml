@@ -97,7 +97,7 @@ jobs:
           EOF
           cd runtime
           set +e
-          timeout --signal=TERM --kill-after=15s 180s java -Digrok.test.respawn=true -Digrok.test.mining=true -Xms512M -Xmx2G -jar paper.jar --nogui > server.log 2>&1
+          timeout --signal=TERM --kill-after=15s 180s java -Digrok.test.respawn=true -Digrok.test.mining=true -Digrok.test.exploration=true -Xms512M -Xmx2G -jar paper.jar --nogui > server.log 2>&1
           result=$?
           set -e
           cat server.log
@@ -125,6 +125,11 @@ jobs:
           grep -Fq "[IgrokAI] GAME_DECISION_SELECTED" server.log
           grep -Fq "[IgrokAI] RESPAWN_SMOKE_TEST_OK" server.log
           grep -Fq "[IgrokAI] MINING_SMOKE_TEST_OK" server.log
+          grep -Fq "[IgrokAI] EXPLORATION_SMOKE_TEST_OK" server.log
+          if grep -Fq "[IgrokAI] EXPLORATION_SMOKE_TEST_FAILED" server.log; then
+            echo "Igrok did not move after an empty wood search."
+            exit 1
+          fi
           if grep -E "\\[IgrokAI\\] (RESPAWN|MINING)_SMOKE_TEST_FAILED" server.log; then
             echo "Igrok failed its respawn or real mining movement smoke test."
             exit 1
@@ -252,7 +257,7 @@ jobs:
           $runtime = Join-Path $PWD "runtime"
           $log = Join-Path $runtime "server-windows.log"
           $err = Join-Path $runtime "server-windows.err"
-          $process = Start-Process -FilePath "java" -ArgumentList @("-Digrok.test.respawn=true", "-Digrok.test.mining=true", "-Xms512M", "-Xmx2G", "-jar", "paper.jar", "--nogui") -WorkingDirectory $runtime -RedirectStandardOutput $log -RedirectStandardError $err -PassThru
+          $process = Start-Process -FilePath "java" -ArgumentList @("-Digrok.test.respawn=true", "-Digrok.test.mining=true", "-Digrok.test.exploration=true", "-Xms512M", "-Xmx2G", "-jar", "paper.jar", "--nogui") -WorkingDirectory $runtime -RedirectStandardOutput $log -RedirectStandardError $err -PassThru
           $deadline = (Get-Date).AddSeconds(240)
           $spawned = $false
           $aiReady = $false
@@ -270,6 +275,7 @@ jobs:
           $surfaceReady = $false
           $respawnReady = $false
           $miningReady = $false
+          $explorationReady = $false
           while ((Get-Date) -lt $deadline -and -not $process.HasExited) {
             Start-Sleep -Seconds 1
             $process.Refresh()
@@ -295,8 +301,10 @@ jobs:
               }
               if ($current -match "RESPAWN_SMOKE_TEST_OK") { $respawnReady = $true }
               if ($current -match "MINING_SMOKE_TEST_OK") { $miningReady = $true }
+              if ($current -match "EXPLORATION_SMOKE_TEST_OK") { $explorationReady = $true }
+              if ($current -match "EXPLORATION_SMOKE_TEST_FAILED") { throw "Igrok did not move after an empty wood search." }
               if ($current -match "MINING_SMOKE_TEST_FAILED") { throw "Igrok did not physically mine and move into the tunnel." }
-              if ($spawned -and $aiReady -and $policyReady -and $autonomyReady -and $cooldownReady -and $queueReady -and $decisionReady -and $learningReady -and $behaviorReady -and $routeRiskReady -and $spawnPolicyReady -and $minecraftPolicyReady -and $orderParserReady -and $surfaceReady -and $respawnReady -and $miningReady) { break }
+              if ($spawned -and $aiReady -and $policyReady -and $autonomyReady -and $cooldownReady -and $queueReady -and $decisionReady -and $learningReady -and $behaviorReady -and $routeRiskReady -and $spawnPolicyReady -and $minecraftPolicyReady -and $orderParserReady -and $surfaceReady -and $respawnReady -and $miningReady -and $explorationReady) { break }
             }
           }
           $process.Refresh()
@@ -313,7 +321,7 @@ jobs:
             Write-Host $output
             throw "Paper failed to create a replacement NPC after death."
           }
-          if (-not $spawned -or -not $aiReady -or -not $policyReady -or -not $autonomyReady -or -not $cooldownReady -or -not $queueReady -or -not $decisionReady -or -not $learningReady -or -not $behaviorReady -or -not $routeRiskReady -or -not $minecraftPolicyReady -or -not $orderParserReady -or -not $surfaceReady -or -not $respawnReady -or -not $miningReady) {
+          if (-not $spawned -or -not $aiReady -or -not $policyReady -or -not $autonomyReady -or -not $cooldownReady -or -not $queueReady -or -not $decisionReady -or -not $learningReady -or -not $behaviorReady -or -not $routeRiskReady -or -not $minecraftPolicyReady -or -not $orderParserReady -or -not $surfaceReady -or -not $respawnReady -or -not $miningReady -or -not $explorationReady) {
             Write-Host $output
             if (Test-Path $err) { Get-Content $err }
             throw "Paper spawn, safe world-spawn surface, embedded AI self-test, or neural gameplay decision did not finish within 240 seconds."
