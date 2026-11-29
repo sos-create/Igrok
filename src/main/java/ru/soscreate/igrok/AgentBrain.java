@@ -595,6 +595,21 @@ final class AgentBrain {
         if (goal != GoalPlanner.Goal.MINE && goal != GoalPlanner.Goal.EXPLORE
                 && goal != GoalPlanner.Goal.FOLLOW
                 && !(goal == GoalPlanner.Goal.IDLE && idleWanderTarget != null)) return;
+
+        // Incremental resource scans are deliberately spread across ticks. They may
+        // take longer than the movement-stall threshold, so keep their watchdog alive
+        // until the bounded scan completes or yields a real target.
+        if (goal == GoalPlanner.Goal.MINE && miningRequested
+                && miningTarget == null && miningSearchPending) {
+            if (tickCounter - lastTaskProgressTick >= 100) {
+                lastTaskPosition = bot.getLocation().clone();
+                lastTaskProgressTick = tickCounter;
+                lastTaskMinedCount = minedThisTask;
+                lastTaskMiningTicks = miningTicks;
+                taskRecoveryAttempts = 0;
+            }
+            return;
+        }
         if (tickCounter - lastTaskProgressTick < 100) return;
 
         boolean minedSomething = goal == GoalPlanner.Goal.MINE
@@ -1855,7 +1870,7 @@ final class AgentBrain {
                 decisionReason = "Ограничил проходы, чтобы не копать бесконечно в одном направлении.";
                 return;
             }
-            if (tickCounter % 100 == 0) {
+            if (manualOrderActive || tickCounter % 100 == 0) {
                 survival.deferMining(miningMode, tickCounter);
                 if (miningMode.equals("wood")) {
                     plugin.getLogger().info("[IgrokAI] WOOD_SEARCH_EMPTY no_breakable_tree_in_loaded_search=true");
