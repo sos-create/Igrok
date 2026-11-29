@@ -444,8 +444,25 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
                 getLogger().severe("[IgrokAI] RESPAWN_SMOKE_TEST_FAILED: original player vanished before test damage.");
                 return;
             }
+            org.bukkit.craftbukkit.entity.CraftPlayer craftTarget =
+                    (org.bukkit.craftbukkit.entity.CraftPlayer) target;
+            IgrokServerPlayer handle = (IgrokServerPlayer) craftTarget.getHandle();
+            handle.setInvulnerable(false);
+            handle.setNoDamageTicks(0);
+            handle.setLastDamage(0.0F);
+            handle.setHealth(handle.getMaxHealth());
+            boolean damageAccepted = handle.hurtServer(
+                    ((org.bukkit.craftbukkit.CraftWorld) target.getWorld()).getHandle(),
+                    ((org.bukkit.craftbukkit.CraftWorld) target.getWorld()).getHandle().damageSources().outOfWorld(),
+                    1000.0F);
+            getLogger().warning("[IgrokAI] RESPAWN_SMOKE_TEST_DAMAGE entity=" + originalEntityId
+                    + " accepted=" + damageAccepted + " health=" + handle.getHealth()
+                    + " dead=" + handle.isDead() + " removed=" + handle.isRemoved());
+            if (!damageAccepted || (!handle.isDead() && handle.getHealth() > 0.0)) {
+                getLogger().severe("[IgrokAI] RESPAWN_SMOKE_TEST_FAILED: Paper did not apply lethal server-side damage.");
+                return;
+            }
             getLogger().warning("[IgrokAI] RESPAWN_SMOKE_TEST_KILLING entity=" + originalEntityId);
-            target.damage(target.getHealth() + 100.0);
 
             final int[] waitedTicks = {0};
             respawnSmokeTestTask = Bukkit.getScheduler().runTaskTimer(this, () -> {
