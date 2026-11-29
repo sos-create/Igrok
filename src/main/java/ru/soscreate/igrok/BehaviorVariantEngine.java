@@ -157,24 +157,6 @@ final class BehaviorVariantEngine {
 
     Selection selectForGoal(GoalPlanner.Goal goal, double[] sensory, GoalPlanner.Goal currentGoal) {
         if (goal == null) goal = GoalPlanner.Goal.IDLE;
-        // Verify that the tactical encoder does not confuse backpack occupancy
-        // with a weapon or tool. A full inventory alone is not combat equipment.
-        double[] mappingProbe = new double[MiniBrainNetwork.INPUTS];
-        mappingProbe[78] = 0.98; // almost full inventory
-        mappingProbe[80] = 0.0;  // no sword
-        mappingProbe[82] = 0.0;  // no pickaxe
-        mappingProbe[224] = 0.0; // no pickaxe tier
-        float[] mapped = context(mappingProbe);
-        if (Math.abs(mapped[11] - 0.98f) > 0.001f
-                || mapped[13] != 0.0f || mapped[14] != 0.0f
-                || mapped[21] != 0.0f) return false;
-        Variant aggressiveMine = engine.variants[index(GoalPlanner.Goal.MINE,
-                RouteStyle.FASTEST_PATH, RiskStyle.ADVENTUROUS)];
-        double noWeaponRisk = engine.riskFit(aggressiveMine, mapped);
-        mappingProbe[80] = 1.0; // now actually holds a sword
-        double armedRisk = engine.riskFit(aggressiveMine, context(mappingProbe));
-        if (armedRisk <= noWeaponRisk) return false;
-
         double[] scores = new double[GoalPlanner.Goal.values().length];
         scores[goal.ordinal()] = 1.0;
         return select(scores, sensory, currentGoal);
@@ -488,7 +470,49 @@ final class BehaviorVariantEngine {
                 return false;
             }
         }
-        if (unique.size() != 512) return false;
+        if (unique.size() != 512 || SOURCE_FEATURES.length != CONTEXT_FEATURES) return false;
+        for (int sourceFeature : SOURCE_FEATURES) {
+            if (sourceFeature < 0 || sourceFeature >= MiniBrainNetwork.INPUTS) return false;
+        }
+
+        // A nearly full backpack must not be mistaken for a sword or pickaxe.
+        double[] mappingProbe = new double[MiniBrainNetwork.INPUTS];
+        mappingProbe[78] = 0.98;
+        mappingProbe[80] = 0.0;
+        mappingProbe[82] = 0.0;
+        mappingProbe[224] = 0.0;
+        float[] mapped = context(mappingProbe);
+        if (Math.abs(mapped[11] - 0.98f) > 0.001f
+                || mapped[13] != 0.0f || mapped[14] != 0.0f || mapped[21] != 0.0f) return false;
+        Variant combatProbe = engine.variants[index(GoalPlanner.Goal.MINE,
+                RouteStyle.FASTEST_PATH, RiskStyle.ADVENTUROUS)];
+        double noWeaponRisk = engine.riskFit(combatProbe, mapped);
+        mappingProbe[80] = 1.0;
+        double armedRisk = engine.riskFit(combatProbe, context(mappingProbe));
+        if (armedRisk <= noWeaponRisk) return false;
+
+        // Stress situations prove that the policy reacts to the right facts:
+        // danger/low health should select safe retreat; missing mining gear should
+        // favor a tool-conserving mining plan rather than reckless exploration.
+        double[] fleeFacts = new double[MiniBrainNetwork.INPUTS];
+        fleeFacts[0] = 0.20; fleeFacts[2] = 0.90; fleeFacts[64] = 0.75;
+        fleeFacts[66] = 1.0; fleeFacts[71] = 0.0; fleeFacts[79] = 1.0;
+        fleeFacts[96] = 0.0; fleeFacts[252] = 0.2; fleeFacts[254] = 0.4;
+        BehaviorVariantEngine.Selection flee = engine.selectForGoal(
+                GoalPlanner.Goal.FLEE, fleeFacts, GoalPlanner.Goal.IDLE);
+        if (flee == null || flee.variant().routeStyle() != RouteStyle.SAFE_GROUND
+                || flee.variant().riskStyle() != RiskStyle.HEALTH_FIRST) return false;
+
+        double[] mineFacts = new double[MiniBrainNetwork.INPUTS];
+        mineFacts[0] = 0.95; mineFacts[64] = 0.90; mineFacts[66] = 1.0;
+        mineFacts[69] = 1.0; mineFacts[79] = 1.0; mineFacts[87] = 1.0;
+        mineFacts[252] = 0.2; // dim cave, but no hazard
+        BehaviorVariantEngine.Selection mine = engine.selectForGoal(
+                GoalPlanner.Goal.MINE, mineFacts, GoalPlanner.Goal.IDLE);
+        if (mine == null
+                || (mine.variant().routeStyle() != RouteStyle.CAVE_SYSTEMS
+                    && mine.variant().routeStyle() != RouteStyle.RESOURCE_EDGES)
+                || mine.variant().riskStyle() != RiskStyle.TOOL_CONSERVING) return false;
 
         // Complete tactics must make sense for the goal they serve:
         // fleeing prefers safe/health-first combinations; mining prefers cave
