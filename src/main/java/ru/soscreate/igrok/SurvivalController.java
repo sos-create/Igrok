@@ -52,6 +52,8 @@ final class SurvivalController {
     private final AutonomousPlanner autonomousPlanner = new AutonomousPlanner();
     private final RecipeKnowledge recipeKnowledge = new RecipeKnowledge();
     private int nextRecipeRefreshTick;
+    private boolean requestedPlankCrafting;
+    private boolean requestedWoodCollectionFinished;
     private int nextRedstoneGoalTick;
     private int nextCraftTick;
     private int nextBedScanTick;
@@ -107,6 +109,20 @@ final class SurvivalController {
 
     void setLearnedFoodCaution(boolean enabled) {
         learnedFoodCaution = enabled;
+    }
+
+    void beginRequestedPlanks() {
+        requestedPlankCrafting = true;
+        requestedWoodCollectionFinished = false;
+    }
+
+    void finishRequestedWood() {
+        requestedWoodCollectionFinished = true;
+    }
+
+    void cancelRequestedPlanks() {
+        requestedPlankCrafting = false;
+        requestedWoodCollectionFinished = false;
     }
 
     String recipeKnowledgeSummary() {
@@ -633,6 +649,21 @@ final class SurvivalController {
 
         HouseBuilder builder = plugin.houseBuilder();
         if (builder.isBuilding()) return;
+
+        // An explicit owner request "wood, then planks" takes precedence over
+        // generic blueprint crafting. Craft via the real Paper recipe registry.
+        if (requestedPlankCrafting) {
+            int planksBefore = countBySuffix(bot, "_PLANKS");
+            if (craftAnyPlanksFromLogs(bot)) {
+                int crafted = Math.max(0, countBySuffix(bot, "_PLANKS") - planksBefore);
+                plugin.getLogger().info("[IgrokAI] WOOD_PLANKS_CRAFTED gained=" + crafted);
+                return;
+            }
+            if (!requestedWoodCollectionFinished) return;
+            requestedPlankCrafting = false;
+            requestedWoodCollectionFinished = false;
+        }
+
         String nextProject = builder.hasCompleted() ? builder.nextProjectType() : "shelter";
         if (!builder.isBuilding()) {
             if (!builder.hasCompleted()) {
