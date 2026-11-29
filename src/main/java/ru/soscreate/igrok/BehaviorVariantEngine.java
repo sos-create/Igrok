@@ -264,29 +264,39 @@ final class BehaviorVariantEngine {
         double night = x[9];
         double hasFood = x[12];
         double light = x[18];
+        double forestBiome = x[42];
+        double plainsBiome = x[43];
+        double oceanBiome = x[41];
+        double taigaBiome = x[45];
+        double mountainBiome = x[46];
+        double nether = x[34];
+        double nearbyAnimals = x[47];
         boolean mining = variant.goal() == GoalPlanner.Goal.MINE;
         boolean exploring = variant.goal() == GoalPlanner.Goal.EXPLORE;
 
         return switch (variant.routeStyle()) {
             case FASTEST_PATH -> 0.48 + (variant.goal() == GoalPlanner.Goal.FOLLOW ? 0.28 : 0.0)
                     + (variant.goal() == GoalPlanner.Goal.FLEE ? 0.18 : 0.0)
+                    + (variant.goal() == GoalPlanner.Goal.HUNT ? nearbyAnimals * 0.10 : 0.0)
                     + (currentGoal == variant.goal() ? 0.06 : 0.0);
             case SAFE_GROUND -> clamp(0.22 + (1.0 - health) * 0.26 + danger * 0.24
                     + inWater * 0.10 + night * 0.06 + x[38] * 0.08
                     + x[39] * 0.12, 0.0, 1.0);
-            case WIDE_SCOUT -> clamp(0.18 + curiosity * 0.34 + (exploring ? 0.20 : 0.0)
+            case WIDE_SCOUT -> clamp(0.16 + curiosity * 0.32 + (exploring ? 0.20 : 0.0)
                     + (1.0 - danger) * 0.10 + health * 0.08 + food * 0.05
-                    + (1.0 - x[11]) * 0.05, 0.0, 1.0);
-            case CAVE_SYSTEMS -> clamp(0.20 + (mining ? 0.38 : 0.0)
-                    + (exploring ? 0.16 : 0.0) + (1.0 - light) * 0.10
-                    + x[21] * 0.06 + x[27] * 0.04 - x[35] * 0.24
-                    - x[37] * 0.22, 0.0, 1.0);
-            case RESOURCE_EDGES -> clamp(0.22 + (mining ? 0.32 : 0.0)
-                    + (exploring ? 0.24 : 0.0) + hasFood * 0.05
+                    + (1.0 - x[11]) * 0.05
+                    + (forestBiome + plainsBiome + taigaBiome) * 0.02, 0.0, 1.0);
+            case CAVE_SYSTEMS -> clamp(0.18 + (mining ? 0.36 : 0.0)
+                    + (exploring ? 0.14 : 0.0) + (1.0 - light) * 0.10
+                    + x[21] * 0.06 + x[27] * 0.04 + mountainBiome * 0.08
+                    + nether * 0.03 - x[35] * 0.24 - x[37] * 0.22, 0.0, 1.0);
+            case RESOURCE_EDGES -> clamp(0.20 + (mining ? 0.30 : 0.0)
+                    + (exploring ? 0.22 : 0.0) + hasFood * 0.05
                     + (1.0 - x[11]) * 0.08 + x[24] * 0.06
-                    + x[21] * 0.04, 0.0, 1.0);
-            case HIGH_GROUND -> clamp(0.32 + (exploring ? 0.34 : 0.0)
-                    + (1.0 - danger) * 0.14 + (1.0 - inWater) * 0.20, 0.0, 1.0);
+                    + x[21] * 0.04 + oceanBiome * 0.06, 0.0, 1.0);
+            case HIGH_GROUND -> clamp(0.30 + (exploring ? 0.32 : 0.0)
+                    + (1.0 - danger) * 0.14 + (1.0 - inWater) * 0.18
+                    + mountainBiome * 0.10, 0.0, 1.0);
             case KNOWN_CORRIDOR -> clamp(0.36 + (currentGoal == variant.goal() ? 0.28 : 0.0)
                     + (1.0 - danger) * 0.20 + health * 0.16, 0.0, 1.0);
             case UNSEEN_TERRITORY -> clamp(0.14 + curiosity * 0.38
@@ -306,7 +316,7 @@ final class BehaviorVariantEngine {
         double night = x[9];
         // Context index 11 is inventory occupancy, not a weapon flag.
         // Weapon, shield and tool facts have dedicated sensory inputs.
-        double hasWeapon = Math.max(x[13], x[31]); // sword or bow
+        double hasWeapon = Math.max(x[13], Math.min(x[31], x[32])); // sword or bow with arrows
         double hasShield = x[20];
         double hasPickaxe = x[21];
         double pickaxeTier = x[14];
@@ -353,7 +363,8 @@ final class BehaviorVariantEngine {
                     + (inNether + inEnd) * 0.07, 0.0, 1.0);
             case OPPORTUNISTIC -> clamp(0.12 + (1.0 - danger) * 0.24
                     + health * 0.16 + food * 0.10 + curiosity(x) * 0.08
-                    + nearbyAnimals * 0.12 + hasBlocks * 0.06 + hasBed * 0.03
+                    + (variant.goal() == GoalPlanner.Goal.HUNT ? nearbyAnimals * 0.14 : 0.0)
+                    + hasBlocks * 0.06 + hasBed * 0.03
                     + hasFurnace * 0.03 + hasBucket * 0.04 + hasArrows * 0.02, 0.0, 1.0);
         };
     }
@@ -449,7 +460,7 @@ final class BehaviorVariantEngine {
             for (int id = 0; id < VARIANT_COUNT; id++)
                 System.arraycopy(newWeights[id], 0, weights[id], 0, CONTEXT_FEATURES);
             totalTrials = Math.max(0, restoredTrials);
-            dirty = true; // Save migrated state in v2 on the next normal persistence cycle.
+            dirty = storedVersion < FORMAT_VERSION; // Only migrated v1 data needs rewriting.
             if (migratingLegacy) {
                 org.bukkit.Bukkit.getLogger().info("[IgrokAI] BEHAVIOR_POLICY_MIGRATED oldFeatures="
                         + storedFeatures + " newFeatures=" + CONTEXT_FEATURES
