@@ -1845,10 +1845,15 @@ final class AgentBrain {
                 return;
             }
             if (prospectingActive) {
-                // Once a tunnel has started, continue that bounded tunnel directly.
-                // Re-running the full ore scan every two ticks was needlessly expensive.
-                miningTarget = findProspectingTarget(bot);
-                miningTargetProspecting = miningTarget != null;
+                // Check newly exposed tunnel walls before breaking the next block
+                // ahead. Only genuinely visible ores are eligible; after harvesting
+                // one, the same physical tunnel route resumes.
+                miningTarget = findMiningTarget(bot);
+                miningTargetProspecting = false;
+                if (miningTarget == null) {
+                    miningTarget = findProspectingTarget(bot);
+                    miningTargetProspecting = miningTarget != null;
+                }
             } else {
                 miningTarget = findMiningTarget(bot);
                 miningTargetProspecting = false;
