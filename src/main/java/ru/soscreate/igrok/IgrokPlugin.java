@@ -127,6 +127,14 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
             throw new IllegalStateException("Igrok autonomy arbitration self-test failed");
         }
         getLogger().info("[IgrokAI] AUTONOMY_ARBITRATION_SELF_TEST_OK");
+        if (!SurvivalController.miningCooldownPersistenceSelfTest()) {
+            throw new IllegalStateException("Igrok mining cooldown persistence self-test failed");
+        }
+        getLogger().info("[IgrokAI] MINING_COOLDOWN_PERSISTENCE_SELF_TEST_OK");
+        if (!LocalMinecraftMind.inferenceQueueSelfTest()) {
+            throw new IllegalStateException("Igrok local-model queue self-test failed");
+        }
+        getLogger().info("[IgrokAI] LOCAL_MODEL_QUEUE_SELF_TEST_OK chat-priority=true workers=1");
         cognition = new CognitiveNetwork(new File(new File(getDataFolder(), "memory"), "cognition.yml"));
         if (!cognition.practicalOrderParserSelfTest()) {
             throw new IllegalStateException("Igrok practical-order parser self-test failed");
