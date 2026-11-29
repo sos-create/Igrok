@@ -64,6 +64,8 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
     private boolean respawnSmokeTestStarted;
     private BukkitTask miningSmokeTestTask;
     private boolean miningSmokeTestStarted;
+    private BukkitTask explorationSmokeTestTask;
+    private boolean explorationSmokeTestStarted;
     private BukkitTask brainTask;
     private BukkitTask memorySaveTask;
     private BukkitTask stateSaveTask;
@@ -184,6 +186,7 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         if (respawnWatchdogTask != null) respawnWatchdogTask.cancel();
         if (respawnSmokeTestTask != null) respawnSmokeTestTask.cancel();
         if (miningSmokeTestTask != null) miningSmokeTestTask.cancel();
+        if (explorationSmokeTestTask != null) explorationSmokeTestTask.cancel();
         if (chunkAreaManager != null) chunkAreaManager.stop();
         if (skinFallbackTask != null) skinFallbackTask.cancel();
         if (dialogue != null) dialogue.shutdown();
@@ -533,6 +536,7 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
                 getLogger().info("[IgrokAI] MINING_SMOKE_TEST_OK mined=" + mined
                         + " movedDistance=" + String.format(java.util.Locale.ROOT, "%.2f", Math.sqrt(moved))
                         + " state=" + brain.state());
+                startExplorationSmokeTestIfRequested(current, start);
                 return;
             }
             if (waitedTicks[0] >= 1200) {
@@ -540,6 +544,43 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
                 miningSmokeTestTask = null;
                 getLogger().severe("[IgrokAI] MINING_SMOKE_TEST_FAILED: no real tunnel progress after 60 seconds. "
                         + "mined=" + mined + " moved=" + String.format(java.util.Locale.ROOT, "%.2f", Math.sqrt(moved))
+                        + " state=" + brain.state());
+            }
+        }, 10L, 10L);
+    }
+
+    /** CI-only check: empty wood search must lead to actual exploration movement. */
+    private void startExplorationSmokeTestIfRequested(Player bot, Location origin) {
+        if (!Boolean.getBoolean("igrok.test.exploration") || explorationSmokeTestStarted) return;
+        if (brain == null || bot == null || !bot.isOnline() || origin == null
+                || origin.getWorld() != bot.getWorld()) return;
+        explorationSmokeTestStarted = true;
+        if (!bot.teleport(origin) || !brain.beginWoodRecoverySmokeTest()) {
+            getLogger().severe("[IgrokAI] EXPLORATION_SMOKE_TEST_FAILED: could not start empty-wood recovery.");
+            return;
+        }
+        Location start = bot.getLocation().clone();
+        getLogger().info("[IgrokAI] EXPLORATION_SMOKE_TEST_ARMED start="
+                + start.getBlockX() + "," + start.getBlockY() + "," + start.getBlockZ());
+        final int[] waitedTicks = {0};
+        explorationSmokeTestTask = Bukkit.getScheduler().runTaskTimer(this, () -> {
+            waitedTicks[0] += 10;
+            Player current = controller == null ? null : controller.bukkitPlayer();
+            if (current == null || !current.isOnline() || current.isDead()) return;
+            double moved = current.getLocation().distanceSquared(start);
+            if (moved >= 4.0) {
+                explorationSmokeTestTask.cancel();
+                explorationSmokeTestTask = null;
+                getLogger().info("[IgrokAI] EXPLORATION_SMOKE_TEST_OK movedDistance="
+                        + String.format(java.util.Locale.ROOT, "%.2f", Math.sqrt(moved))
+                        + " state=" + brain.state());
+                return;
+            }
+            if (waitedTicks[0] >= 1200) {
+                explorationSmokeTestTask.cancel();
+                explorationSmokeTestTask = null;
+                getLogger().severe("[IgrokAI] EXPLORATION_SMOKE_TEST_FAILED: no movement after empty wood search. "
+                        + "moved=" + String.format(java.util.Locale.ROOT, "%.2f", Math.sqrt(moved))
                         + " state=" + brain.state());
             }
         }, 10L, 10L);
