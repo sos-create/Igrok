@@ -127,7 +127,7 @@ jobs:
           bot_line = next((line for line in log.splitlines() if "Igrok spawned at world " in line), None)
           assert spawn_line and bot_line, "Missing official spawn or actual bot spawn coordinates."
           spawn_match = re.search(r"official world respawn point: \S+ (-?\d+) (-?\d+) (-?\d+)", spawn_line)
-          bot_match = re.search(r"Igrok spawned at world \S+ (-?\d+) (-?\d+) (-?\d+)", bot_line)
+          bot_match = re.search(r"Igrok spawned at world (-?\d+) (-?\d+) (-?\d+)", bot_line)
           assert spawn_match and bot_match, "Could not parse spawn height diagnostics."
           official_y, bot_y = int(spawn_match.group(2)), int(bot_match.group(2))
           assert bot_y >= official_y - 24, f"Igrok spawned below the world-spawn height band: {bot_y} < {official_y}-24"
@@ -148,7 +148,7 @@ jobs:
             echo "Paper failed to parse a chunk during startup."
             exit 1
           fi
-          if grep -E "Already retired|Exception stopping the server|Error occurred while disabling Igrok" server.log; then
+          if grep -E "Already retired|ClassCastException|Exception stopping the server|Error occurred while disabling Igrok" server.log; then
             echo "Paper reported an entity teardown or shutdown error."
             exit 1
           fi
