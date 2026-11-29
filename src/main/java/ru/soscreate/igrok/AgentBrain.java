@@ -126,6 +126,8 @@ final class AgentBrain {
     private Block miningSearchBest;
     private double miningSearchBestDistance;
     private boolean miningSearchPending;
+    private boolean manualWoodWideSearchRequired;
+    private boolean manualWoodLastSearchWasWide;
 
     AgentBrain(IgrokPlugin plugin, AgentMemory memory) {
         this.plugin = plugin;
@@ -1873,6 +1875,14 @@ final class AgentBrain {
                 return;
             }
             if (manualOrderActive || tickCounter % 100 == 0) {
+                if (miningMode.equals("wood") && manualOrderActive && !manualWoodLastSearchWasWide) {
+                    // Local scan is empty: schedule one wider pass for the next tree
+                    // instead of repeating the same 8-block search forever.
+                    manualWoodWideSearchRequired = true;
+                    nextSearchTick = tickCounter + 20;
+                    state = "Ближайшие деревья закончились; ищу следующий участок леса";
+                    return;
+                }
                 survival.deferMining(miningMode, tickCounter);
                 if (miningMode.equals("wood")) {
                     plugin.getLogger().info("[IgrokAI] WOOD_SEARCH_EMPTY no_breakable_tree_in_loaded_search=true");
@@ -2263,9 +2273,15 @@ final class AgentBrain {
                 plugin.getConfig().getInt("brain.mining.search-radius", 10)
                         + Math.min(2, miningSkill / 4)));
         int radius = miningMode.equals("coal") || miningMode.equals("iron") || miningMode.equals("redstone")
-                ? Math.min(20, configuredRadius + 8 + awarenessSkill / 3)
-                : miningMode.equals("wood") && manualOrderActive
-                    ? Math.min(20, configuredRadius + 8) : configuredRadius;
+                ? Math.min(20, configuredRadius + 8 + awarenessSkill / 3) : configuredRadius;
+        if (miningMode.equals("wood") && manualOrderActive) {
+            manualWoodLastSearchWasWide = manualWoodWideSearchRequired;
+            radius = manualWoodWideSearchRequired
+                    ? Math.min(20, configuredRadius + 8) : Math.min(8, configuredRadius);
+            manualWoodWideSearchRequired = false;
+        } else {
+            manualWoodLastSearchWasWide = false;
+        }
         int minimumToolTier = miningMode.equals("redstone") ? 4 : miningMode.equals("iron") ? 3 : 1;
         if (!miningMode.equals("wood") && survivalToolTier(bot, "PICKAXE") < minimumToolTier) return;
         miningSearchWorld = world;
@@ -2464,6 +2480,8 @@ final class AgentBrain {
         survival.cancelRequestedPlanks();
         pausedByPlayer = false;
         miningMode = value;
+        manualWoodWideSearchRequired = value.equals("wood");
+        manualWoodLastSearchWasWide = false;
         manualOrderActive = true;
         miningRequested = true;
         minedThisTask = 0;
@@ -2546,6 +2564,8 @@ final class AgentBrain {
         pausedByPlayer = false;
         manualOrderActive = false;
         survival.cancelRequestedPlanks();
+        manualWoodWideSearchRequired = false;
+        manualWoodLastSearchWasWide = false;
         neuralDecisionGeneration.incrementAndGet();
         completedNeuralDecision.set(null);
         activeNeuralDecision = null;
