@@ -1566,6 +1566,19 @@ final class AgentBrain {
                     decisionConfidence = 0.60;
                 }
 
+                // Protect a verified mining target BEFORE the branch below can
+                // clear miningRequested/miningTarget for an IDLE crafting proposal.
+                // The later arbitration guard is intentionally too late to restore
+                // those flags once the old task has been released.
+                if (chosen == GoalPlanner.Goal.IDLE && goal == GoalPlanner.Goal.MINE
+                        && hasVerifiedMiningProgress(miningRequested, miningTarget != null,
+                                minedThisTask != lastTaskMinedCount || miningTicks > lastTaskMiningTicks,
+                                tickCounter - lastTaskProgressTick)) {
+                    chosen = GoalPlanner.Goal.MINE;
+                    decisionReason = "Продолжаю добычу: у текущей задачи есть выбранная цель или недавний фактический прогресс.";
+                    decisionConfidence = Math.max(decisionConfidence, 0.86);
+                }
+
                 if (chosen == GoalPlanner.Goal.MINE) {
                     String plannedMode = autonomous.miningMode();
                     boolean newMiningPlan = !miningRequested || !miningMode.equals(plannedMode);
