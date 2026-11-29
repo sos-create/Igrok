@@ -21,7 +21,13 @@ final class AutonomousPlanner {
      * forever when several useful alternatives are available.
      */
     private final Map<String, Integer> phaseCooldowns = new HashMap<>();
+    private final MinecraftPolicyNetwork minecraftPolicy = new MinecraftPolicyNetwork();
     private String lastChosenPhase = "";
+    private Snapshot observedSnapshot;
+    private Snapshot currentSnapshot;
+    private Decision observedDecision;
+    private double[] currentFeatures;
+    private MinecraftPolicyNetwork.Prediction currentPrediction;
 
     record Snapshot(
             int foodLevel,
@@ -66,12 +72,29 @@ final class AutonomousPlanner {
             int projectMissingCobblestone,
             int projectMissingPiston,
             int projectMissingRedstoneBlock,
-            boolean projectReady) { }
+            boolean projectReady,
+            double healthRatio,
+            double inventoryFill,
+            int nearbyAnimals,
+            int nearbyMonsters,
+            double lightLevel,
+            double temperature,
+            int environment,
+            int biomeGroup,
+            boolean inWater,
+            boolean storm,
+            boolean thundering,
+            boolean daylight,
+            double heightNormalized) { }
 
     record Decision(GoalPlanner.Goal goal, String miningMode, double utility,
                     String phase, String reason) { }
 
     Decision choose(Snapshot s) {
+        rewardObservedProgress(s);
+        currentSnapshot = s;
+        currentFeatures = MinecraftPolicyNetwork.encode(s);
+        currentPrediction = minecraftPolicy.predict(currentFeatures);
         phaseCooldowns.replaceAll((phase, remaining) -> remaining - 1);
         phaseCooldowns.values().removeIf(remaining -> remaining <= 0);
         double curiosity = clamp(s.curiosity());
@@ -291,9 +314,53 @@ final class AutonomousPlanner {
 
     private double adjustedUtility(Decision decision) {
         int cooldown = phaseCooldowns.getOrDefault(decision.phase(), 0);
-        // Maximum penalty is 0.16: novelty can change a close decision, never
-        // override a genuinely urgent or substantially more useful task.
-        return decision.utility() - Math.min(0.16, cooldown * 0.0032);
+        double ruleScore = decision.utility() - Math.min(0.16, cooldown * 0.0032);
+        return ruleScore + minecraftPolicy.adjustment(currentPrediction, decision);
+    }
+
+    private void rewardObservedProgress(Snapshot now) {
+        if (observedSnapshot == null || observedDecision == null) return;
+        Snapshot old = observedSnapshot;
+        double reward = 0.0;
+        if (now.developmentStage() > old.developmentStage()) reward += 0.45;
+        if (now.pickaxeTier() > old.pickaxeTier()) reward += 0.32;
+        if (now.axeTier() > old.axeTier()) reward += 0.16;
+        if (!old.shelterCompleted() && now.shelterCompleted()) reward += 0.80;
+        if (!old.workshopCompleted() && now.workshopCompleted()) reward += 0.55;
+        if (!old.watchtowerCompleted() && now.watchtowerCompleted()) reward += 0.40;
+        if (!old.pistonLabCompleted() && now.pistonLabCompleted()) reward += 0.65;
+        if (!old.furnaceAvailable() && now.furnaceAvailable()) reward += 0.14;
+        if (!old.craftingTableAvailable() && now.craftingTableAvailable()) reward += 0.12;
+        int gained = Math.max(0, now.logs() - old.logs())
+                + Math.max(0, now.planks() - old.planks())
+                + Math.max(0, now.cobblestone() - old.cobblestone())
+                + Math.max(0, now.coal() + now.charcoal() - old.coal() - old.charcoal())
+                + Math.max(0, now.rawIron() + now.ironIngots() - old.rawIron() - old.ironIngots())
+                + Math.max(0, now.redstoneDust() - old.redstoneDust());
+        reward += Math.min(0.16, gained * 0.008);
+        if (now.shelterMissingPlanks() < old.shelterMissingPlanks()) reward += 0.06;
+        if (now.shelterMissingCobblestone() < old.shelterMissingCobblestone()) reward += 0.06;
+        if (now.projectMissingCobblestone() < old.projectMissingCobblestone()) reward += 0.05;
+        if (now.projectMissingPiston() < old.projectMissingPiston()) reward += 0.08;
+        if (now.projectMissingRedstoneBlock() < old.projectMissingRedstoneBlock()) reward += 0.05;
+        if (now.foodLevel() > old.foodLevel() && now.hasFood()) reward += 0.04;
+        if (reward > 0.01) minecraftPolicy.rewardLastDecision(Math.min(1.0, reward));
+    }
+
+    void rewardLastDecision(double reward) {
+        minecraftPolicy.rewardLastDecision(reward);
+    }
+
+    void saveState(org.bukkit.configuration.file.YamlConfiguration data) {
+        minecraftPolicy.saveState(data);
+    }
+
+    void loadState(org.bukkit.configuration.file.YamlConfiguration data) {
+        minecraftPolicy.loadState(data);
+    }
+
+    long learnedMinecraftOutcomes() {
+        return minecraftPolicy.samples();
     }
 
     private Decision remember(Decision decision) {
@@ -305,6 +372,9 @@ final class AutonomousPlanner {
             phaseCooldowns.put(lastChosenPhase, 50);
         }
         lastChosenPhase = phase;
+        minecraftPolicy.rememberDecision(currentFeatures, decision);
+        observedSnapshot = currentSnapshot;
+        observedDecision = decision;
         return decision;
     }
 

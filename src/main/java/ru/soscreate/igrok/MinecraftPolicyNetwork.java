@@ -87,7 +87,7 @@ final class MinecraftPolicyNetwork {
   float[] h1=activate(w1,b1,x),h2=activate(w2,b2,h1);
   return new Forward(safe,h1,h2,new Prediction(output(wp,bp,h2),output(wg,bg,h2),output(wr,br,h2)));
  }
- private record Forward(double[] input,float[] h1,float[] h2,Prediction prediction){}
+
  private static float[] activate(float[][] w,float[] bias,float[] x){float[] y=new float[w.length];for(int n=0;n<w.length;n++){float s=bias[n];for(int i=0;i<x.length;i++)s+=w[n][i]*x[i];y[n]=(float)Math.tanh(s);}return y;}
  private static double[] output(float[][] w,float[] bias,float[] x){double[] y=new double[w.length];for(int n=0;n<w.length;n++){double s=bias[n];for(int i=0;i<x.length;i++)s+=w[n][i]*x[i];y[n]=sigmoid(s);}return y;}
  private static int phaseIndex(String s){if(s==null)return -1;for(int i=0;i<PHASES.length;i++)if(PHASES[i].equals(s))return i;return -1;}
