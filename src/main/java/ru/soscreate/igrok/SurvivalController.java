@@ -673,8 +673,12 @@ final class SurvivalController {
             item.setAmount(amount);
             inventory.setItem(bestSlot, item);
         }
-        bot.setFoodLevel(Math.min(20, bot.getFoodLevel() + nutrition));
-        bot.setSaturation(Math.min(20.0F, bot.getSaturation() + nutrition * 0.6F));
+        int newFoodLevel = Math.min(20, bot.getFoodLevel() + nutrition);
+        bot.setFoodLevel(newFoodLevel);
+        // Vanilla saturation gain is foodPoints * saturationModifier * 2.
+        // Clamp to the resulting food level just like Minecraft's FoodData does.
+        float saturationGain = nutrition * foodSaturation(item.getType()) * 2.0F;
+        bot.setSaturation(Math.min(newFoodLevel, bot.getSaturation() + saturationGain));
         plugin.skills().gain("survival", 1);
     }
 
@@ -686,22 +690,40 @@ final class SurvivalController {
 
     private int foodValue(Material material) {
         String name = material.name();
-        if (name.startsWith("COOKED_BEEF") || name.startsWith("COOKED_PORKCHOP")) return 8;
-        if (name.equals("PUMPKIN_PIE") || name.equals("RABBIT_STEW")) return 8;
-        if (name.equals("COOKED_MUTTON") || name.equals("COOKED_CHICKEN")
-                || name.equals("COOKED_SALMON") || name.equals("COOKED_COD")
-                || name.equals("MUSHROOM_STEW") || name.equals("BEETROOT_SOUP")) return 6;
-        if (name.equals("BREAD") || name.equals("BAKED_POTATO") || name.equals("COOKED_COD")
-                || name.equals("COOKED_RABBIT") || name.equals("GOLDEN_CARROT")) return 5;
-        if (name.equals("APPLE") || name.equals("CARROT") || name.equals("POTATO")
-                || name.equals("MELON_SLICE") || name.equals("SWEET_BERRIES")
-                || name.equals("GLOW_BERRIES") || name.equals("COOKIE") || name.equals("BEETROOT")
-                || name.equals("CHICKEN") || name.equals("MUTTON")) return 2;
-        if (name.equals("BEEF") || name.equals("PORKCHOP")
-                || name.equals("RABBIT") || name.equals("COD")
-                || name.equals("SALMON")) return 3;
-        if (name.equals("DRIED_KELP")) return 1;
-        return 0;
+        // Values match vanilla hunger points (not item stack size or saturation).
+        return switch (name) {
+            case "COOKED_BEEF", "COOKED_PORKCHOP" -> 8;
+            case "RABBIT_STEW" -> 10;
+            case "PUMPKIN_PIE" -> 8;
+            case "COOKED_MUTTON", "COOKED_CHICKEN", "COOKED_SALMON",
+                    "MUSHROOM_STEW", "BEETROOT_SOUP", "SUSPICIOUS_STEW",
+                    "HONEY_BOTTLE" -> 6;
+            case "COOKED_COD", "COOKED_RABBIT", "BREAD", "BAKED_POTATO",
+                    "GOLDEN_CARROT" -> 5;
+            case "GOLDEN_APPLE", "ENCHANTED_GOLDEN_APPLE", "CHORUS_FRUIT" -> 4;
+            case "APPLE", "BEEF", "PORKCHOP", "RABBIT" -> 3;
+            case "CARROT" -> 3;
+            case "CHICKEN", "MUTTON", "COD", "SALMON", "MELON_SLICE",
+                    "COOKIE", "SWEET_BERRIES", "GLOW_BERRIES" -> 2;
+            case "POTATO", "BEETROOT", "DRIED_KELP" -> 1;
+            default -> 0;
+        };
+    }
+
+    /** Vanilla saturation modifier for the foods supported by foodValue(). */
+    private float foodSaturation(Material material) {
+        return switch (material.name()) {
+            case "COOKED_BEEF", "COOKED_PORKCHOP", "COOKED_MUTTON",
+                    "COOKED_SALMON" -> 0.8F;
+            case "COOKED_CHICKEN", "COOKED_COD", "COOKED_RABBIT",
+                    "BREAD", "BAKED_POTATO", "RABBIT_STEW",
+                    "MUSHROOM_STEW", "BEETROOT_SOUP", "SUSPICIOUS_STEW" -> 0.6F;
+            case "GOLDEN_CARROT", "GOLDEN_APPLE", "ENCHANTED_GOLDEN_APPLE" -> 1.2F;
+            case "APPLE", "CARROT", "PUMPKIN_PIE", "CHORUS_FRUIT",
+                    "BEEF", "PORKCHOP", "CHICKEN", "MUTTON", "RABBIT",
+                    "COD", "SALMON", "POTATO", "MELON_SLICE" -> 0.3F;
+            default -> 0.1F;
+        };
     }
 
     private void craftUsefulItems(Player bot, int tick) {
