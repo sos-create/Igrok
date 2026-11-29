@@ -27,6 +27,20 @@ jobs:
           gradle-version: "8.14.3"
       - name: Build plugin
         run: gradle clean build
+      - name: Verify AI knowledge corpus
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          corpus = Path("src/main/resources/ai-data/dialogue-seed-ru.jsonl")
+          rows = [json.loads(line) for line in corpus.read_text(encoding="utf-8").splitlines() if line.strip()]
+          ids = [row["id"] for row in rows]
+          assert len(rows) >= 1000, f"Expected at least 1000 dialogue examples, got {len(rows)}"
+          assert len(ids) == len(set(ids)), "Dialogue IDs must be unique"
+          assert all(row.get("player") and row.get("assistant") and row.get("intent") for row in rows)
+          print(f"Validated {len(rows)} Russian dialogue examples.")
+          PY
       - name: Verify compact model-free JAR
         shell: bash
         run: |
