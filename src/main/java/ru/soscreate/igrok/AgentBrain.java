@@ -658,6 +658,7 @@ final class AgentBrain {
                 failedMiningTarget = miningTarget.getLocation().clone();
                 failedMiningTargetUntilTick = tickCounter + 20 * 60;
             }
+            if (miningMode.equals("wood")) survival.finishRequestedWood();
             survival.deferMining(miningMode, tickCounter);
             miningRequested = false;
             miningTarget = null;
