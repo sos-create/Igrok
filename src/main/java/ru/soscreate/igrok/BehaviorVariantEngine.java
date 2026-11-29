@@ -415,6 +415,19 @@ final class BehaviorVariantEngine {
         }
         if (unique.size() != 512) return false;
 
+        // Complete tactics must make sense for the goal they serve:
+        // fleeing prefers safe/health-first combinations; mining prefers cave
+        // and resource-edge routes with tools conserved.
+        double safeFlee = engine.synergyFit(engine.variants[index(GoalPlanner.Goal.FLEE,
+                RouteStyle.SAFE_GROUND, RiskStyle.HEALTH_FIRST)]);
+        double recklessFlee = engine.synergyFit(engine.variants[index(GoalPlanner.Goal.FLEE,
+                RouteStyle.UNSEEN_TERRITORY, RiskStyle.ADVENTUROUS)]);
+        double practicalMine = engine.synergyFit(engine.variants[index(GoalPlanner.Goal.MINE,
+                RouteStyle.CAVE_SYSTEMS, RiskStyle.TOOL_CONSERVING)]);
+        double recklessMine = engine.synergyFit(engine.variants[index(GoalPlanner.Goal.MINE,
+                RouteStyle.FASTEST_PATH, RiskStyle.ADVENTUROUS)]);
+        if (safeFlee <= recklessFlee || practicalMine <= recklessMine) return false;
+
         double[] scores = new double[GoalPlanner.Goal.values().length];
         scores[GoalPlanner.Goal.MINE.ordinal()] = 0.9;
         scores[GoalPlanner.Goal.EXPLORE.ordinal()] = 0.8;
