@@ -112,6 +112,7 @@ jobs:
           grep -Fq "[IgrokAI] GAME_POLICY_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] LEARNING_REPLAY_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] SPAWN_SURFACE_POLICY_SELF_TEST_OK" server.log
+          grep -Fq "[IgrokAI] PRACTICAL_ORDER_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] GAME_DECISION_SELECTED" server.log
           python3 - <<'PY'
           import re
@@ -241,6 +242,7 @@ jobs:
           $decisionReady = $false
           $learningReady = $false
           $spawnPolicyReady = $false
+          $orderParserReady = $false
           $surfaceReady = $false
           while ((Get-Date) -lt $deadline -and -not $process.HasExited) {
             Start-Sleep -Seconds 1
@@ -253,12 +255,13 @@ jobs:
               if ($current -match "GAME_DECISION_SELECTED") { $decisionReady = $true }
               if ($current -match "LEARNING_REPLAY_SELF_TEST_OK") { $learningReady = $true }
               if ($current -match "SPAWN_SURFACE_POLICY_SELF_TEST_OK") { $spawnPolicyReady = $true }
+              if ($current -match "PRACTICAL_ORDER_SELF_TEST_OK") { $orderParserReady = $true }
               if ($current -match 'SPAWN_SURFACE_OK offset=(-?\d+),(-?\d+) support=([A-Z_]+)') {
                 $dx = [Math]::Abs([int]$Matches[1])
                 $dz = [Math]::Abs([int]$Matches[2])
                 if ([Math]::Max($dx, $dz) -le 32) { $surfaceReady = $true }
               }
-              if ($spawned -and $aiReady -and $policyReady -and $decisionReady -and $learningReady -and $spawnPolicyReady -and $surfaceReady) { break }
+              if ($spawned -and $aiReady -and $policyReady -and $decisionReady -and $learningReady -and $spawnPolicyReady -and $orderParserReady -and $surfaceReady) { break }
             }
           }
           $process.Refresh()
@@ -271,7 +274,7 @@ jobs:
           if ($output -notmatch "Paper startup is complete; scheduling Igrok spawn after world initialization") {
             throw "Igrok did not wait for the completed server startup event before spawning."
           }
-          if (-not $spawned -or -not $aiReady -or -not $policyReady -or -not $decisionReady -or -not $learningReady -or -not $surfaceReady) {
+          if (-not $spawned -or -not $aiReady -or -not $policyReady -or -not $decisionReady -or -not $learningReady -or -not $orderParserReady -or -not $surfaceReady) {
             Write-Host $output
             if (Test-Path $err) { Get-Content $err }
             throw "Paper spawn, safe world-spawn surface, embedded AI self-test, or neural gameplay decision did not finish within 240 seconds."
