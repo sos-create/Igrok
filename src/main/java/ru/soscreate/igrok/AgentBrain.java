@@ -34,6 +34,8 @@ final class AgentBrain {
     private final AgentMemory memory;
     private final GoalPlanner planner;
     private final AtomicBoolean neuralDecisionPending = new AtomicBoolean();
+    private final java.util.concurrent.atomic.AtomicLong neuralDecisionGeneration =
+            new java.util.concurrent.atomic.AtomicLong();
     private final AtomicReference<LocalMinecraftMind.GameDecision> completedNeuralDecision = new AtomicReference<>();
     private LocalMinecraftMind.GameDecision activeNeuralDecision;
     private String lastLoggedNeuralDecision = "";
@@ -47,6 +49,7 @@ final class AgentBrain {
     private int navigatorEntityId = Integer.MIN_VALUE;
 
     private GoalPlanner.Goal goal = GoalPlanner.Goal.IDLE;
+    private BehaviorVariantEngine.Variant activeBehaviorVariant;
     private UUID followTarget;
     private Monster threat;
     private UUID defensivePlayerId;
@@ -56,6 +59,7 @@ final class AgentBrain {
     private boolean miningRequested;
     private boolean attackRequested;
     private boolean explorationRequested;
+    private int nextExploreSearchTick;
     private String miningMode = "wood";
     private Block miningTarget;
     private int miningTicks;
@@ -82,9 +86,9 @@ final class AgentBrain {
     private double decisionConfidence;
     private final SurvivalController survival;
     private final WeatherShelterRoutine weatherShelter;
-    private boolean manualOrderActive;
+    private volatile boolean manualOrderActive;
     /** Explicit player pause: keep position while the owner transfers items. */
-    private boolean pausedByPlayer;
+    private volatile boolean pausedByPlayer;
     private org.bukkit.entity.Animals foodTarget;
     private int nextHuntAttackTick;
     private boolean rewardedSleepSession;
@@ -116,6 +120,9 @@ final class AgentBrain {
     private String lastLesson = "Пока не было смертельных ошибок.";
     private Location failedMiningTarget;
     private int failedMiningTargetUntilTick;
+    // Mining perception is limited to blocks the bot can actually see.
+    private boolean manualWoodWideSearchRequired;
+    private boolean manualWoodLastSearchWasWide;
 
     AgentBrain(IgrokPlugin plugin, AgentMemory memory) {
         this.plugin = plugin;
@@ -131,6 +138,101 @@ final class AgentBrain {
     AgentPersonality personality() { return personality; }
     AgentMemory memory() { return memory; }
     String state() { return state; }
+    int miningProgressForSmokeTest() { return minedThisTask; }
+    String behaviorSummary() {
+        return activeBehaviorVariant == null ? "Тактический вариант ещё не выбран."
+                : "Вариант #" + activeBehaviorVariant.id() + ": "
+                + activeBehaviorVariant.goal().name() + ", маршрут "
+                + activeBehaviorVariant.routeStyle().name() + ", риск "
+                + activeBehaviorVariant.riskStyle().name() + ".";
+    }
+
+    /**
+     * Deterministic survival planning has priority over the compact language model.
+     * The model may suggest an activity when there is no concrete plan, but it must
+     * never cancel a verified task by returning IDLE (or a lower-priority option).
+     */
+    static GoalPlanner.Goal arbitrateNeuralGoal(GoalPlanner.Goal planned, GoalPlanner.Goal suggested) {
+        // Unproductive mining must yield when the agent chooses to scout another
+        // area. A verified target/progress is protected earlier in chooseGoal().
+        if (planned == GoalPlanner.Goal.MINE && suggested == GoalPlanner.Goal.EXPLORE) {
+            return GoalPlanner.Goal.EXPLORE;
+        }
+        if (planned != null && planned != GoalPlanner.Goal.IDLE) return planned;
+        return suggested == null ? GoalPlanner.Goal.IDLE : suggested;
+    }
+
+    static boolean hasVerifiedMiningProgress(boolean miningRequested, boolean targetSelected,
+                                             boolean miningAdvanced, int ticksSinceProgress) {
+        return miningRequested && (targetSelected || miningAdvanced)
+                && ticksSinceProgress >= 0 && ticksSinceProgress < 160;
+    }
+
+    static boolean hasVerifiedHuntProgress(boolean targetSelected, int ticksSinceProgress) {
+        return targetSelected && ticksSinceProgress >= 0 && ticksSinceProgress < 160;
+    }
+
+    static GoalPlanner.Goal gateNeuralMiningAfterFailure(GoalPlanner.Goal suggested,
+                                                               boolean manualOrderActive,
+                                                               boolean resourceSearchReady) {
+        if (suggested == GoalPlanner.Goal.MINE && !manualOrderActive && !resourceSearchReady) {
+            return GoalPlanner.Goal.EXPLORE;
+        }
+        return suggested;
+    }
+
+    /**
+     * IDLE is not allowed to cancel a concrete task that is still active.
+     * AutonomousPlanner uses IDLE as a "craft from inventory" work signal, but
+     * crafting may fail because a recipe/station/protection condition is missing.
+     * In that case the current route must keep running instead of becoming a
+     * permanent stand-still. Only an explicit pause or a higher-priority safety
+     * action may stop it.
+     */
+    static GoalPlanner.Goal preserveActiveTaskFromIdle(GoalPlanner.Goal candidate,
+                                                       boolean miningProgress,
+                                                       boolean explorationActive,
+                                                       boolean huntingActive,
+                                                       boolean sleeping) {
+        if (candidate != GoalPlanner.Goal.IDLE) return candidate;
+        if (sleeping) return GoalPlanner.Goal.SLEEP;
+        if (huntingActive) return GoalPlanner.Goal.HUNT;
+        if (miningProgress) return GoalPlanner.Goal.MINE;
+        if (explorationActive) return GoalPlanner.Goal.EXPLORE;
+        return candidate;
+    }
+
+    static boolean autonomyArbitrationSelfTest() {
+        return arbitrateNeuralGoal(GoalPlanner.Goal.MINE, GoalPlanner.Goal.IDLE) == GoalPlanner.Goal.MINE
+                && arbitrateNeuralGoal(GoalPlanner.Goal.MINE, GoalPlanner.Goal.EXPLORE) == GoalPlanner.Goal.EXPLORE
+                && arbitrateNeuralGoal(GoalPlanner.Goal.EXPLORE, GoalPlanner.Goal.IDLE) == GoalPlanner.Goal.EXPLORE
+                && arbitrateNeuralGoal(GoalPlanner.Goal.IDLE, GoalPlanner.Goal.EXPLORE) == GoalPlanner.Goal.EXPLORE
+                && arbitrateNeuralGoal(GoalPlanner.Goal.IDLE, GoalPlanner.Goal.IDLE) == GoalPlanner.Goal.IDLE
+                && gateNeuralMiningAfterFailure(GoalPlanner.Goal.MINE, false, false) == GoalPlanner.Goal.EXPLORE
+                && gateNeuralMiningAfterFailure(GoalPlanner.Goal.MINE, false, true) == GoalPlanner.Goal.MINE
+                && gateNeuralMiningAfterFailure(GoalPlanner.Goal.MINE, true, false) == GoalPlanner.Goal.MINE
+                && gateNeuralMiningAfterFailure(GoalPlanner.Goal.EXPLORE, false, false) == GoalPlanner.Goal.EXPLORE
+                && preserveActiveTaskFromIdle(GoalPlanner.Goal.IDLE, false, true, false, false)
+                    == GoalPlanner.Goal.EXPLORE
+                && preserveActiveTaskFromIdle(GoalPlanner.Goal.IDLE, true, false, false, false)
+                    == GoalPlanner.Goal.MINE
+                && preserveActiveTaskFromIdle(GoalPlanner.Goal.IDLE, false, false, true, false)
+                    == GoalPlanner.Goal.HUNT
+                && preserveActiveTaskFromIdle(GoalPlanner.Goal.IDLE, false, false, false, true)
+                    == GoalPlanner.Goal.SLEEP
+                && preserveActiveTaskFromIdle(GoalPlanner.Goal.IDLE, false, false, false, false)
+                    == GoalPlanner.Goal.IDLE
+                && preserveActiveTaskFromIdle(GoalPlanner.Goal.FLEE, false, true, false, false)
+                    == GoalPlanner.Goal.FLEE
+                && hasVerifiedHuntProgress(true, 40)
+                && !hasVerifiedHuntProgress(true, 160)
+                && !hasVerifiedHuntProgress(false, 40)
+                && !hasVerifiedMiningProgress(true, false, false, 0)
+                && !hasVerifiedMiningProgress(true, false, false, 80)
+                && !hasVerifiedMiningProgress(true, true, false, 160)
+                && hasVerifiedMiningProgress(true, true, false, 40)
+                && hasVerifiedMiningProgress(true, false, true, 40);
+    }
 
     /** Social speech may accompany independent idle or self-chosen exploration, never urgent work. */
     boolean isSociallyAvailable() {
@@ -279,6 +381,8 @@ final class AgentBrain {
                 goal.name() + "; " + state + ". " + decisionReason
                         + "; добыто в текущей задаче: " + minedThisTask
                         + "; цель добычи: " + miningMode, 420);
+        appendMindContext(context, "ТАКТИЧЕСКАЯ СТРАТЕГИЯ ИЗ 512 ВАРИАНТОВ: ",
+                behaviorSummary(), 220);
         appendMindContext(context, "МОЙ ХАРАКТЕР: ", personalityDescription(), 180);
         appendMindContext(context, "НАВЫКИ И РЕЦЕПТНЫЙ ОПЫТ: ", skillSummary(), 360);
         appendMindContext(context, "МОЙ ЧЕРТЁЖ И НЕДОСТАЮЩИЕ МАТЕРИАЛЫ: ",
@@ -359,6 +463,7 @@ final class AgentBrain {
         }
         minedThisTask = 0;
         miningTarget = null;
+        clearMiningSearch();
         attackRequested = false;
         explorationRequested = false;
         exploreTarget = null;
@@ -426,6 +531,7 @@ final class AgentBrain {
         foodTarget = null;
         miningRequested = false;
         miningTarget = null;
+        clearMiningSearch();
         miningTicks = 0;
         minedThisTask = 0;
         resetProspectingForNewOrder();
@@ -551,6 +657,7 @@ final class AgentBrain {
         monitorTaskProgress(bot);
         int thinkInterval = Math.max(10, plugin.getConfig().getInt("brain.think-interval-ticks", 20));
         if (tickCounter % thinkInterval == 0) chooseGoal(bot);
+        if (navigator != null) navigator.setBehaviorProfile(activeBehaviorVariant);
 
         switch (goal) {
             case FLEE -> flee(bot);
@@ -581,8 +688,9 @@ final class AgentBrain {
             return;
         }
         if (goal != GoalPlanner.Goal.MINE && goal != GoalPlanner.Goal.EXPLORE
-                && goal != GoalPlanner.Goal.FOLLOW
+                && goal != GoalPlanner.Goal.HUNT && goal != GoalPlanner.Goal.FOLLOW
                 && !(goal == GoalPlanner.Goal.IDLE && idleWanderTarget != null)) return;
+
         if (tickCounter - lastTaskProgressTick < 100) return;
 
         boolean minedSomething = goal == GoalPlanner.Goal.MINE
@@ -591,7 +699,7 @@ final class AgentBrain {
                 || lastTaskPosition.getWorld() != bot.getWorld()
                 || lastTaskPosition.distanceSquared(bot.getLocation()) >= 1.0;
         if (minedSomething || changedPosition) {
-            planner.rewardLastDecision(0.10);
+            rewardDecision(0.10);
             if (changedPosition && lastTaskPosition != null
                     && lastTaskPosition.getWorld() == bot.getWorld()
                     && lastTaskPosition.distanceSquared(bot.getLocation()) >= 1.0) {
@@ -611,7 +719,7 @@ final class AgentBrain {
         // No movement and no mined blocks for 8 seconds is a real stall, not a long task.
         if (tickCounter - lastTaskProgressTick < 160) return;
         taskRecoveryAttempts++;
-        planner.rewardLastDecision(-0.30);
+        rewardDecision(-0.30);
         navigator.stop();
         if (goal == GoalPlanner.Goal.IDLE && idleWanderTarget != null) {
             rememberFailedRoute(idleWanderTarget);
@@ -629,6 +737,7 @@ final class AgentBrain {
                 failedMiningTarget = miningTarget.getLocation().clone();
                 failedMiningTargetUntilTick = tickCounter + 20 * 60;
             }
+            if (miningMode.equals("wood")) survival.finishRequestedWood();
             survival.deferMining(miningMode, tickCounter);
             miningRequested = false;
             miningTarget = null;
@@ -642,16 +751,27 @@ final class AgentBrain {
             decisionReason = "Добыча не давала результата минуту: прекращаю повторять маршрут и меняю место поиска.";
             state = "Меняю место добычи после отсутствия прогресса";
         } else {
-            exploreTarget = null;
-            explorationRequested = taskRecoveryAttempts < 3;
+            boolean failedHunt = goal == GoalPlanner.Goal.HUNT;
+            if (failedHunt) {
+                foodTarget = null;
+                survival.deferHunt(tickCounter);
+                goal = GoalPlanner.Goal.EXPLORE;
+                explorationRequested = taskRecoveryAttempts < 3;
+                nextExploreSearchTick = tickCounter + 20;
+            } else {
+                exploreTarget = null;
+                explorationRequested = taskRecoveryAttempts < 3;
+            }
             nextExploreTick = tickCounter + 40;
             if (taskRecoveryAttempts >= 3) {
                 goal = GoalPlanner.Goal.IDLE;
                 state = "Не нашёл безопасный маршрут; временно осматриваюсь";
-                decisionReason = "Три маршрута подряд не дали прогресса; прекращаю зацикливание и попробую позже.";
+                decisionReason = "Несколько маршрутов подряд не дали прогресса; прекращаю зацикливание и попробую позже.";
             } else {
-                state = "Маршрут не дал прогресса; выбираю другую точку";
-                decisionReason = "Путь не продвинулся; пересчитываю точку исследования.";
+                state = failedHunt
+                        ? "Не смог добраться до животного; меняю район охоты"
+                        : "Маршрут не дал прогресса; выбираю другую точку";
+                decisionReason = "Путь не продвинулся; исключаю неудачную цель и пробую другой участок.";
             }
         }
         lastTaskPosition = bot.getLocation().clone();
@@ -670,8 +790,8 @@ final class AgentBrain {
             }
             if (bot.getLocation().distanceSquared(idleWanderTarget) <= 2.25) {
                 idleWanderTarget = null;
-                idlePauseUntilTick = tickCounter + ThreadLocalRandom.current().nextInt(30, 91);
-                nextIdleWanderTick = tickCounter + ThreadLocalRandom.current().nextInt(240, 481);
+                idlePauseUntilTick = tickCounter + ThreadLocalRandom.current().nextInt(25, 56);
+                nextIdleWanderTick = tickCounter + ThreadLocalRandom.current().nextInt(80, 141);
                 navigator.stop();
                 state = "Остановился осмотреться";
                 return;
@@ -761,7 +881,7 @@ final class AgentBrain {
                 // First try a nearby stroll. If those positions are inside a learned
                 // danger zone, try a wider radius so one old death cannot immobilize
                 // Igrok around the respawn point forever.
-                int radius = attempt < 8 ? 8 : 20 + (int) (personality.curiosity() * 12);
+                int radius = attempt < 24 ? 7 + (attempt / 8) : 12 + (int) (personality.curiosity() * 4);
                 int dx = ThreadLocalRandom.current().nextInt(-radius, radius + 1);
                 int dz = ThreadLocalRandom.current().nextInt(-radius, radius + 1);
                 if (dx * dx + dz * dz < 9) continue;
@@ -938,7 +1058,7 @@ final class AgentBrain {
         if (goal == GoalPlanner.Goal.HUNT && foodTarget != null
                 && foodTarget.getUniqueId().equals(killed.getUniqueId())
                 && killed instanceof org.bukkit.entity.Animals) {
-            planner.rewardLastDecision(0.30);
+            rewardDecision(0.30);
             survival.deferHunt(tickCounter);
             foodTarget = null;
             goal = GoalPlanner.Goal.IDLE;
@@ -947,7 +1067,7 @@ final class AgentBrain {
             decisionReason = "Охота завершилась успешно. Запомнил, что выбранный способ добычи еды сработал.";
         } else if (goal == GoalPlanner.Goal.DEFEND && threat != null
                 && threat.getUniqueId().equals(killed.getUniqueId())) {
-            planner.rewardLastDecision(0.24);
+            rewardDecision(0.24);
             threat = null;
             attackRequested = false;
             goal = GoalPlanner.Goal.IDLE;
@@ -1087,7 +1207,7 @@ final class AgentBrain {
         // Permanent safety rules cannot be overridden by trust, permissions or personality.
         if (normalized.contains("tnt") || normalized.contains("динамит")
                 || normalized.contains("подж") || normalized.contains("взорв")) return false;
-        if ("stop".equals(normalized)) return true;
+        if ("stop".equals(normalized) || "escape".equals(normalized)) return true;
         // A player can release an explicit pause, but ordinary requests remain optional.
         if (pausedByPlayer && "follow".equals(normalized)) return true;
         if (plugin.getConfig().getBoolean("autonomy.refuse-all-player-orders", false)) return false;
@@ -1095,6 +1215,9 @@ final class AgentBrain {
         // Never abandon immediate danger or a construction already in progress.
         if (goal == GoalPlanner.Goal.FLEE || goal == GoalPlanner.Goal.DEFEND
                 || plugin.houseBuilder().isBuilding()) return false;
+
+        Player requester = Bukkit.getPlayer(playerId);
+        if (directOrder && requester != null && requester.hasPermission("igrok.control")) return true;
 
         int trust = memory.trust(playerId);
         // Every request is evaluated, including gathering wood and stone. Personality,
@@ -1138,9 +1261,13 @@ final class AgentBrain {
                 + memory.rememberedMessages() + " сохранённых реплик, " + memory.totalMined()
                 + " добытых блоков, файл " + memory.storedBytes() + " байт.");
     }
+    private void rewardDecision(double reward) {
+        planner.rewardLastDecision(reward);
+        survival.rewardAutonomousDecision(reward);
+    }
 
     void learnFromDeath(Location deathLocation, String damageCause, String killerType) {
-        planner.rewardLastDecision(-0.80);
+        rewardDecision(-0.80);
         String cause = damageCause == null ? "UNKNOWN" : damageCause.toUpperCase(Locale.ROOT);
         String killer = killerType == null ? "" : killerType.toUpperCase(Locale.ROOT);
         boolean locationWasDangerous = cause.equals("FALL") || cause.equals("LAVA")
@@ -1238,17 +1365,57 @@ final class AgentBrain {
 
     private void requestNeuralDecision() {
         LocalMinecraftMind mind = plugin.localMind();
-        if (mind == null || !mind.enabled() || tickCounter < nextNeuralDecisionTick
+        if (manualOrderActive || pausedByPlayer || mind == null || !mind.enabled()
+                || tickCounter < nextNeuralDecisionTick
                 || !neuralDecisionPending.compareAndSet(false, true)) return;
 
-        int interval = Math.max(100,
-                plugin.getConfig().getInt("brain.neural-decision-interval-ticks", 200));
+        // Existing 0.9.91 config files keep their old value after a JAR update.
+        // Enforce a one-minute floor so a slow CPU does not repeatedly queue costly decisions.
+        int interval = Math.max(1200,
+                plugin.getConfig().getInt("brain.neural-decision-interval-ticks", 1200));
         nextNeuralDecisionTick = tickCounter + interval;
         // Capture all Bukkit/world data synchronously. The worker receives only text.
-        String context = localMindContext(null, "Выбери следующую самостоятельную цель для выживания.");
-        mind.chooseGameAction(context).whenComplete((decision, error) -> {
+        // This is a deliberately cheap snapshot. Do not call worldObservation() here:
+        // its 2,200-block visibility scan and recipe catalog were being rebuilt on the
+        // Paper tick thread just to ask the language model for a high-level goal.
+        Player bot = plugin.controller() == null ? null : plugin.controller().bukkitPlayer();
+        if (bot == null || !bot.isOnline()) {
             neuralDecisionPending.set(false);
-            if (error == null && decision != null) completedNeuralDecision.set(decision);
+            return;
+        }
+        Location position = bot.getLocation();
+        Block below = bot.getWorld().getBlockAt(position.getBlockX(),
+                position.getBlockY() - 1, position.getBlockZ());
+        StringBuilder snapshot = new StringBuilder(1200);
+        snapshot.append("Minecraft Paper 1.21.4; мир=").append(bot.getWorld().getName())
+                .append("; координаты=").append(position.getBlockX()).append(',')
+                .append(position.getBlockY()).append(',').append(position.getBlockZ())
+                .append("; опора=").append(below.getType().name())
+                .append("; здоровье=").append(Math.round(bot.getHealth()))
+                .append('/').append(Math.round(bot.getMaxHealth()))
+                .append("; голод=").append(bot.getFoodLevel())
+                .append("; время мира=").append(bot.getWorld().getTime())
+                .append("; цель=").append(goal)
+                .append("; состояние=").append(state)
+                .append("; задача добычи=").append(miningMode)
+                .append("; добыто=").append(minedThisTask)
+                .append("; последний урок=").append(lastLesson)
+                .append("\\nИнвентарь: ");
+        int shown = 0;
+        for (ItemStack stack : bot.getInventory().getStorageContents()) {
+            if (stack == null || stack.getType().isAir()) continue;
+            if (shown++ > 0) snapshot.append(", ");
+            snapshot.append(stack.getType().name()).append('x').append(stack.getAmount());
+            if (shown >= 16) break;
+        }
+        long requestGeneration = neuralDecisionGeneration.get();
+        mind.chooseGameAction(snapshot.toString()).whenComplete((decision, error) -> {
+            neuralDecisionPending.set(false);
+            if (error == null && decision != null
+                    && requestGeneration == neuralDecisionGeneration.get()
+                    && !manualOrderActive && !pausedByPlayer) {
+                completedNeuralDecision.set(decision);
+            }
         });
     }
 
@@ -1280,6 +1447,7 @@ final class AgentBrain {
                 miningRequested = true;
                 minedThisTask = 0;
                 miningTarget = null;
+                clearMiningSearch();
                 miningTicks = 0;
                 resetProspectingForNewOrder();
                 nextSearchTick = 0;
@@ -1289,6 +1457,7 @@ final class AgentBrain {
         } else {
             miningRequested = false;
             miningTarget = null;
+            clearMiningSearch();
             miningTicks = 0;
             miningTargetProspecting = false;
             resetProspectingForNewOrder();
@@ -1343,6 +1512,7 @@ final class AgentBrain {
                 followed != null, miningRequested, explore, attackRequested,
                 personality.bravery(), personality.curiosity(), goal), bot);
         GoalPlanner.Goal chosen = decision.goal();
+        activeBehaviorVariant = decision.behavior();
         decisionReason = decision.reason();
         decisionConfidence = decision.confidence();
 
@@ -1366,6 +1536,7 @@ final class AgentBrain {
         // Resource-driven exploration is a real work task, not optional wandering.
         // It must be allowed to run even while the casual exploration cooldown is active.
         boolean autonomousResourceExploration = false;
+        boolean preserveCurrentMiningPlan = false;
 
         // Autonomous survival goals are considered only when no player directive is active.
         // Immediate combat and fleeing from a critical threat always retain priority.
@@ -1396,8 +1567,23 @@ final class AgentBrain {
                     decisionConfidence = 0.60;
                 }
 
+                // Protect a verified mining target BEFORE the branch below can
+                // clear miningRequested/miningTarget for an IDLE crafting proposal.
+                // The later arbitration guard is intentionally too late to restore
+                // those flags once the old task has been released.
+                if (chosen == GoalPlanner.Goal.IDLE && goal == GoalPlanner.Goal.MINE
+                        && hasVerifiedMiningProgress(miningRequested, miningTarget != null || prospectingActive,
+                                minedThisTask != lastTaskMinedCount || miningTicks > lastTaskMiningTicks,
+                                tickCounter - lastTaskProgressTick)) {
+                    chosen = GoalPlanner.Goal.MINE;
+                    preserveCurrentMiningPlan = true;
+                    decisionReason = "Продолжаю добычу: у текущей задачи есть выбранная цель или недавний фактический прогресс.";
+                    decisionConfidence = Math.max(decisionConfidence, 0.86);
+                }
+
                 if (chosen == GoalPlanner.Goal.MINE) {
-                    String plannedMode = autonomous.miningMode();
+                    String plannedMode = preserveCurrentMiningPlan
+                            ? miningMode : autonomous.miningMode();
                     boolean newMiningPlan = !miningRequested || !miningMode.equals(plannedMode);
                     if (newMiningPlan) {
                         miningMode = plannedMode;
@@ -1435,6 +1621,29 @@ final class AgentBrain {
             decisionConfidence = 0.65;
         }
 
+        // Do not let an inventory-crafting proposal cancel a route or other
+        // concrete action that is still in progress. This guard runs AFTER the
+        // autonomous policy has proposed its goal and BEFORE the neural model sees
+        // the arbitration baseline, so neither policy can turn an active task into
+        // IDLE while its executor is still working.
+        boolean verifiedMiningTask = goal == GoalPlanner.Goal.MINE && hasVerifiedMiningProgress(
+                miningRequested, miningTarget != null || prospectingActive,
+                minedThisTask != lastTaskMinedCount || miningTicks > lastTaskMiningTicks,
+                tickCounter - lastTaskProgressTick);
+        boolean verifiedHuntTask = goal == GoalPlanner.Goal.HUNT && foodTarget != null
+                && foodTarget.isValid() && !foodTarget.isDead()
+                && hasVerifiedHuntProgress(true, tickCounter - lastTaskProgressTick);
+        GoalPlanner.Goal idleGuardedGoal = preserveActiveTaskFromIdle(chosen,
+                verifiedMiningTask, explorationRequested || exploreTarget != null,
+                verifiedHuntTask, bot.isSleeping());
+        if (idleGuardedGoal != chosen) {
+            plugin.getLogger().fine("[IgrokAI] AUTONOMY_IDLE_GUARD preserved="
+                    + idleGuardedGoal.name() + " rejected=IDLE");
+            chosen = idleGuardedGoal;
+            decisionReason = "Продолжаю незавершённую задачу: предложение заняться крафтом не должно останавливать уже начатое действие.";
+            decisionConfidence = Math.max(decisionConfidence, 0.86);
+        }
+
         // A critical survival rule is stronger than follow/attack requests.
         if (chosen != GoalPlanner.Goal.FLEE && followed != null) {
             chosen = GoalPlanner.Goal.FOLLOW;
@@ -1445,13 +1654,14 @@ final class AgentBrain {
             decisionReason = "Запрошена защита, а противник обнаружен; риск проверен правилом безопасности.";
         }
 
-        // The embedded language model is the primary strategic controller for
-        // voluntary play. The small policy network remains a safe fallback when
-        // local inference is unavailable; urgent survival and player orders above
-        // are never overridden by a language-model suggestion.
+        // Deterministic survival planning checks real inventory, resources, tools,
+        // hunger, beds, construction materials and search cooldowns. Keep its
+        // concrete task as the arbitration baseline; the compact language model may
+        // choose an activity only when no verified task is active.
+        GoalPlanner.Goal deterministicPlan = chosen;
         requestNeuralDecision();
         LocalMinecraftMind.GameDecision incomingNeuralDecision = completedNeuralDecision.getAndSet(null);
-        if (incomingNeuralDecision != null) {
+        if (incomingNeuralDecision != null && !manualOrderActive && !pausedByPlayer) {
             activeNeuralDecision = incomingNeuralDecision;
             neuralDecisionExpiresAtTick = tickCounter + Math.max(400,
                     plugin.getConfig().getInt("brain.neural-decision-interval-ticks", 200) * 3);
@@ -1470,10 +1680,26 @@ final class AgentBrain {
                 && chosen != GoalPlanner.Goal.FLEE && chosen != GoalPlanner.Goal.DEFEND) {
             GoalPlanner.Goal neuralGoal = parseNeuralGoal(activeNeuralDecision.goal());
             if (neuralGoal != null) {
+                boolean resourceSearchReady = neuralGoal != GoalPlanner.Goal.MINE
+                        || survival.isMiningSearchReady(activeNeuralDecision.resource(), tickCounter);
+                GoalPlanner.Goal guardedNeuralGoal = gateNeuralMiningAfterFailure(
+                        neuralGoal, manualOrderActive, resourceSearchReady);
+                if (guardedNeuralGoal != neuralGoal) {
+                    activeNeuralDecision = new LocalMinecraftMind.GameDecision(
+                            guardedNeuralGoal.name(), activeNeuralDecision.resource());
+                    neuralGoal = guardedNeuralGoal;
+                    decisionReason = "Недавний поиск этого ресурса не дал результата: сначала меняю район, а не повторяю ту же добычу.";
+                    decisionConfidence = 0.88;
+                    plugin.getLogger().fine("[IgrokAI] GAME_DECISION_REJECTED suggested=MINE reason=resource-search-cooldown action=EXPLORE");
+                }
                 boolean urgentFood = bot.getFoodLevel() <= 8 && !survival.hasFood(bot);
                 boolean currentTaskIsMakingProgress =
-                        (goal == GoalPlanner.Goal.MINE && miningTarget != null
-                                && tickCounter - lastTaskProgressTick < 160)
+                        // A request flag is not proof of progress. A mine with no
+                        // selected block and no recent break progress must yield.
+                        (goal == GoalPlanner.Goal.MINE && hasVerifiedMiningProgress(
+                                miningRequested, miningTarget != null || prospectingActive,
+                                minedThisTask != lastTaskMinedCount || miningTicks > lastTaskMiningTicks,
+                                tickCounter - lastTaskProgressTick))
                         || (goal == GoalPlanner.Goal.EXPLORE && exploreTarget != null
                                 && tickCounter - lastTaskProgressTick < 160)
                         || (goal == GoalPlanner.Goal.HUNT && foodTarget != null
@@ -1496,8 +1722,18 @@ final class AgentBrain {
                     decisionReason = "Сохраняю текущую задачу: она приносит результат; нейросеть пересмотрит цель после завершения или остановки прогресса.";
                     decisionConfidence = 0.90;
                 } else {
-                    chosen = neuralGoal;
-                    applyNeuralDecision(activeNeuralDecision);
+                    GoalPlanner.Goal approvedGoal = arbitrateNeuralGoal(deterministicPlan, neuralGoal);
+                    if (approvedGoal != neuralGoal) {
+                        chosen = approvedGoal;
+                        decisionReason = "Сохраняю самостоятельную задачу выживания: нейросеть не может отменить её выбором ожидания или менее приоритетной цели.";
+                        decisionConfidence = Math.max(decisionConfidence, 0.82);
+                        plugin.getLogger().fine("[IgrokAI] GAME_DECISION_REJECTED suggested="
+                                + neuralGoal.name() + " preserved=" + approvedGoal.name()
+                                + " reason=deterministic-survival-priority");
+                    } else {
+                        chosen = neuralGoal;
+                        applyNeuralDecision(activeNeuralDecision);
+                    }
                 }
             }
         } else if (tickCounter > neuralDecisionExpiresAtTick) {
@@ -1539,6 +1775,15 @@ final class AgentBrain {
                     + " | " + decisionReason);
             navigator.stop();
             goal = chosen;
+        }
+        if (activeBehaviorVariant == null || activeBehaviorVariant.goal() != chosen) {
+            GoalPlanner.Situation finalSituation = new GoalPlanner.Situation(
+                    health, maxHealth, threatDistance, threat != null,
+                    followed != null, miningRequested, explore, attackRequested,
+                    personality.bravery(), personality.curiosity(), goal);
+            BehaviorVariantEngine.Selection tactical =
+                    planner.chooseBehaviorVariant(chosen, finalSituation, bot);
+            activeBehaviorVariant = tactical == null ? null : tactical.variant();
         }
         planner.recordExecutedDecision(chosen);
 
@@ -1605,7 +1850,13 @@ final class AgentBrain {
         double distance = bot.getLocation().distance(target);
         survival.equipBestWeapon(bot);
 
-        if (distance > 4.0) {
+        double preferredEngageDistance = activeBehaviorVariant == null ? 3.2
+                : switch (activeBehaviorVariant.riskStyle()) {
+                    case CAUTIOUS, HEALTH_FIRST, FOOD_CONSERVING, NIGHT_SAFE -> 4.2;
+                    case ADVENTUROUS, OPPORTUNISTIC -> 2.8;
+                    case BALANCED, TOOL_CONSERVING -> 3.5;
+                };
+        if (distance > Math.max(3.6, preferredEngageDistance + 0.5)) {
             state = "Сближаюсь с противником";
             boolean canSprint = distance > 8.0 && bot.getFoodLevel() >= 12 && bot.getHealth() > 8.0;
             if (!moveTowardSafely(bot, target, 0.15, canSprint)) {
@@ -1700,7 +1951,7 @@ final class AgentBrain {
         }
         if (survival.sleepTick(bot, navigator, tickCounter)) {
             if (bot.isSleeping() && !rewardedSleepSession) {
-                planner.rewardLastDecision(0.18);
+                rewardDecision(0.18);
                 rewardedSleepSession = true;
             }
             state = bot.isSleeping() ? "Сплю и восстанавливаю силы" : "Ищу место для сна";
@@ -1740,6 +1991,38 @@ final class AgentBrain {
         }
     }
 
+    private void beginExplorationAfterEmptyResourceSearch() {
+        miningRequested = false;
+        manualOrderActive = false;
+        minedThisTask = 0;
+        miningTarget = null;
+        miningTicks = 0;
+        miningTargetProspecting = false;
+        resetProspectingForNewOrder();
+        goal = GoalPlanner.Goal.EXPLORE;
+        explorationRequested = true;
+        exploreTarget = null;
+        nextExploreSearchTick = tickCounter;
+        navigator.stop();
+        state = "Ресурс рядом не найден; ухожу исследовать новый участок";
+        decisionReason = "Пустой поиск завершён. Отхожу в другой район и не повторяю добычу до окончания паузы.";
+        plugin.getLogger().fine("[IgrokAI] RESOURCE_SEARCH_RECOVERY action=EXPLORE resource=" + miningMode);
+    }
+
+    /** CI-only reproduction of a failed wood search followed by real exploration. */
+    boolean beginWoodRecoverySmokeTest() {
+        Player bot = plugin.controller() == null ? null : plugin.controller().bukkitPlayer();
+        if (bot == null || !bot.isOnline() || bot.isDead()) return false;
+        ensureNavigator(bot);
+        miningMode = "wood";
+        miningRequested = true;
+        manualOrderActive = true;
+        survival.deferMining("wood", tickCounter);
+        beginExplorationAfterEmptyResourceSearch();
+        return goal == GoalPlanner.Goal.EXPLORE && !miningRequested
+                && explorationRequested && !survival.isMiningSearchReady("wood", tickCounter);
+    }
+
     private void mine(Player bot) {
         if (!miningRequested) {
             goal = GoalPlanner.Goal.IDLE;
@@ -1759,10 +2042,15 @@ final class AgentBrain {
                 return;
             }
             if (prospectingActive) {
-                // Once a tunnel has started, continue that bounded tunnel directly.
-                // Re-running the full ore scan every two ticks was needlessly expensive.
-                miningTarget = findProspectingTarget(bot);
-                miningTargetProspecting = miningTarget != null;
+                // Check newly exposed tunnel walls before breaking the next block
+                // ahead. Only genuinely visible ores are eligible; after harvesting
+                // one, the same physical tunnel route resumes.
+                miningTarget = findMiningTarget(bot);
+                miningTargetProspecting = false;
+                if (miningTarget == null) {
+                    miningTarget = findProspectingTarget(bot);
+                    miningTargetProspecting = miningTarget != null;
+                }
             } else {
                 miningTarget = findMiningTarget(bot);
                 miningTargetProspecting = false;
@@ -1771,13 +2059,16 @@ final class AgentBrain {
                     miningTargetProspecting = miningTarget != null;
                 }
             }
+            // Visible perception is cheap; retry promptly instead of standing
+            // idle for five seconds when no exposed vein is in sight.
             nextSearchTick = tickCounter + (miningTarget == null
-                    ? (prospectingActive ? 2 : 100) : 0);
+                    ? (prospectingActive ? 2 : 20) : 0);
             miningTicks = 0;
         }
         if (miningTarget == null) {
             if (prospectingActive) {
-                state = "Проверяю безопасный проход для поиска ресурсов";
+                // findProspectingTarget() has already issued the movement request.
+                // Preserve its "Прокладываю..." state instead of disguising it as a wait.
                 return;
             }
             if (prospectingAttempts >= maxProspectingAttempts()
@@ -1793,16 +2084,25 @@ final class AgentBrain {
                 decisionReason = "Ограничил проходы, чтобы не копать бесконечно в одном направлении.";
                 return;
             }
-            if (tickCounter % 100 == 0) {
+            if (manualOrderActive || tickCounter % 100 == 0) {
+                if (miningMode.equals("wood") && manualOrderActive && !manualWoodLastSearchWasWide) {
+                    // Local scan is empty: schedule one wider pass for the next tree
+                    // instead of repeating the same 8-block search forever.
+                    manualWoodWideSearchRequired = true;
+                    nextSearchTick = tickCounter + 20;
+                    state = "Ближайшие деревья закончились; ищу следующий участок леса";
+                    return;
+                }
+                // An empty scan is negative feedback, not successful mining.
+                rewardDecision(-0.30);
                 survival.deferMining(miningMode, tickCounter);
-                miningRequested = false;
-                manualOrderActive = false;
-                minedThisTask = 0;
-                goal = GoalPlanner.Goal.EXPLORE;
-                explorationRequested = true;
-                exploreTarget = null;
+                if (miningMode.equals("wood")) {
+                    plugin.getLogger().info("[IgrokAI] WOOD_SEARCH_EMPTY no_breakable_tree_in_loaded_search=true");
+                    survival.finishRequestedWood();
+                }
+                beginExplorationAfterEmptyResourceSearch();
             }
-            state = "Ищу ресурсы";
+            if (goal != GoalPlanner.Goal.EXPLORE) state = "Ищу ресурсы";
             return;
         }
 
@@ -1849,6 +2149,10 @@ final class AgentBrain {
                 if (!wasProspecting || actualResource || miningMode.equals("stone")) {
                     minedThisTask++;
                 }
+                if (miningMode.equals("wood") && actualResource) {
+                    plugin.getLogger().info("[IgrokAI] WOOD_BLOCK_MINED block="
+                            + brokenType.name() + " total=" + minedThisTask);
+                }
                 if (wasProspecting) {
                     prospectingBlocks++;
                     prospectingTotalBlocks++;
@@ -1862,7 +2166,8 @@ final class AgentBrain {
                 nextSearchTick = tickCounter + (prospectingActive ? 2 : scanInterval);
                 int limit = Math.max(1, plugin.getConfig().getInt("brain.mining.blocks-per-order", 4));
                 if (minedThisTask >= limit) {
-                    planner.rewardLastDecision(0.25);
+                    rewardDecision(0.25);
+                    if (miningMode.equals("wood")) survival.finishRequestedWood();
                     miningRequested = false;
                     manualOrderActive = false;
                     minedThisTask = 0;
@@ -1888,11 +2193,13 @@ final class AgentBrain {
                 nextSearchTick = tickCounter + 20;
                 state = "Проход закрыт защитой; проверяю другое направление";
             } else {
+                // A protected tree must not abort the whole gathering order.
+                // Remember this exact block and continue searching other loaded trees.
+                failedMiningTarget = miningTarget.getLocation().clone();
+                failedMiningTargetUntilTick = tickCounter + 20 * 60;
                 miningScanReset();
-                miningRequested = false;
-                manualOrderActive = false;
-                goal = GoalPlanner.Goal.IDLE;
-                nextSearchTick = tickCounter + 100;
+                nextSearchTick = tickCounter + 20;
+                state = "Дерево защищено; ищу другое место для добычи";
             }
         }
     }
@@ -2097,74 +2404,81 @@ final class AgentBrain {
         prospectingTotalBlocks = 0;
     }
 
+    /**
+     * Finds only resources that are genuinely exposed to the bot's eyes.
+     * A player cannot see ore through solid stone, so the bot must not inspect
+     * hidden block coordinates as a shortcut. If no exposed target is visible,
+     * mine() starts a real tunnel and reveals blocks by physically breaking rock.
+     */
     private Block findMiningTarget(Player bot) {
-        World world = bot.getWorld();
-        Location origin = bot.getLocation();
+        if (miningMode.equals("stone")) return null; // Stone is gathered by the tunnel itself.
+
         int miningSkill = plugin.skills().level("mining");
         int awarenessSkill = plugin.skills().level("awareness");
         int configuredRadius = Math.max(6, Math.min(12,
                 plugin.getConfig().getInt("brain.mining.search-radius", 10)
                         + Math.min(2, miningSkill / 4)));
-        // Ore veins are rarely exposed within an 8-block bubble. Search a wider
-        // area of already-loaded chunks; never force-load chunks just to prospect.
-        int radius = miningMode.equals("coal") || miningMode.equals("iron")
-                || miningMode.equals("redstone")
-                ? Math.min(20, configuredRadius + 8 + awarenessSkill / 3) : configuredRadius;
-        Block best = null;
-        double bestDistance = Double.POSITIVE_INFINITY;
-        boolean woodMode = miningMode.equals("wood");
-        int minimumToolTier = miningMode.equals("redstone") ? 4
-                : miningMode.equals("iron") ? 3 : 1;
-        if (!woodMode && survivalToolTier(bot, "PICKAXE") < minimumToolTier) return null;
-        // Only scan the vertical band that can still fall inside the actual
-        // visibility/range limit below. Searching 32-56 blocks down could never
-        // produce a valid target and multiplied synchronous block reads.
-        int verticalRange = woodMode ? 8 : radius + 2;
-        int minY = Math.max(world.getMinHeight() + 1, origin.getBlockY() - verticalRange);
-        int maxY = Math.min(world.getMaxHeight() - 2, origin.getBlockY() + verticalRange);
-        Location eye = bot.getEyeLocation();
-        int originX = origin.getBlockX();
-        int originZ = origin.getBlockZ();
-        double maxDistance = radius + 2.0;
-        double maxDistanceSquared = maxDistance * maxDistance;
-        for (int x = originX - radius; x <= originX + radius; x++) {
-            int dx = x - originX;
-            for (int z = originZ - radius; z <= originZ + radius; z++) {
-                int dz = z - originZ;
-                if ((double) dx * dx + (double) dz * dz > maxDistanceSquared) continue;
-                if (!world.isChunkLoaded(x >> 4, z >> 4)) continue;
-                for (int y = minY; y <= maxY; y++) {
-                    Block block = world.getBlockAt(x, y, z);
-                    Material type = block.getType();
-                    if (!isWantedResource(type)) continue;
-                    if (tickCounter < failedMiningTargetUntilTick && failedMiningTarget != null
-                            && failedMiningTarget.getWorld() == world
-                            && failedMiningTarget.getBlockX() == x
-                            && failedMiningTarget.getBlockY() == y
-                            && failedMiningTarget.getBlockZ() == z) continue;
-                    // Surface gathering stays near the bot, but cave ore may be far
-                    // below its feet. Only select ore that is actually exposed and
-                    // visible; the navigator still has to find a walkable route to it.
-                    boolean undergroundOre = miningMode.equals("coal")
-                            || miningMode.equals("iron") || miningMode.equals("redstone");
-                    if (!undergroundOre && block.getY() < origin.getBlockY() - 1) continue;
-                    Location center = block.getLocation().add(0.5, 0.5, 0.5);
-                    double distance = center.distanceSquared(eye);
-                    if (distance >= bestDistance || distance > maxDistanceSquared) continue;
-                    // Prefer resources the bot can actually see and reach. Selecting
-                    // a log hidden behind another trunk made it repeatedly walk to a
-                    // blocked side, discard the target, and select the same log again.
-                    if (!BlockPerception.canSee(eye, block, radius + 2.0)) continue;
-                    if (woodMode && !hasNearbyLeaves(block)) continue;
-                    best = block;
-                    bestDistance = distance;
-                }
-            }
+        int radius = (miningMode.equals("coal") || miningMode.equals("iron")
+                || miningMode.equals("redstone"))
+                ? Math.min(14, configuredRadius + 2 + awarenessSkill / 6)
+                : configuredRadius;
+        if (activeBehaviorVariant != null) {
+            radius += switch (activeBehaviorVariant.routeStyle()) {
+                case WIDE_SCOUT, UNSEEN_TERRITORY -> 3;
+                case RESOURCE_EDGES, CAVE_SYSTEMS -> 2;
+                case FASTEST_PATH, SAFE_GROUND -> -1;
+                case HIGH_GROUND, KNOWN_CORRIDOR -> 0;
+            };
+            radius = Math.max(6, Math.min(miningMode.equals("wood") ? 18 : 16, radius));
         }
-        return best;
+
+        if (miningMode.equals("wood") && manualOrderActive) {
+            manualWoodLastSearchWasWide = manualWoodWideSearchRequired;
+            radius = manualWoodWideSearchRequired
+                    ? Math.min(18, configuredRadius + 6)
+                    : Math.min(8, configuredRadius);
+            manualWoodWideSearchRequired = false;
+        } else {
+            manualWoodLastSearchWasWide = false;
+        }
+
+        int minimumToolTier = miningMode.equals("redstone") ? 4 : miningMode.equals("iron") ? 3 : 1;
+        if (!miningMode.equals("wood") && survivalToolTier(bot, "PICKAXE") < minimumToolTier) {
+            return null;
+        }
+
+        // nearbyVisible checks a short local volume, then ray-traces each useful
+        // candidate. No x-ray scan, chunk loads, or long stationary scan is used.
+        List<BlockPerception.Observation> visible =
+                BlockPerception.nearbyVisible(bot, radius, 64, miningMode.equals("wood"));
+        for (BlockPerception.Observation observation : visible) {
+            if (!isWantedResource(observation.material())) continue;
+            Location location = observation.location();
+            if (location == null || location.getWorld() != bot.getWorld()) continue;
+            if (tickCounter < failedMiningTargetUntilTick && failedMiningTarget != null
+                    && failedMiningTarget.getWorld() == bot.getWorld()
+                    && failedMiningTarget.getBlockX() == location.getBlockX()
+                    && failedMiningTarget.getBlockY() == location.getBlockY()
+                    && failedMiningTarget.getBlockZ() == location.getBlockZ()) continue;
+            if (miningMode.equals("wood") && !hasNearbyLeaves(bot.getWorld().getBlockAt(location))) continue;
+            return bot.getWorld().getBlockAt(location);
+        }
+        return null;
     }
 
-    private void miningScanReset() { miningTarget = null; miningTicks = 0; }
+    /**
+     * Kept as a reset hook for existing task transitions. Visible-resource
+     * perception is stateless; each pass observes only what is currently exposed.
+     */
+    private void clearMiningSearch() {
+        // Intentionally empty: there is no hidden-world or incremental ore scan.
+    }
+
+    private void miningScanReset() {
+        miningTarget = null;
+        miningTicks = 0;
+        clearMiningSearch();
+    }
 
     private boolean isWantedResource(Material type) {
         String name = type.name();
@@ -2175,7 +2489,8 @@ final class AgentBrain {
             case "coal" -> name.endsWith("_COAL_ORE");
             case "iron" -> name.endsWith("_IRON_ORE");
             case "redstone" -> name.endsWith("_REDSTONE_ORE");
-            case "stone" -> name.equals("STONE") || name.equals("COBBLESTONE");
+            case "stone" -> name.equals("STONE") || name.equals("COBBLESTONE")
+                    || name.equals("DEEPSLATE") || name.equals("COBBLED_DEEPSLATE");
             default -> false;
         };
     }
@@ -2213,9 +2528,13 @@ final class AgentBrain {
     }
 
     private void explore(Player bot) {
+        if (exploreTarget == null && tickCounter < nextExploreSearchTick) {
+            state = "Ищу безопасный участок для продолжения разведки";
+            return;
+        }
         if (exploreTarget == null || bot.getLocation().distanceSquared(exploreTarget) < 2.0) {
             if (exploreTarget != null) {
-                planner.rewardLastDecision(0.18);
+                rewardDecision(0.18);
             }
             if (!explorationRequested) {
                 exploreTarget = null;
@@ -2234,6 +2553,16 @@ final class AgentBrain {
             int radius = isLearnedDanger(bot.getLocation())
                     ? 30 + (int) (personality.curiosity() * 4)
                     : 10 + (int) (personality.curiosity() * 8);
+            if (!isLearnedDanger(bot.getLocation()) && activeBehaviorVariant != null) {
+                radius += switch (activeBehaviorVariant.routeStyle()) {
+                    case WIDE_SCOUT, UNSEEN_TERRITORY -> 5;
+                    case RESOURCE_EDGES, CAVE_SYSTEMS -> 3;
+                    case HIGH_GROUND -> 2;
+                    case FASTEST_PATH, KNOWN_CORRIDOR -> -2;
+                    case SAFE_GROUND -> -3;
+                };
+                radius = Math.max(8, Math.min(16, radius));
+            }
             Location origin = bot.getLocation();
             double bestCandidateScore = Double.POSITIVE_INFINITY;
             // Score many candidate waypoints, preferring a safe, relatively level route
@@ -2258,6 +2587,28 @@ final class AgentBrain {
                 if (distance < 6.0) continue;
                 double score = Math.abs(distance - radius * 0.68)
                         + Math.abs(y - origin.getBlockY()) * 1.4;
+                if (activeBehaviorVariant != null) {
+                    switch (activeBehaviorVariant.routeStyle()) {
+                        case FASTEST_PATH -> score += distance * 0.22;
+                        case SAFE_GROUND, KNOWN_CORRIDOR -> score += Math.abs(y - origin.getBlockY()) * 0.8;
+                        case WIDE_SCOUT, UNSEEN_TERRITORY -> score -= distance * 0.16;
+                        case HIGH_GROUND -> score -= Math.max(-3.0, Math.min(8.0,
+                                (y - origin.getBlockY()) * 0.45));
+                        case CAVE_SYSTEMS -> {
+                            // Prefer sheltered entrances and cliff-side approaches over
+                            // isolated flat points when scouting for cave systems.
+                            int coverY = Math.min(bot.getWorld().getMaxHeight() - 1, y + 3);
+                            Material cover = bot.getWorld().getBlockAt(x, coverY, z).getType();
+                            if (cover.isSolid()) score -= 1.2;
+                            else score += 0.4;
+                        }
+                        case RESOURCE_EDGES -> {
+                            // Edge routes stay near varied terrain where trees, stone
+                            // outcrops and exposed resource faces are more likely.
+                            score -= Math.min(2.0, Math.abs(y - origin.getBlockY()) * 0.12);
+                        }
+                    }
+                }
                 int[][] sides = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
                 for (int[] side : sides) {
                     int nx = x + side[0];
@@ -2280,33 +2631,97 @@ final class AgentBrain {
                 }
             }
             if (exploreTarget == null) {
-                goal = GoalPlanner.Goal.IDLE;
-                explorationRequested = false;
-                manualOrderActive = false;
-                nextExploreTick = tickCounter + 200;
+                exploreTarget = findFallbackExplorationTarget(bot, origin, radius);
+            }
+            if (exploreTarget == null) {
+                // Keep EXPLORE active and retry shortly instead of idling after
+                // one unlucky batch of random waypoint candidates.
+                explorationRequested = true;
+                nextExploreSearchTick = tickCounter + 40;
                 navigator.stop();
-                state = "Не нашёл безопасную точку в загруженной области";
-                decisionReason = "В текущих загруженных чанках нет подходящей точки; прекращаю перебор и повторю поиск позже.";
+                state = "Нет безопасной точки в текущих загруженных чанках; повторяю поиск";
+                decisionReason = "Случайные и резервные точки не подошли; повторю поиск без загрузки новых чанков.";
                 decisionConfidence = 0.60;
                 return;
             }
+            nextExploreSearchTick = tickCounter + 40;
             explorationRequested = false;
         }
         state = "Ищу ресурсы и исследую окрестности";
         double travelDistance = bot.getLocation().distance(exploreTarget);
-        boolean canSprint = travelDistance > 9.0 && bot.getFoodLevel() >= 14
-                && bot.getHealth() >= bot.getMaxHealth() * 0.65;
+        boolean conserveFood = activeBehaviorVariant != null
+                && (activeBehaviorVariant.riskStyle() == BehaviorVariantEngine.RiskStyle.FOOD_CONSERVING
+                    || activeBehaviorVariant.riskStyle() == BehaviorVariantEngine.RiskStyle.CAUTIOUS
+                    || activeBehaviorVariant.riskStyle() == BehaviorVariantEngine.RiskStyle.HEALTH_FIRST);
+        boolean canSprint = travelDistance > 9.0 && bot.getFoodLevel() >= (conserveFood ? 17 : 14)
+                && bot.getHealth() >= bot.getMaxHealth() * (conserveFood ? 0.78 : 0.65);
         if (!navigator.moveTo(exploreTarget, canSprint)) {
             rememberFailedRoute(exploreTarget);
             exploreTarget = null;
-            explorationRequested = false;
+            explorationRequested = true;
             manualOrderActive = false;
-            nextExploreTick = tickCounter + 200;
+            nextExploreSearchTick = tickCounter + 20;
             navigator.stop();
-            state = "Маршрут не найден; временно откладываю разведку";
-            decisionReason = "Не удалось построить безопасный маршрут к точке; не повторяю тот же поиск каждую секунду.";
+            state = "Маршрут не найден; выбираю другую точку разведки";
+            decisionReason = "Не удалось построить безопасный маршрут к точке; запомнил её и проверю другое направление.";
             decisionConfidence = 0.60;
         }
+    }
+
+    private Location findFallbackExplorationTarget(Player bot, Location origin, int radius) {
+        int[][] offsets = {
+                {8, 0}, {-8, 0}, {0, 8}, {0, -8},
+                {8, 6}, {-8, 6}, {8, -6}, {-8, -6},
+                {12, 0}, {-12, 0}, {0, 12}, {0, -12},
+                {6, 10}, {-6, 10}, {6, -10}, {-6, -10},
+                {4, 0}, {-4, 0}, {0, 4}, {0, -4}
+        };
+        World world = bot.getWorld();
+        int maxDistance = Math.max(6, Math.min(16, radius + 2));
+        int rotation = Math.floorMod(tickCounter / 40, offsets.length);
+        Location best = null;
+        double bestScore = Double.POSITIVE_INFINITY;
+        for (int attempt = 0; attempt < offsets.length; attempt++) {
+            int[] offset = offsets[(attempt + rotation) % offsets.length];
+            int x = origin.getBlockX() + offset[0];
+            int z = origin.getBlockZ() + offset[1];
+            if (!world.isChunkLoaded(x >> 4, z >> 4)) continue;
+            int groundY = world.getHighestBlockYAt(x, z);
+            while (groundY > world.getMinHeight() + 2) {
+                String name = world.getBlockAt(x, groundY, z).getType().name();
+                if (!name.endsWith("_LEAVES") && !name.endsWith("_LOG")
+                        && !name.endsWith("_WOOD") && !name.endsWith("_STEM")
+                        && !name.endsWith("_HYPHAE")) break;
+                groundY--;
+            }
+            if (groundY <= world.getMinHeight() + 1) continue;
+            Material support = world.getBlockAt(x, groundY, z).getType();
+            if (support == Material.WATER || support == Material.LAVA
+                    || support == Material.MAGMA_BLOCK || support == Material.CACTUS
+                    || support == Material.POWDER_SNOW) continue;
+            Location candidate = new Location(world, x + 0.5, groundY + 1, z + 0.5);
+            double distance = Math.sqrt(candidate.distanceSquared(origin));
+            if (distance < 3.5 || distance > maxDistance
+                    || !navigator.canStandAt(candidate)
+                    || isLearnedDanger(candidate) || isLearnedFailedRoute(candidate)) continue;
+            double score = Math.abs(distance - Math.min(10.0, radius * 0.65))
+                    + Math.abs(candidate.getBlockY() - origin.getBlockY()) * 1.2
+                    + attempt * 0.01;
+            if (activeBehaviorVariant != null) {
+                if (activeBehaviorVariant.routeStyle() == BehaviorVariantEngine.RouteStyle.WIDE_SCOUT
+                        || activeBehaviorVariant.routeStyle() == BehaviorVariantEngine.RouteStyle.UNSEEN_TERRITORY) {
+                    score -= distance * 0.08;
+                } else if (activeBehaviorVariant.routeStyle() == BehaviorVariantEngine.RouteStyle.SAFE_GROUND
+                        || activeBehaviorVariant.routeStyle() == BehaviorVariantEngine.RouteStyle.KNOWN_CORRIDOR) {
+                    score += Math.abs(candidate.getBlockY() - origin.getBlockY()) * 0.5;
+                }
+            }
+            if (score < bestScore) {
+                bestScore = score;
+                best = candidate;
+            }
+        }
+        return best;
     }
 
     void follow(Player player) {
@@ -2321,16 +2736,27 @@ final class AgentBrain {
         // Confirmation is sent by the command/chat layer.
     }
 
+    boolean requestEscape() {
+        // A direct rescue request must interrupt a voluntary goal immediately.
+        // Use the existing stone-mining executor as a safe fallback; it still
+        // respects tool checks, block protection and the normal mining limits.
+        return requestMining("stone");
+    }
+
     boolean requestMining(String mode) {
         String value = mode == null ? "wood" : mode.toLowerCase(Locale.ROOT);
         if (!java.util.Set.of("wood", "stone", "coal", "iron", "redstone").contains(value)) return false;
+        survival.cancelRequestedPlanks();
         pausedByPlayer = false;
         miningMode = value;
+        manualWoodWideSearchRequired = value.equals("wood");
+        manualWoodLastSearchWasWide = false;
         manualOrderActive = true;
         miningRequested = true;
         minedThisTask = 0;
         resetProspectingForNewOrder();
         miningTarget = null;
+        clearMiningSearch();
         miningTicks = 0;
         followTarget = null;
         attackRequested = false;
@@ -2338,6 +2764,12 @@ final class AgentBrain {
         nextSearchTick = 0;
         if (navigator != null) navigator.stop();
         // Confirmation is sent by the command/chat layer.
+        return true;
+    }
+
+    boolean requestWoodAndPlanks() {
+        if (!requestMining("wood")) return false;
+        survival.beginRequestedPlanks();
         return true;
     }
 
@@ -2382,6 +2814,10 @@ final class AgentBrain {
     }
     void resumeForCommand() {
         pausedByPlayer = false;
+        neuralDecisionGeneration.incrementAndGet();
+        completedNeuralDecision.set(null);
+        activeNeuralDecision = null;
+        neuralDecisionExpiresAtTick = 0;
     }
 
     void pauseByPlayer() {
@@ -2396,6 +2832,12 @@ final class AgentBrain {
     void stop() {
         pausedByPlayer = false;
         manualOrderActive = false;
+        survival.cancelRequestedPlanks();
+        manualWoodWideSearchRequired = false;
+        manualWoodLastSearchWasWide = false;
+        neuralDecisionGeneration.incrementAndGet();
+        completedNeuralDecision.set(null);
+        activeNeuralDecision = null;
         foodTarget = null;
         threat = null;
         followTarget = null;
@@ -2406,6 +2848,7 @@ final class AgentBrain {
         idleWanderTarget = null;
         idlePauseUntilTick = 0;
         miningTarget = null;
+        clearMiningSearch();
         exploreTarget = null;
         defensivePlayerId = null;
         defensiveDestination = null;

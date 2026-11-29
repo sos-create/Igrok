@@ -60,6 +60,12 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
     private boolean initialSpawnScheduled;
     private BukkitTask initialSpawnRetryTask;
     private long nextRespawnAttemptAtMillis;
+    private BukkitTask respawnSmokeTestTask;
+    private boolean respawnSmokeTestStarted;
+    private BukkitTask miningSmokeTestTask;
+    private boolean miningSmokeTestStarted;
+    private BukkitTask explorationSmokeTestTask;
+    private boolean explorationSmokeTestStarted;
     private BukkitTask brainTask;
     private BukkitTask memorySaveTask;
     private BukkitTask stateSaveTask;
@@ -106,6 +112,8 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
             throw new IllegalStateException("Igrok spawn-surface policy self-test failed");
         }
         getLogger().info("[IgrokAI] SPAWN_SURFACE_POLICY_SELF_TEST_OK");
+        if(!MinecraftPolicyNetwork.selfTest())throw new IllegalStateException("Igrok Minecraft policy self-test failed");
+        getLogger().info("[IgrokAI] MINECRAFT_POLICY_SELF_TEST_OK inputs=72 hidden=128x64 heads=26+8+5");
         new ExpandedWorldHeight(this).register();
         stateFile = new File(getDataFolder(), "agent-state.yml");
         stateData = YamlConfiguration.loadConfiguration(stateFile);
@@ -117,7 +125,27 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         skills = new AgentSkillBook(new File(getDataFolder(), "skills.yml"));
         skills.load();
         brain = new AgentBrain(this, memory);
+        if (!AgentBrain.autonomyArbitrationSelfTest()) {
+            throw new IllegalStateException("Igrok autonomy arbitration self-test failed");
+        }
+        getLogger().info("[IgrokAI] AUTONOMY_ARBITRATION_SELF_TEST_OK");
+        if (!WeatherShelterRoutine.stallPolicySelfTest()) {
+            throw new IllegalStateException("Igrok rain-shelter route watchdog self-test failed");
+        }
+        getLogger().info("[IgrokAI] RAIN_SHELTER_WATCHDOG_SELF_TEST_OK timeout-ticks=160");
+        if (!SurvivalController.miningCooldownPersistenceSelfTest()) {
+            throw new IllegalStateException("Igrok mining cooldown persistence self-test failed");
+        }
+        getLogger().info("[IgrokAI] MINING_COOLDOWN_PERSISTENCE_SELF_TEST_OK");
+        if (!LocalMinecraftMind.inferenceQueueSelfTest()) {
+            throw new IllegalStateException("Igrok local-model queue self-test failed");
+        }
+        getLogger().info("[IgrokAI] LOCAL_MODEL_QUEUE_SELF_TEST_OK chat-priority=true workers=1");
         cognition = new CognitiveNetwork(new File(new File(getDataFolder(), "memory"), "cognition.yml"));
+        if (!cognition.practicalOrderParserSelfTest()) {
+            throw new IllegalStateException("Igrok practical-order parser self-test failed");
+        }
+        getLogger().info("[IgrokAI] PRACTICAL_ORDER_SELF_TEST_OK");
         localMind = new LocalMinecraftMind(this);
         localMind.start();
         brain.loadState(stateData);
@@ -125,6 +153,15 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
             throw new IllegalStateException("Igrok learning replay self-test failed");
         }
         getLogger().info("[IgrokAI] LEARNING_REPLAY_SELF_TEST_OK");
+        if (!BehaviorVariantEngine.selfTest()) {
+            throw new IllegalStateException("Igrok 512-variant contextual policy self-test failed");
+        }
+        getLogger().info("[IgrokAI] BEHAVIOR_512_SELF_TEST_OK variants="
+                + BehaviorVariantEngine.VARIANT_COUNT + " policy=8x8x8");
+        if (!AgentNavigator.behaviorCostSelfTest()) {
+            throw new IllegalStateException("Igrok route/risk A* policy self-test failed");
+        }
+        getLogger().info("[IgrokAI] ROUTE_RISK_ASTAR_SELF_TEST_OK");
         dialogue = new ChatDialogue(this);
         socialLife = new SocialLife(this);
         Bukkit.getPluginManager().registerEvents(this, this);
@@ -151,6 +188,9 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         if (initialSpawnRetryTask != null) initialSpawnRetryTask.cancel();
         if (respawnTask != null) respawnTask.cancel();
         if (respawnWatchdogTask != null) respawnWatchdogTask.cancel();
+        if (respawnSmokeTestTask != null) respawnSmokeTestTask.cancel();
+        if (miningSmokeTestTask != null) miningSmokeTestTask.cancel();
+        if (explorationSmokeTestTask != null) explorationSmokeTestTask.cancel();
         if (chunkAreaManager != null) chunkAreaManager.stop();
         if (skinFallbackTask != null) skinFallbackTask.cancel();
         if (dialogue != null) dialogue.shutdown();
@@ -166,7 +206,12 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         if (memory != null) memory.save();
         if (skills != null) skills.save();
         if (cognition != null) cognition.save();
-        if (controller != null) controller.remove();
+        // Do not disconnect the embedded ServerPlayer from onDisable().
+        // Paper 1.21.4 disables plugins before PlayerList.removeAll() during
+        // server shutdown, while Bukkit.isStopping() may still be false here.
+        // Calling controller.remove() retires the entity scheduler once, then
+        // Paper retires it again and aborts shutdown with "Already retired".
+        // Inventory and plugin state were saved above; Paper owns player teardown.
     }
 
 
@@ -404,8 +449,145 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
                 if (chunkAreaManager != null && getConfig().getBoolean("chunks.enabled", true)) {
                     chunkAreaManager.start();
                 }
+                startRespawnSmokeTestIfRequested();
             });
         });
+    }
+
+    /**
+     * CI-only end-to-end lifecycle test: kill the first fake player and require a
+     * new ServerPlayer instance to register under the same name after automatic respawn.
+     * Disabled on ordinary servers unless the JVM flag is explicitly enabled.
+     */
+    private void startRespawnSmokeTestIfRequested() {
+        if (!Boolean.getBoolean("igrok.test.respawn") || respawnSmokeTestStarted) return;
+        Player first = controller == null ? null : controller.bukkitPlayer();
+        if (first == null) return;
+        respawnSmokeTestStarted = true;
+        int originalEntityId = first.getEntityId();
+        getLogger().info("[IgrokAI] RESPAWN_SMOKE_TEST_ARMED entity=" + originalEntityId);
+        respawnSmokeTestTask = Bukkit.getScheduler().runTaskLater(this, () -> {
+            respawnSmokeTestTask = null;
+            Player target = controller == null ? null : controller.bukkitPlayer();
+            if (target == null || target.getEntityId() != originalEntityId) {
+                getLogger().severe("[IgrokAI] RESPAWN_SMOKE_TEST_FAILED: original player vanished before test damage.");
+                return;
+            }
+            target.setInvulnerable(false);
+            target.setNoDamageTicks(0);
+            target.setLastDamage(0.0);
+            // CraftLivingEntity#setHealth(0) calls the NMS death path and fires
+            // PlayerDeathEvent. A plain damage() call is not reliable for this
+            // socket-free ServerPlayer test double.
+            target.setHealth(0.0);
+            getLogger().warning("[IgrokAI] RESPAWN_SMOKE_TEST_KILLING entity=" + originalEntityId
+                    + " dead=" + target.isDead() + " health=" + target.getHealth());
+
+            final int[] waitedTicks = {0};
+            respawnSmokeTestTask = Bukkit.getScheduler().runTaskTimer(this, () -> {
+                waitedTicks[0] += 10;
+                Player replacement = controller == null ? null : controller.bukkitPlayer();
+                if (replacement != null && replacement.isValid() && !replacement.isDead()
+                        && replacement.getEntityId() != originalEntityId) {
+                    respawnSmokeTestTask.cancel();
+                    respawnSmokeTestTask = null;
+                    getLogger().info("[IgrokAI] RESPAWN_SMOKE_TEST_OK oldEntity="
+                            + originalEntityId + " newEntity=" + replacement.getEntityId());
+                    startMiningSmokeTestIfRequested(replacement);
+                    return;
+                }
+                if (waitedTicks[0] >= 600) {
+                    respawnSmokeTestTask.cancel();
+                    respawnSmokeTestTask = null;
+                    getLogger().severe("[IgrokAI] RESPAWN_SMOKE_TEST_FAILED: no replacement entity after 30 seconds.");
+                }
+            }, 10L, 10L);
+        }, 40L);
+    }
+
+    
+    /**
+     * CI-only real gameplay check: with a basic wooden pickaxe, Igrok must
+     * physically break the first block of a branch-mining tunnel and walk into
+     * the newly cleared cell. This catches regressions where it only scans while
+     * standing still. Disabled on normal servers.
+     */
+    private void startMiningSmokeTestIfRequested(Player bot) {
+        if (!Boolean.getBoolean("igrok.test.mining") || miningSmokeTestStarted) return;
+        if (brain == null || bot == null || !bot.isOnline()) return;
+        miningSmokeTestStarted = true;
+
+        bot.getInventory().setItem(0, new org.bukkit.inventory.ItemStack(Material.WOODEN_PICKAXE, 1));
+        bot.getInventory().setHeldItemSlot(0);
+        Location start = bot.getLocation().clone();
+        if (!brain.requestMining("stone")) {
+            getLogger().severe("[IgrokAI] MINING_SMOKE_TEST_FAILED: could not start mining task.");
+            return;
+        }
+        getLogger().info("[IgrokAI] MINING_SMOKE_TEST_ARMED start="
+                + start.getBlockX() + "," + start.getBlockY() + "," + start.getBlockZ());
+
+        final int[] waitedTicks = {0};
+        miningSmokeTestTask = Bukkit.getScheduler().runTaskTimer(this, () -> {
+            waitedTicks[0] += 10;
+            Player current = controller == null ? null : controller.bukkitPlayer();
+            if (current == null || !current.isOnline() || current.isDead()) return;
+            int mined = brain.miningProgressForSmokeTest();
+            double moved = current.getLocation().distanceSquared(start);
+            if (mined >= 1 && moved >= 0.75) {
+                miningSmokeTestTask.cancel();
+                miningSmokeTestTask = null;
+                getLogger().info("[IgrokAI] MINING_SMOKE_TEST_OK mined=" + mined
+                        + " movedDistance=" + String.format(java.util.Locale.ROOT, "%.2f", Math.sqrt(moved))
+                        + " state=" + brain.state());
+                startExplorationSmokeTestIfRequested(current, start);
+                return;
+            }
+            if (waitedTicks[0] >= 1200) {
+                miningSmokeTestTask.cancel();
+                miningSmokeTestTask = null;
+                getLogger().severe("[IgrokAI] MINING_SMOKE_TEST_FAILED: no real tunnel progress after 60 seconds. "
+                        + "mined=" + mined + " moved=" + String.format(java.util.Locale.ROOT, "%.2f", Math.sqrt(moved))
+                        + " state=" + brain.state());
+            }
+        }, 10L, 10L);
+    }
+
+    /** CI-only check: empty wood search must lead to actual exploration movement. */
+    private void startExplorationSmokeTestIfRequested(Player bot, Location origin) {
+        if (!Boolean.getBoolean("igrok.test.exploration") || explorationSmokeTestStarted) return;
+        if (brain == null || bot == null || !bot.isOnline() || origin == null
+                || origin.getWorld() != bot.getWorld()) return;
+        explorationSmokeTestStarted = true;
+        if (!bot.teleport(origin) || !brain.beginWoodRecoverySmokeTest()) {
+            getLogger().severe("[IgrokAI] EXPLORATION_SMOKE_TEST_FAILED: could not start empty-wood recovery.");
+            return;
+        }
+        Location start = bot.getLocation().clone();
+        getLogger().info("[IgrokAI] EXPLORATION_SMOKE_TEST_ARMED start="
+                + start.getBlockX() + "," + start.getBlockY() + "," + start.getBlockZ());
+        final int[] waitedTicks = {0};
+        explorationSmokeTestTask = Bukkit.getScheduler().runTaskTimer(this, () -> {
+            waitedTicks[0] += 10;
+            Player current = controller == null ? null : controller.bukkitPlayer();
+            if (current == null || !current.isOnline() || current.isDead()) return;
+            double moved = current.getLocation().distanceSquared(start);
+            if (moved >= 4.0) {
+                explorationSmokeTestTask.cancel();
+                explorationSmokeTestTask = null;
+                getLogger().info("[IgrokAI] EXPLORATION_SMOKE_TEST_OK movedDistance="
+                        + String.format(java.util.Locale.ROOT, "%.2f", Math.sqrt(moved))
+                        + " state=" + brain.state());
+                return;
+            }
+            if (waitedTicks[0] >= 1200) {
+                explorationSmokeTestTask.cancel();
+                explorationSmokeTestTask = null;
+                getLogger().severe("[IgrokAI] EXPLORATION_SMOKE_TEST_FAILED: no movement after empty wood search. "
+                        + "moved=" + String.format(java.util.Locale.ROOT, "%.2f", Math.sqrt(moved))
+                        + " state=" + brain.state());
+            }
+        }, 10L, 10L);
     }
 
     private void savePersistentState() {
@@ -461,21 +643,14 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         int baseX = origin.getBlockX();
         int baseZ = origin.getBlockZ();
 
-        // Bukkit's configured spawn Y is the most reliable choice when an owner
-        // has deliberately placed the world spawn on a constructed platform.
-        Location configured = new Location(world, baseX + 0.5, origin.getY(), baseZ + 0.5,
-                origin.getYaw(), origin.getPitch());
-        if (world.isChunkLoaded(baseX >> 4, baseZ >> 4)) {
-            int surfaceY = world.getHighestBlockAt(
-                    baseX, baseZ, HeightMap.MOTION_BLOCKING_NO_LEAVES).getY() + 1;
-            // Do not accept a configured Y deep below the actual top surface.
-            if (configured.getBlockY() >= surfaceY
-                    && configured.getBlockY() <= surfaceY + 2
-                    && isSafeSpawn(configured)) return configured;
-        }
+        // The custom-height world can contain stale/incorrect heightmaps after
+        // extending its minimum Y. Never trust a heightmap result below the
+        // official spawn's vertical band: that was the cause of Y=-49 spawns.
+        int minSurfaceY = Math.max(world.getMinHeight() + 1, origin.getBlockY() - 24);
+        int maxSurfaceY = Math.min(world.getMaxHeight() - 3, origin.getBlockY() + 96);
 
-        // Search outward in deterministic rings; the larger radius handles
-        // spawn platforms, protected areas and terrain edited around world spawn.
+        // Prefer the exact world-spawn column, scanning real blocks rather than
+        // relying on a possibly stale heightmap. Search only already-loaded chunks.
         for (int radius = 0; radius <= 32; radius++) {
             for (int dx = -radius; dx <= radius; dx++) {
                 for (int dz = -radius; dz <= radius; dz++) {
@@ -483,11 +658,28 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
                     int x = baseX + dx;
                     int z = baseZ + dz;
                     if (!world.isChunkLoaded(x >> 4, z >> 4)) continue;
-                    org.bukkit.block.Block surface = world.getHighestBlockAt(
-                            x, z, HeightMap.MOTION_BLOCKING_NO_LEAVES);
-                    Location candidate = new Location(world, x + 0.5, surface.getY() + 1, z + 0.5,
-                            origin.getYaw(), origin.getPitch());
-                    if (isSafeSpawn(candidate)) return candidate;
+                    // Use a plausible heightmap as a fast hint, but never accept
+                    // stale values outside the official spawn-height band.
+                    int hintedY = world.getHighestBlockYAt(x, z);
+                    if (hintedY >= minSurfaceY && hintedY <= maxSurfaceY) {
+                        Material hintedSupport = world.getBlockAt(x, hintedY, z).getType();
+                        if (isSafeSpawnSupport(hintedSupport)) {
+                            Location hinted = new Location(world, x + 0.5, hintedY + 1, z + 0.5,
+                                    origin.getYaw(), origin.getPitch());
+                            if (isSafeSpawn(hinted)) return hinted;
+                        }
+                    }
+                    // Fallback for custom-height worlds with stale heightmaps:
+                    // only inspect the spawn-height band, not the whole 100-block column.
+                    int fallbackTop = Math.min(maxSurfaceY, origin.getBlockY() + 24);
+                    for (int supportY = fallbackTop; supportY >= minSurfaceY; supportY--) {
+                        if (supportY == hintedY) continue;
+                        Material support = world.getBlockAt(x, supportY, z).getType();
+                        if (!isSafeSpawnSupport(support)) continue;
+                        Location candidate = new Location(world, x + 0.5, supportY + 1, z + 0.5,
+                                origin.getYaw(), origin.getPitch());
+                        if (isSafeSpawn(candidate)) return candidate;
+                    }
                 }
             }
         }
@@ -755,7 +947,20 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
             if (!isEnabled() || spawnPending) return;
             Player current = controller == null ? null : controller.bukkitPlayer();
             if (current != null && current.isValid() && !current.isDead()) return;
-            if (controller != null) controller.remove();
+            if (controller != null && !controller.remove()) {
+                nextRespawnAttemptAtMillis = System.currentTimeMillis() + 2_000L;
+                getLogger().warning("Igrok respawn will retry after the previous fake player is fully removed from PlayerList.");
+                return;
+            }
+            // Paper may finish removing the old embedded ServerPlayer asynchronously.
+            // Never register a second profile with the same name while the first one
+            // is still present in PlayerList; let the watchdog retry after the list clears.
+            String botName = getConfig().getString("bot-name", "Igrok");
+            if (botName != null && Bukkit.getPlayerExact(botName) != null) {
+                nextRespawnAttemptAtMillis = System.currentTimeMillis() + 2_000L;
+                getLogger().warning("Igrok respawn is waiting for the previous fake-player session to leave PlayerList.");
+                return;
+            }
             // Death respawn uses the same official world-spawn point as a normal player.
             // The previous death location remains in memory only; Igrok never reappears underground.
             if (!spawnAtDefaultWorldSpawn()) {

@@ -22,6 +22,7 @@ final class GoalPlanner {
     enum Goal { IDLE, FLEE, DEFEND, FOLLOW, MINE, HUNT, SLEEP, EXPLORE }
 
     private final MiniBrainNetwork neural;
+    private final BehaviorVariantEngine behaviorVariants = new BehaviorVariantEngine();
 
     GoalPlanner(java.io.File modelFile) {
         this.neural = new MiniBrainNetwork(modelFile);
@@ -39,9 +40,16 @@ final class GoalPlanner {
         if (lastFeatures != null && lastExecutedGoal != null) {
             neural.learnFromReward(lastFeatures, lastExecutedGoal.ordinal(), reward);
         }
+        behaviorVariants.rewardLastDecision(reward);
     }
-    void saveState(org.bukkit.configuration.file.YamlConfiguration data) { neural.saveState(data); }
-    void loadState(org.bukkit.configuration.file.YamlConfiguration data) { neural.loadState(data); }
+    void saveState(org.bukkit.configuration.file.YamlConfiguration data) {
+        neural.saveState(data);
+        behaviorVariants.saveState(data);
+    }
+    void loadState(org.bukkit.configuration.file.YamlConfiguration data) {
+        neural.loadState(data);
+        behaviorVariants.loadState(data);
+    }
 
     record Situation(double health, double maxHealth, double threatDistance,
                      boolean threatVisible, boolean followRequested,
@@ -49,7 +57,18 @@ final class GoalPlanner {
                      boolean attackRequested, double bravery, double curiosity,
                      Goal currentGoal) { }
 
-    record Decision(Goal goal, double confidence, String reason) { }
+    record Decision(Goal goal, double confidence, String reason,
+                    BehaviorVariantEngine.Variant behavior) {
+        Decision(Goal goal, double confidence, String reason) {
+            this(goal, confidence, reason, null);
+        }
+    }
+
+    BehaviorVariantEngine.Selection chooseBehaviorVariant(Goal goal, Situation situation, Player bot) {
+        return behaviorVariants.selectForGoal(goal, features(situation, bot), situation.currentGoal());
+    }
+
+    int behaviorVariantCount() { return behaviorVariants.variantCount(); }
 
     Decision evaluate(Situation s, Player bot) {
         double maxHealth = Math.max(1.0, s.maxHealth());
@@ -64,8 +83,11 @@ final class GoalPlanner {
                 && (s.health() <= 7.0 || healthRatio <= 0.40
                     || (healthRatio <= 0.52 && distance <= 8.0))) {
             lastFeatures = features(s, bot);
+            BehaviorVariantEngine.Selection behavior = behaviorVariants.selectForGoal(
+                    Goal.FLEE, lastFeatures, s.currentGoal());
             return new Decision(Goal.FLEE, 1.0,
-                    "ПРАВИЛО: здоровье уже опасно низкое относительно угрозы — сначала отступить и восстановиться.");
+                    "ПРАВИЛО: здоровье уже опасно низкое относительно угрозы — сначала отступить и восстановиться.",
+                    behavior == null ? null : behavior.variant());
         }
 
         // A close threat or deliberate defense request can trigger combat,
@@ -73,8 +95,11 @@ final class GoalPlanner {
         if (s.threatVisible()
                 && (s.attackRequested() || distance <= 7.0 || s.bravery() > 0.78)) {
             lastFeatures = features(s, bot);
+            BehaviorVariantEngine.Selection behavior = behaviorVariants.selectForGoal(
+                    Goal.DEFEND, lastFeatures, s.currentGoal());
             return new Decision(Goal.DEFEND, 0.94,
-                    "ПРАВИЛО: угроза обнаружена И (она близко ИЛИ включена защита ИЛИ смелость высока) — защищаться.");
+                    "ПРАВИЛО: угроза обнаружена И (она близко ИЛИ включена защита ИЛИ смелость высока) — защищаться.",
+                    behavior == null ? null : behavior.variant());
         }
 
         Map<Goal, Double> scores = new EnumMap<>(Goal.class);
@@ -147,19 +172,13 @@ final class GoalPlanner {
         }
         neural.learn(features, teacherScores);
 
-        Goal bestGoal = Goal.IDLE;
-        double bestScore = -1.0;
-        double secondScore = -1.0;
+        double[] goalScores = new double[Goal.values().length];
         for (Goal candidate : Goal.values()) {
-            double score = clamp(scores.getOrDefault(candidate, 0.0), 0.0, 1.0);
-            if (score > bestScore) {
-                secondScore = bestScore;
-                bestScore = score;
-                bestGoal = candidate;
-            } else if (score > secondScore) {
-                secondScore = score;
-            }
+            goalScores[candidate.ordinal()] = clamp(scores.getOrDefault(candidate, 0.0), 0.0, 1.0);
         }
+        BehaviorVariantEngine.Selection tactical = behaviorVariants.select(
+                goalScores, features, s.currentGoal());
+        Goal bestGoal = tactical == null ? Goal.IDLE : tactical.variant().goal();
 
         String reason = switch (bestGoal) {
             case IDLE -> "Нет срочной угрозы и ни одна добровольная цель не набрала достаточный приоритет — наблюдать.";
@@ -171,10 +190,11 @@ final class GoalPlanner {
             case SLEEP -> "Наступила ночь и есть доступная кровать — восстановить силы.";
             case EXPLORE -> "Любопытство и интерес к исследованию перевесили другие варианты — исследовать.";
         };
-        double confidence = clamp(bestScore * 0.72
-                + Math.max(0.0, bestScore - Math.max(0.0, secondScore)) * 0.28, 0.0, 1.0);
-        if (neural.isTrained()) reason += " Компактная нейросеть уточнила оценку по накопленным примерам.";
-        return new Decision(bestGoal, confidence, reason);
+        double confidence = tactical == null ? 0.0 : tactical.confidence();
+        if (neural.isTrained()) reason += " Компактная нейросеть уточнила стратегическую цель.";
+        if (tactical != null) reason += " Тактическая сеть сравнила 512 вариантов маршрута и риска.";
+        return new Decision(bestGoal, confidence, reason,
+                tactical == null ? null : tactical.variant());
     }
 
     private static double[] features(Situation s, Player bot) {
@@ -295,7 +315,10 @@ final class GoalPlanner {
         String biome = bot.getLocation().getBlock().getBiome().name().toLowerCase(java.util.Locale.ROOT);
         String[] biomeGroups = {"ocean","forest","plains","desert","taiga","swamp","mountain","jungle",
                 "savanna","snow","river","beach","nether","end"};
-        for (int i=0;i<biomeGroups.length;i++) v[114+i]=biome.contains(biomeGroups[i])?1:0;
+        for (int i=0;i<biomeGroups.length;i++) {
+            boolean matches = i == 6 ? isMountainBiomeName(biome) : biome.contains(biomeGroups[i]);
+            v[114+i] = matches ? 1 : 0;
+        }
 
         // 128-191: hashed inventory vocabulary is accumulated in the same inventory pass.
 
@@ -349,6 +372,25 @@ final class GoalPlanner {
         v[254] = clamp(nearbyMonsters / 8.0, 0, 1);
         v[255] = clamp(nearbyAnimals / 8.0, 0, 1);
         return v;
+    }
+
+    /**
+     * Minecraft 1.21.4 mountain terrain is named by its actual biome family:
+     * peaks, windswept hills/forest and snowy slopes, not by a "mountain" token.
+     */
+    static boolean isMountainBiomeName(String biomeName) {
+        if (biomeName == null || biomeName.isBlank()) return false;
+        String biome = biomeName.toLowerCase(java.util.Locale.ROOT);
+        return biome.contains("mountain")
+                || biome.equals("jagged_peaks")
+                || biome.equals("frozen_peaks")
+                || biome.equals("stony_peaks")
+                || biome.equals("windswept_hills")
+                || biome.equals("windswept_gravelly_hills")
+                || biome.equals("windswept_forest")
+                || biome.equals("snowy_slopes")
+                || biome.equals("meadow")
+                || biome.equals("grove");
     }
 
     private static int toolTier(String name) {

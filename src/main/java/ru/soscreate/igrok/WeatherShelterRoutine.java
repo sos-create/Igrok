@@ -11,12 +11,52 @@ import org.bukkit.entity.Player;
  * when the storm ends.
  */
 final class WeatherShelterRoutine {
+    private static final int ROUTE_STALL_TICKS = 160; // 8 seconds at 20 TPS
     private final IgrokPlugin plugin;
     private Location target;
     private int nextSearchTick;
+    private Location trackedTarget;
+    private Location lastProgressPosition;
+    private int lastProgressTick;
 
     WeatherShelterRoutine(IgrokPlugin plugin) {
         this.plugin = plugin;
+    }
+
+    static boolean isRouteStalled(int currentTick, int lastProgressTick) {
+        return currentTick - lastProgressTick >= ROUTE_STALL_TICKS;
+    }
+
+    static boolean stallPolicySelfTest() {
+        return !isRouteStalled(159, 0)
+                && isRouteStalled(160, 0)
+                && !isRouteStalled(240, 100)
+                && isRouteStalled(261, 100);
+    }
+
+    private void resetRouteProgress() {
+        trackedTarget = null;
+        lastProgressPosition = null;
+        lastProgressTick = 0;
+    }
+
+    private void trackRouteProgress(Player bot, int tick) {
+        boolean changedTarget = trackedTarget == null
+                || trackedTarget.getWorld() != target.getWorld()
+                || trackedTarget.getBlockX() != target.getBlockX()
+                || trackedTarget.getBlockY() != target.getBlockY()
+                || trackedTarget.getBlockZ() != target.getBlockZ();
+        if (changedTarget || lastProgressPosition == null) {
+            trackedTarget = target.clone();
+            lastProgressPosition = bot.getLocation().clone();
+            lastProgressTick = tick;
+            return;
+        }
+        if (lastProgressPosition.getWorld() != bot.getWorld()
+                || lastProgressPosition.distanceSquared(bot.getLocation()) >= 0.25) {
+            lastProgressPosition = bot.getLocation().clone();
+            lastProgressTick = tick;
+        }
     }
 
     boolean tick(Player bot, AgentNavigator navigator, int tick) {
@@ -27,11 +67,13 @@ final class WeatherShelterRoutine {
             // before returning control to the independent goal planner.
             if (target != null) navigator.stop();
             target = null;
+            resetRouteProgress();
             return false;
         }
 
         if (isShelter(bot.getLocation())) {
             target = bot.getLocation().clone();
+            resetRouteProgress();
             navigator.stop();
             return true;
         }
@@ -40,21 +82,33 @@ final class WeatherShelterRoutine {
                 target.getBlockX() >> 4, target.getBlockZ() >> 4)
                 || !isShelter(target))) {
             target = null;
+            resetRouteProgress();
         }
 
         if (target == null && tick >= nextSearchTick) {
             target = findShelter(bot, navigator);
             nextSearchTick = tick + Math.max(40,
                     plugin.getConfig().getInt("life.rain-shelter.scan-interval-ticks", 100));
+            resetRouteProgress();
         }
         if (target == null) return false;
 
-        if (bot.getLocation().distanceSquared(target) <= 2.25) {
+        trackRouteProgress(bot, tick);
+        if (isRouteStalled(tick, lastProgressTick)) {
+            plugin.getLogger().warning("[IgrokAI] RAIN_SHELTER_ROUTE_STALLED; releasing navigation "
+                    + "to avoid blocking survival tasks.");
             navigator.stop();
-            return true;
+            target = null;
+            resetRouteProgress();
+            nextSearchTick = tick + 60;
+            return false;
         }
+
+        // Do not park 1-1.5 blocks outside a roof and treat that as shelter.
+        // Only the actual isShelter(bot location) check above permits waiting.
         if (!navigator.moveTo(target)) {
             target = null;
+            resetRouteProgress();
             nextSearchTick = tick + 60;
             return false;
         }

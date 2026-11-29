@@ -43,7 +43,9 @@ final class FakePlayerController {
     }
 
     boolean isSpawned() { return bot != null && !bot.isRemoved(); }
-    boolean isBot(Player player) { return isSpawned() && player.getUniqueId().equals(bot.getUUID()); }
+    // Death can mark the entity removed before PlayerDeathEvent is dispatched.
+    // Keep identity detection independent from its live-world status.
+    boolean isBot(Player player) { return bot != null && player != null && player.getUniqueId().equals(bot.getUUID()); }
     Location location() { return isSpawned() ? bot.getBukkitEntity().getLocation().clone() : null; }
     Player bukkitPlayer() { return isSpawned() ? bot.getBukkitEntity() : null; }
 
@@ -102,7 +104,22 @@ final class FakePlayerController {
             // PlayerList.placeNewPlayer expects an active channel. A bare Connection has
             // no channel and crashes in setupInboundProtocol. EmbeddedChannel provides
             // a local, socket-free channel for this server-side fake player.
-            channel = new EmbeddedChannel(networkConnection);
+            // Paper 1.21.4 casts the connection's remote address to
+            // InetSocketAddress while handling disconnects. Netty's default
+            // EmbeddedChannel exposes EmbeddedSocketAddress and crashes shutdown.
+            // Keep the channel fully embedded/offline, but provide ordinary
+            // loopback socket addresses for Paper's connection diagnostics.
+            channel = new EmbeddedChannel(networkConnection) {
+                @Override
+                protected java.net.SocketAddress localAddress0() {
+                    return new java.net.InetSocketAddress("127.0.0.1", 0);
+                }
+
+                @Override
+                protected java.net.SocketAddress remoteAddress0() {
+                    return new java.net.InetSocketAddress("127.0.0.1", 25565);
+                }
+            };
             // Configure the same five-chunk client view as an ordinary player before
             // registration, because PlayerList immediately creates chunk tickets.
             created = new IgrokServerPlayer(server, level, profile, networkConnection, registrationClientInfo);
@@ -262,28 +279,65 @@ final class FakePlayerController {
         setter.accept(contents);
     }
 
-    void remove() {
+    /**
+     * Removes the fake player through Paper's authoritative PlayerList path.
+     *
+     * A dead ServerPlayer may already have isRemoved() == true while its profile
+     * is still registered in PlayerList. Skipping it and clearing our reference
+     * leaves the name/UUID occupied forever, so the watchdog can never respawn it.
+     * Keep the reference until PlayerList no longer returns this exact player.
+     */
+    boolean remove() {
         saveInventory();
         IgrokServerPlayer current = bot;
+        if (current == null) {
+            closeFakeChannel();
+            return true;
+        }
+
+        String name = current.getGameProfile().getName();
+        try {
+            Player registered = Bukkit.getPlayerExact(name);
+            boolean sameRegisteredPlayer = registered instanceof org.bukkit.craftbukkit.entity.CraftPlayer craft
+                    && craft.getHandle() == current;
+            if (sameRegisteredPlayer) {
+                // Mark first: closing the embedded channel after PlayerList.remove()
+                // must not invoke a second disconnect/removal and retire the scheduler twice.
+                current.markDisconnectHandled();
+                MinecraftServer server = ((CraftServer) Bukkit.getServer()).getServer();
+                server.getPlayerList().remove(current);
+            } else if (!current.isRemoved()) {
+                // Recovery for a partially registered player that is no longer in
+                // PlayerList but still has a live entity connection.
+                current.connection.onDisconnect(new DisconnectionDetails(Component.literal("Igrok removed")));
+            }
+        } catch (Throwable error) {
+            plugin.getLogger().warning("Could not remove Igrok from Paper PlayerList: " + error.getMessage());
+        }
+
+        Player remaining = Bukkit.getPlayerExact(name);
+        boolean samePlayerStillRegistered = remaining instanceof org.bukkit.craftbukkit.entity.CraftPlayer craft
+                && craft.getHandle() == current;
+        if (samePlayerStillRegistered) {
+            plugin.getLogger().warning("Igrok is still present in Paper PlayerList after cleanup; retaining its handle for the next watchdog retry.");
+            closeFakeChannel();
+            return false;
+        }
+
         bot = null;
+        closeFakeChannel();
+        plugin.getLogger().info("[IgrokAI] PLAYERLIST_REMOVE_OK name=" + name);
+        return true;
+    }
+
+    private void closeFakeChannel() {
         EmbeddedChannel channel = fakeChannel;
         fakeChannel = null;
+        if (channel == null) return;
         try {
-            if (current != null && !current.isRemoved()) {
-                try {
-                    current.connection.onDisconnect(new DisconnectionDetails(Component.literal("Igrok removed")));
-                } catch (Throwable error) {
-                    plugin.getLogger().warning("Could not cleanly remove Igrok: " + error.getMessage());
-                    current.remove(net.minecraft.world.entity.Entity.RemovalReason.DISCARDED);
-                }
-            }
-        } finally {
-            if (channel != null) {
-                try { channel.finishAndReleaseAll(); }
-                catch (Throwable error) {
-                    plugin.getLogger().warning("Could not close Igrok channel: " + error.getMessage());
-                }
-            }
+            channel.finishAndReleaseAll();
+        } catch (Throwable error) {
+            plugin.getLogger().warning("Could not close Igrok channel: " + error.getMessage());
         }
     }
 }

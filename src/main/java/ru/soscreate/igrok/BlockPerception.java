@@ -28,6 +28,10 @@ final class BlockPerception {
     private BlockPerception() { }
 
     static boolean canSee(Location eye, Block target, double maxDistance) {
+        return canSee(eye, target, maxDistance, false);
+    }
+
+    static boolean canSee(Location eye, Block target, double maxDistance, boolean leavesTransparent) {
         if (eye == null || eye.getWorld() == null || target == null
                 || target.getWorld() != eye.getWorld() || maxDistance <= 0.0) return false;
         World world = eye.getWorld();
@@ -50,7 +54,9 @@ final class BlockPerception {
 
             Block hitBlock = hit.getHitBlock();
             if (sameBlock(hitBlock, target)) return true;
-            if (!isTransparentForVision(hitBlock.getType())) return false;
+            String hitName = hitBlock.getType().name();
+            boolean leafScreen = leavesTransparent && hitName.endsWith("_LEAVES");
+            if (!isTransparentForVision(hitBlock.getType()) && !leafScreen) return false;
 
             double advance = rayStart.toVector().distance(hit.getHitPosition()) + 0.06;
             if (!Double.isFinite(advance) || advance < 0.02) advance = 0.06;
@@ -61,6 +67,11 @@ final class BlockPerception {
     }
 
     static List<Observation> nearbyVisible(Player player, int radius, int limit) {
+        return nearbyVisible(player, radius, limit, false);
+    }
+
+    static List<Observation> nearbyVisible(Player player, int radius, int limit,
+                                           boolean leavesTransparent) {
         List<Observation> visible = new ArrayList<>();
         if (player == null || !player.isOnline() || radius < 1 || limit < 1) return visible;
         World world = player.getWorld();
@@ -71,21 +82,22 @@ final class BlockPerception {
         int minZ = origin.getBlockZ() - radius;
         int maxZ = origin.getBlockZ() + radius;
         int minY = Math.max(world.getMinHeight(), origin.getBlockY() - 4);
-        int maxY = Math.min(world.getMaxHeight() - 2, origin.getBlockY() + 5);
+        int maxY = Math.min(world.getMaxHeight() - 2,
+                origin.getBlockY() + (leavesTransparent ? 12 : 5));
 
         // Limit the number of expensive ray tests per chat observation.
         int inspected = 0;
-        for (int x = minX; x <= maxX && inspected < 2200; x++) {
-            for (int z = minZ; z <= maxZ && inspected < 2200; z++) {
+        for (int x = minX; x <= maxX && inspected < 900; x++) {
+            for (int z = minZ; z <= maxZ && inspected < 900; z++) {
                 if (!world.isChunkLoaded(x >> 4, z >> 4)) continue;
-                for (int y = minY; y <= maxY && inspected < 2200; y++) {
+                for (int y = minY; y <= maxY && inspected < 900; y++) {
                     Material type = world.getBlockAt(x, y, z).getType();
                     if (!isInteresting(type)) continue;
                     inspected++;
                     Block block = world.getBlockAt(x, y, z);
                     Location center = block.getLocation().add(0.5, 0.5, 0.5);
                     double distance = Math.sqrt(eye.distanceSquared(center));
-                    if (distance > radius || !canSee(eye, block, radius)) continue;
+                    if (distance > radius || !canSee(eye, block, radius, leavesTransparent)) continue;
                     visible.add(new Observation(type, block.getLocation(), distance));
                 }
             }

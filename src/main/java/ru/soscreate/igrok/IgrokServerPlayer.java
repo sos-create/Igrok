@@ -29,7 +29,16 @@ final class IgrokServerPlayer extends ServerPlayer {
     }
 
     void restoreFakeListener() {
+        // PlayerList.placeNewPlayer temporarily installs a normal listener.
+        // Restore the fake listener in the player and in the live PLAY protocol
+        // pipeline; changing only ServerPlayer.connection leaves the network
+        // Connection bound to the stale listener and causes duplicate removal.
         this.connection = fakeListener;
+        fakeListener.rebindPlayListener();
+    }
+
+    void markDisconnectHandled() {
+        fakeListener.markDisconnectHandled();
     }
 
     void setMovementIntent(double directionX, double directionZ, double speed) {

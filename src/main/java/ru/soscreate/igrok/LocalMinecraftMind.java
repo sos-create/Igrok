@@ -22,7 +22,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.Locale;
-import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.LinkedBlockingDeque;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadFactory;
@@ -52,6 +52,26 @@ final class LocalMinecraftMind implements AutoCloseable {
             здоровье, голод, текущую цель, характер, навыки и прошлые ошибки. Это не чат:
             сейчас нужно принять игровое решение и передать его исполнительной системе.
 
+            Работай как стратегический слой многоуровневого разума:
+            1. Сначала оцени немедленную опасность и потребности выживания.
+            2. Затем проверь, может ли текущая задача быть завершена имеющимися предметами,
+               инструментами и доступными маршрутами.
+            3. Сравни пользу нескольких следующих целей: развитие инструментов, еда,
+               убежище, полезные запасы, исследование и восстановление.
+            4. Не выбирай дорогую или рискованную цель, если нет нужного инструмента,
+               прочности, свободного места, еды или безопасного пути.
+            5. Учитывай не только ближайшую выгоду, но и следующий этап: например,
+               древесина может быть нужна для верстака, верстак — для кирки, кирка —
+               для камня и руды, руда — для улучшения снаряжения.
+            6. Если задача не приносит прогресса, не повторяй её вслепую: предложи сменить
+               участок, маршрут, ресурс или заняться подготовкой.
+            7. Не перебивай действие, которое реально продвигается, ради случайной новой идеи.
+
+            После стратегического выбора отдельная обучаемая тактическая сеть сравнит 512
+            вариантов поведения (8 целей × 8 тактик маршрута × 8 профилей риска). Не выдумывай
+            координаты и не отдавай ей команды обходить ограничения: все варианты проверяются
+            реальным состоянием мира и правилами безопасности.
+
             Доступные цели:
             MINE — добывать указанный ресурс, если он нужен для инструментов, еды, укрытия или развития.
             EXPLORE — исследовать местность, искать ресурсы, структуры, безопасные маршруты и интересные места.
@@ -66,6 +86,24 @@ final class LocalMinecraftMind implements AutoCloseable {
             видимые угрозы и уже начатую работу. Если голод 8/20 или ниже и еды в инвентаре
             нет, выбирай HUNT. Если текущая добыча или маршрут реально продвигается, сохраняй
             эту цель до завершения. Не меняй цель без причины. Не выдумывай блоки и предметы.
+
+            ПРАКТИЧЕСКАЯ ПАМЯТЬ О ДОБЫЧЕ И СТРОИТЕЛЬСТВЕ:
+            - Перед копанием проверь инструмент, прочность, факелы, еду и свободное место.
+            - Не копай прямо под собой и не ломай блок над головой, если сверху может упасть
+              гравий или песок. Не вскрывай лаву/воду вслепую: сначала оставь блок-барьер.
+            - Для выхода из ямы сначала ищи существующий проход и безопасный склон. Если пути нет,
+              прокладывай ступенчатый тоннель вверх: ломай блок перед собой и блок над направлением
+              движения, оставляй опору под ногами; не делай вертикальную шахту.
+            - При угрозе лавы отступай и закрывай поток полными блоками. Не продолжай путь через
+              огонь, обрыв или удушающие блоки.
+            - Для временного подъёма используй полные блоки как ступени и опоры; проверяй площадку
+              и свободное место для головы. Не ставь блоки так, чтобы запереть себя.
+            - Для постоянной постройки сначала выбери ровное безопасное место, оцени запас блоков,
+              затем сделай основание, опоры/стены, крышу и выход. Не перекрывай двери, кровати,
+              сундуки и рабочие станции. Всегда сохраняй путь отхода.
+            - Если несколько попыток подряд не дают прогресса, остановись, пересмотри маршрут,
+              попробуй другой угол/высоту и запомни причину неудачи.
+            - Прямая просьба игрока срочно выбраться важнее исследования, сна и обычной добычи.
 
             Срочное уклонение, столкновения, поиск пути, добыча конкретного блока,
             крафт и физическое управление выполняют игровые контроллеры; ты выбираешь
@@ -122,7 +160,9 @@ final class LocalMinecraftMind implements AutoCloseable {
 
     private final IgrokPlugin plugin;
     private final HttpClient http;
+    private final LinkedBlockingDeque<Runnable> inferenceQueue = new LinkedBlockingDeque<>(8);
     private final ThreadPoolExecutor worker;
+    private final Object queueLock = new Object();
     private final Object startupLock = new Object();
 
     private volatile Process serverProcess;
@@ -144,7 +184,30 @@ final class LocalMinecraftMind implements AutoCloseable {
             return thread;
         };
         this.worker = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
-                new ArrayBlockingQueue<>(4), factory, new ThreadPoolExecutor.AbortPolicy());
+                inferenceQueue, factory, new ThreadPoolExecutor.AbortPolicy());
+    }
+
+    /** One inference thread caps CPU/RAM. Chat is prioritized over queued strategy requests. */
+    private void submit(Runnable task, boolean prioritize) {
+        synchronized (queueLock) {
+            if (closing || worker.isShutdown()) throw new RejectedExecutionException("inference worker is closing");
+            if (worker.getPoolSize() == 0) { worker.execute(task); return; }
+            boolean accepted = prioritize ? inferenceQueue.offerFirst(task) : inferenceQueue.offerLast(task);
+            if (!accepted) throw new RejectedExecutionException("inference queue is full");
+        }
+    }
+
+    static int dialogueTokenBudget(int configured) { return clamp(configured, 48, 96); }
+    static int dialogueTimeoutSeconds(int configured) { return clamp(configured, 25, 60); }
+    static int gameplayTimeoutSeconds(int configured) { return clamp(configured, 25, 60); }
+
+    static boolean inferenceQueueSelfTest() {
+        LinkedBlockingDeque<Integer> queue = new LinkedBlockingDeque<>(3);
+        return queue.offerLast(1) && queue.offerLast(2) && queue.offerFirst(0)
+                && queue.pollFirst() == 0 && queue.pollFirst() == 1
+                && queue.pollFirst() == 2 && queue.isEmpty()
+                && dialogueTokenBudget(128) == 96 && dialogueTokenBudget(72) == 72
+                && dialogueTimeoutSeconds(20) == 25 && gameplayTimeoutSeconds(20) == 25;
     }
 
     boolean enabled() {
@@ -155,7 +218,7 @@ final class LocalMinecraftMind implements AutoCloseable {
     void start() {
         if (closing || !enabled()) return;
         try {
-            worker.execute(() -> {
+            submit(() -> {
                 if (closing || !ensureStarted()) return;
                 if (plugin.getConfig().getBoolean("local-mind.startup-self-test", true)) {
                     try {
@@ -180,64 +243,42 @@ final class LocalMinecraftMind implements AutoCloseable {
                         if (!closing) warn("Проверка генерации не прошла: " + shortError(error));
                     }
                 }
-            });
-        } catch (RejectedExecutionException ignored) {
-            // Plugin is shutting down.
-        }
+            }, false);
+        } catch (RejectedExecutionException ignored) { }
     }
 
-    /**
-     * Requests a high-level autonomous gameplay choice. The snapshot is built on
-     * the Paper thread by the caller; model inference stays on the AI worker.
-     */
     CompletableFuture<GameDecision> chooseGameAction(String minecraftContext) {
         CompletableFuture<GameDecision> result = new CompletableFuture<>();
-        if (closing || !enabled()) {
-            result.complete(null);
-            return result;
-        }
+        if (closing || !enabled()) { result.complete(null); return result; }
         try {
-            worker.execute(() -> {
+            submit(() -> {
                 try {
-                    if (closing || !ensureStarted()) {
-                        result.complete(null);
-                        return;
-                    }
+                    if (closing || !ensureStarted()) { result.complete(null); return; }
                     result.complete(inferGameDecision(minecraftContext));
                 } catch (Exception error) {
                     if (!closing) warn("Нейросеть не смогла выбрать игровую цель: " + shortError(error));
                     result.complete(null);
                 }
-            });
-        } catch (RejectedExecutionException error) {
-            result.complete(null);
-        }
+            }, false);
+        } catch (RejectedExecutionException error) { result.complete(null); }
         return result;
     }
 
     CompletableFuture<Answer> ask(String playerName, String message, String minecraftContext) {
         CompletableFuture<Answer> result = new CompletableFuture<>();
-        if (closing || !enabled()) {
-            result.complete(null);
-            return result;
-        }
+        if (closing || !enabled()) { result.complete(null); return result; }
         try {
-            worker.execute(() -> {
+            submit(() -> {
                 try {
-                    if (closing || !ensureStarted()) {
-                        result.complete(null);
-                        return;
-                    }
+                    if (closing || !ensureStarted()) { result.complete(null); return; }
                     result.complete(infer(playerName, message, minecraftContext));
                 } catch (Exception error) {
                     warn("Локальная модель не ответила: " + shortError(error)
                             + ". Использую встроенный резервный диалог.");
                     result.complete(null);
                 }
-            });
-        } catch (RejectedExecutionException error) {
-            result.complete(null);
-        }
+            }, true);
+        } catch (RejectedExecutionException error) { result.complete(null); }
         return result;
     }
 
@@ -357,7 +398,7 @@ final class LocalMinecraftMind implements AutoCloseable {
     }
 
     private void startProcess(Path executable, Path model, int port) throws IOException {
-        int threads = clamp(plugin.getConfig().getInt("local-mind.threads", 2), 1, 8);
+        int threads = clamp(plugin.getConfig().getInt("local-mind.threads", 1), 1, 2); // Single-threaded by default.
         ProcessBuilder builder = new ProcessBuilder(
                 executable.toAbsolutePath().toString(),
                 "--model", model.toAbsolutePath().toString(),
@@ -393,11 +434,11 @@ final class LocalMinecraftMind implements AutoCloseable {
         URI endpoint = completionEndpoint;
         if (!ready || endpoint == null) return null;
 
-        int outputTokens = clamp(plugin.getConfig().getInt("local-mind.response-tokens", 128), 48, 180);
+        int outputTokens = dialogueTokenBudget(plugin.getConfig().getInt("local-mind.response-tokens", 72));
         double temperature = clamp(plugin.getConfig().getDouble("local-mind.temperature", 0.30), 0.1, 0.8);
         String prompt = "<|im_start|>user\n"
                 + "[NOTHINK]\n" + ROLE_PROMPT + "\n"
-                + "ИГРОВОЙ КОНТЕКСТ:\n" + clean(context, 7600) + "\n"
+                + "ИГРОВОЙ КОНТЕКСТ:\n" + clean(context, 4800) + "\n"
                 + "СОБЕСЕДНИК: " + clean(playerName, 48) + "\n"
                 + "СООБЩЕНИЕ: " + clean(message, 240) + "\n"
                 + "ОТВЕТ ИГРОКА:\n"
@@ -415,7 +456,7 @@ final class LocalMinecraftMind implements AutoCloseable {
         stop.add("<|im_start|>");
         payload.add("stop", stop);
 
-        int timeoutSeconds = clamp(plugin.getConfig().getInt("local-mind.request-timeout-seconds", 50), 10, 120);
+        int timeoutSeconds = dialogueTimeoutSeconds(plugin.getConfig().getInt("local-mind.request-timeout-seconds", 30));
         HttpRequest request = HttpRequest.newBuilder(endpoint)
                 .timeout(Duration.ofSeconds(timeoutSeconds))
                 .header("Content-Type", "application/json; charset=utf-8")
@@ -444,13 +485,13 @@ final class LocalMinecraftMind implements AutoCloseable {
         String prompt = "<|im_start|>user\n[NOTHINK]\n"
                 + GAME_DIRECTOR_PROMPT + "\n"
                 + "АКТУАЛЬНОЕ СОСТОЯНИЕ ИГРОКА:\n"
-                + clean(minecraftContext, 7600) + "\n"
+                + clean(minecraftContext, 3200) + "\n"
                 + "Верни ровно объект JSON вида {\\\"goal\\\":\\\"EXPLORE\\\",\\\"resource\\\":\\\"wood\\\"}.\n"
                 + "<|im_end|>\n<|im_start|>assistant\n";
 
         JsonObject payload = new JsonObject();
         payload.addProperty("prompt", prompt);
-        payload.addProperty("n_predict", 48);
+        payload.addProperty("n_predict", 24);
         payload.addProperty("temperature", 0.15);
         payload.addProperty("top_k", 10);
         payload.addProperty("top_p", 0.90);
@@ -461,7 +502,8 @@ final class LocalMinecraftMind implements AutoCloseable {
         stop.add("<|im_start|>");
         payload.add("stop", stop);
 
-        int timeoutSeconds = clamp(plugin.getConfig().getInt("local-mind.request-timeout-seconds", 50), 10, 120);
+        // Strategy output is a short JSON decision; cap its wait so queued chat can be served.
+        int timeoutSeconds = gameplayTimeoutSeconds(plugin.getConfig().getInt("local-mind.request-timeout-seconds", 30));
         HttpRequest request = HttpRequest.newBuilder(endpoint)
                 .timeout(Duration.ofSeconds(timeoutSeconds))
                 .header("Content-Type", "application/json; charset=utf-8")
@@ -630,8 +672,10 @@ final class LocalMinecraftMind implements AutoCloseable {
 
     @Override
     public void close() {
-        closing = true;
-        worker.shutdownNow();
+        synchronized (queueLock) {
+            closing = true;
+            worker.shutdownNow();
+        }
         synchronized (startupLock) {
             stopProcess();
         }

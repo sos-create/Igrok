@@ -1,4 +1,4 @@
-# Igrok 0.9.83 configuration
+# Igrok 0.9.105 configuration
 # Restore the original NewCart/CustomWorldHeight Overworld bounds before
 # Paper reads saved chunk data. Keep these values for this existing world.
 world-height:
@@ -13,7 +13,7 @@ world-height:
 skin-owner: ""
 bot-name: Igrok
 # World whose vanilla world-spawn X/Z is used for every Igrok appearance and death respawn.
-# Igrok checks the configured spawn Y, then searches up to 32 blocks for safe solid ground; saved underground coordinates are never spawn points.
+# Igrok checks the configured spawn Y, then scans actual solid blocks in the spawn-height band, never stale heightmap data; saved underground coordinates are never spawn points.
 spawn-world: ""
 auto-spawn: true
 auto-respawn: true
@@ -62,7 +62,7 @@ brain:
   enabled: true
   think-interval-ticks: 20
   # Embedded language model selects the high-level survival goal asynchronously.
-  neural-decision-interval-ticks: 200
+  neural-decision-interval-ticks: 1200
   exploration:
     enabled: true
   idle-wander:
@@ -73,6 +73,8 @@ brain:
   mining:
     search-radius: 10
     scan-interval-ticks: 20
+    # Maximum block reads per brain pulse; prevents large synchronous ore scans.
+    scan-block-budget-per-tick: 384
     break-ticks: 28
     blocks-per-order: 12
     prospecting:
@@ -102,13 +104,14 @@ chunks:
 # Knowledge combines the built-in Minecraft tree with the live recipes registered by this Paper server.
 # Native CPU runtime currently supports Windows x64 and Linux x64.
 # The model starts automatically after plugin enable, outside the server tick.
+# Pending chat is prioritized; inference remains single-threaded by default.
 local-mind:
   enabled: true
-  threads: 2
+  threads: 1
   startup-timeout-seconds: 90
-  request-timeout-seconds: 50
+  request-timeout-seconds: 30
   context-tokens: 4096
-  response-tokens: 128
+  response-tokens: 80
   # The model's strategic decisions are limited to safe, predefined gameplay goals.
   temperature: 0.30
   startup-self-test: true
