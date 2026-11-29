@@ -118,6 +118,10 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         skills.load();
         brain = new AgentBrain(this, memory);
         cognition = new CognitiveNetwork(new File(new File(getDataFolder(), "memory"), "cognition.yml"));
+        if (!cognition.practicalOrderParserSelfTest()) {
+            throw new IllegalStateException("Igrok practical-order parser self-test failed");
+        }
+        getLogger().info("[IgrokAI] PRACTICAL_ORDER_SELF_TEST_OK");
         localMind = new LocalMinecraftMind(this);
         localMind.start();
         brain.loadState(stateData);
