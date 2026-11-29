@@ -177,6 +177,27 @@ final class AgentBrain {
         return suggested;
     }
 
+    /**
+     * IDLE is not allowed to cancel a concrete task that is still active.
+     * AutonomousPlanner uses IDLE as a "craft from inventory" work signal, but
+     * crafting may fail because a recipe/station/protection condition is missing.
+     * In that case the current route must keep running instead of becoming a
+     * permanent stand-still. Only an explicit pause or a higher-priority safety
+     * action may stop it.
+     */
+    static GoalPlanner.Goal preserveActiveTaskFromIdle(GoalPlanner.Goal candidate,
+                                                       boolean miningProgress,
+                                                       boolean explorationActive,
+                                                       boolean huntingActive,
+                                                       boolean sleeping) {
+        if (candidate != GoalPlanner.Goal.IDLE) return candidate;
+        if (sleeping) return GoalPlanner.Goal.SLEEP;
+        if (huntingActive) return GoalPlanner.Goal.HUNT;
+        if (miningProgress) return GoalPlanner.Goal.MINE;
+        if (explorationActive) return GoalPlanner.Goal.EXPLORE;
+        return candidate;
+    }
+
     static boolean autonomyArbitrationSelfTest() {
         return arbitrateNeuralGoal(GoalPlanner.Goal.MINE, GoalPlanner.Goal.IDLE) == GoalPlanner.Goal.MINE
                 && arbitrateNeuralGoal(GoalPlanner.Goal.MINE, GoalPlanner.Goal.EXPLORE) == GoalPlanner.Goal.EXPLORE
@@ -187,6 +208,18 @@ final class AgentBrain {
                 && gateNeuralMiningAfterFailure(GoalPlanner.Goal.MINE, false, true) == GoalPlanner.Goal.MINE
                 && gateNeuralMiningAfterFailure(GoalPlanner.Goal.MINE, true, false) == GoalPlanner.Goal.MINE
                 && gateNeuralMiningAfterFailure(GoalPlanner.Goal.EXPLORE, false, false) == GoalPlanner.Goal.EXPLORE
+                && preserveActiveTaskFromIdle(GoalPlanner.Goal.IDLE, false, true, false, false)
+                    == GoalPlanner.Goal.EXPLORE
+                && preserveActiveTaskFromIdle(GoalPlanner.Goal.IDLE, true, false, false, false)
+                    == GoalPlanner.Goal.MINE
+                && preserveActiveTaskFromIdle(GoalPlanner.Goal.IDLE, false, false, true, false)
+                    == GoalPlanner.Goal.HUNT
+                && preserveActiveTaskFromIdle(GoalPlanner.Goal.IDLE, false, false, false, true)
+                    == GoalPlanner.Goal.SLEEP
+                && preserveActiveTaskFromIdle(GoalPlanner.Goal.IDLE, false, false, false, false)
+                    == GoalPlanner.Goal.IDLE
+                && preserveActiveTaskFromIdle(GoalPlanner.Goal.FLEE, false, true, false, false)
+                    == GoalPlanner.Goal.FLEE
                 && !hasVerifiedMiningProgress(true, false, false, 0)
                 && !hasVerifiedMiningProgress(true, false, false, 80)
                 && !hasVerifiedMiningProgress(true, true, false, 160)
@@ -1552,6 +1585,28 @@ final class AgentBrain {
             chosen = GoalPlanner.Goal.IDLE;
             decisionReason = "Разведка недавно не нашла безопасный путь; жду перед следующей попыткой.";
             decisionConfidence = 0.65;
+        }
+
+        // Do not let an inventory-crafting proposal cancel a route or other
+        // concrete action that is still in progress. This guard runs AFTER the
+        // autonomous policy has proposed its goal and BEFORE the neural model sees
+        // the arbitration baseline, so neither policy can turn an active task into
+        // IDLE while its executor is still working.
+        boolean verifiedMiningTask = goal == GoalPlanner.Goal.MINE && hasVerifiedMiningProgress(
+                miningRequested, miningTarget != null,
+                minedThisTask != lastTaskMinedCount || miningTicks > lastTaskMiningTicks,
+                tickCounter - lastTaskProgressTick);
+        boolean verifiedHuntTask = goal == GoalPlanner.Goal.HUNT && foodTarget != null
+                && foodTarget.isValid() && !foodTarget.isDead();
+        GoalPlanner.Goal idleGuardedGoal = preserveActiveTaskFromIdle(chosen,
+                verifiedMiningTask, explorationRequested || exploreTarget != null,
+                verifiedHuntTask, bot.isSleeping());
+        if (idleGuardedGoal != chosen) {
+            plugin.getLogger().fine("[IgrokAI] AUTONOMY_IDLE_GUARD preserved="
+                    + idleGuardedGoal.name() + " rejected=IDLE");
+            chosen = idleGuardedGoal;
+            decisionReason = "Продолжаю незавершённую задачу: предложение заняться крафтом не должно останавливать уже начатое действие.";
+            decisionConfidence = Math.max(decisionConfidence, 0.86);
         }
 
         // A critical survival rule is stronger than follow/attack requests.
