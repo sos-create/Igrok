@@ -58,7 +58,12 @@ jobs:
               bad = archive.testzip()
           assert bad is None, f"Corrupt JAR entry: {bad}"
           assert not any(name.startswith("embedded-ai/") for name in names), "Unexpected embedded model/runtime assets"
-          print("Compact model-free plugin archive verified.")
+          corpus_name = "ai-data/dialogue-seed-ru.jsonl"
+          assert corpus_name in names, "Dialogue corpus missing from JAR resources"
+          import json
+          rows = [json.loads(line) for line in archive.read(corpus_name).decode("utf-8").splitlines() if line.strip()]
+          assert len(rows) == 1000, f"Expected 1000 bundled dialogue examples, got {len(rows)}"
+          print(f"Compact JAR verified; bundled dialogue corpus contains {len(rows)} examples.")
           PY
       - name: Upload plugin artifact
         uses: actions/upload-artifact@v4
@@ -163,7 +168,12 @@ jobs:
               corrupt = archive.testzip()
           assert corrupt is None, f"Corrupt JAR entry: {corrupt}"
           assert not any(name.startswith("embedded-ai/") for name in names), "Unexpected embedded model/runtime assets"
-          print(f"Windows model-free JAR verified: {jar.stat().st_size:,} bytes")
+              corpus_name = "ai-data/dialogue-seed-ru.jsonl"
+              assert corpus_name in names, "Dialogue corpus missing from JAR resources"
+              import json
+              rows = [json.loads(line) for line in archive.read(corpus_name).decode("utf-8").splitlines() if line.strip()]
+              assert len(rows) == 1000, f"Expected 1000 bundled dialogue examples, got {len(rows)}"
+          print(f"Windows JAR verified: {jar.stat().st_size:,} bytes; bundled corpus: {len(rows)} examples")
           '@ | Set-Content -Path "verify_jar.py" -Encoding UTF8
           python verify_jar.py
 
