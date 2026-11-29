@@ -62,6 +62,8 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
     private long nextRespawnAttemptAtMillis;
     private BukkitTask respawnSmokeTestTask;
     private boolean respawnSmokeTestStarted;
+    private BukkitTask miningSmokeTestTask;
+    private boolean miningSmokeTestStarted;
     private BukkitTask brainTask;
     private BukkitTask memorySaveTask;
     private BukkitTask stateSaveTask;
@@ -162,6 +164,7 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         if (respawnTask != null) respawnTask.cancel();
         if (respawnWatchdogTask != null) respawnWatchdogTask.cancel();
         if (respawnSmokeTestTask != null) respawnSmokeTestTask.cancel();
+        if (miningSmokeTestTask != null) miningSmokeTestTask.cancel();
         if (chunkAreaManager != null) chunkAreaManager.stop();
         if (skinFallbackTask != null) skinFallbackTask.cancel();
         if (dialogue != null) dialogue.shutdown();
@@ -464,6 +467,7 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
                     respawnSmokeTestTask = null;
                     getLogger().info("[IgrokAI] RESPAWN_SMOKE_TEST_OK oldEntity="
                             + originalEntityId + " newEntity=" + replacement.getEntityId());
+                    startMiningSmokeTestIfRequested(replacement);
                     return;
                 }
                 if (waitedTicks[0] >= 600) {
@@ -473,6 +477,53 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
                 }
             }, 10L, 10L);
         }, 40L);
+    }
+
+    
+    /**
+     * CI-only real gameplay check: with a basic wooden pickaxe, Igrok must
+     * physically break the first block of a branch-mining tunnel and walk into
+     * the newly cleared cell. This catches regressions where it only scans while
+     * standing still. Disabled on normal servers.
+     */
+    private void startMiningSmokeTestIfRequested(Player bot) {
+        if (!Boolean.getBoolean("igrok.test.mining") || miningSmokeTestStarted) return;
+        if (brain == null || bot == null || !bot.isOnline()) return;
+        miningSmokeTestStarted = true;
+
+        bot.getInventory().setItem(0, new org.bukkit.inventory.ItemStack(Material.WOODEN_PICKAXE, 1));
+        bot.getInventory().setHeldItemSlot(0);
+        Location start = bot.getLocation().clone();
+        if (!brain.requestMining("stone")) {
+            getLogger().severe("[IgrokAI] MINING_SMOKE_TEST_FAILED: could not start mining task.");
+            return;
+        }
+        getLogger().info("[IgrokAI] MINING_SMOKE_TEST_ARMED start="
+                + start.getBlockX() + "," + start.getBlockY() + "," + start.getBlockZ());
+
+        final int[] waitedTicks = {0};
+        miningSmokeTestTask = Bukkit.getScheduler().runTaskTimer(this, () -> {
+            waitedTicks[0] += 10;
+            Player current = controller == null ? null : controller.bukkitPlayer();
+            if (current == null || !current.isOnline() || current.isDead()) return;
+            int mined = brain.miningProgressForSmokeTest();
+            double moved = current.getLocation().distanceSquared(start);
+            if (mined >= 1 && moved >= 0.75) {
+                miningSmokeTestTask.cancel();
+                miningSmokeTestTask = null;
+                getLogger().info("[IgrokAI] MINING_SMOKE_TEST_OK mined=" + mined
+                        + " movedDistance=" + String.format(java.util.Locale.ROOT, "%.2f", Math.sqrt(moved))
+                        + " state=" + brain.state());
+                return;
+            }
+            if (waitedTicks[0] >= 1200) {
+                miningSmokeTestTask.cancel();
+                miningSmokeTestTask = null;
+                getLogger().severe("[IgrokAI] MINING_SMOKE_TEST_FAILED: no real tunnel progress after 60 seconds. "
+                        + "mined=" + mined + " moved=" + String.format(java.util.Locale.ROOT, "%.2f", Math.sqrt(moved))
+                        + " state=" + brain.state());
+            }
+        }, 10L, 10L);
     }
 
     private void savePersistentState() {
