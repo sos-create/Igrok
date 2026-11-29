@@ -2,7 +2,7 @@ name: Build Igrok
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "fix/0.9.84-spawn-respawn-emergency-learning" ]
   pull_request:
     branches: [ "main" ]
   workflow_dispatch:
@@ -299,3 +299,30 @@ jobs:
           $model = Join-Path $runtime "plugins/Igrok/embedded-ai/model/dpp-gptV2.15-pro-260m-Q3_K_M.gguf"
           if (-not (Test-Path $model)) { throw "The embedded model was not extracted." }
           Write-Host "Windows Paper and embedded-model self-test passed. Extracted model size: $((Get-Item $model).Length) bytes."
+
+
+  publish-release:
+    name: Publish downloadable JAR
+    needs: [build-linux, build-windows]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/fix/0.9.84-spawn-respawn-emergency-learning'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download tested plugin artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: Igrok-Paper-1.21.4
+          path: dist
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.9.95
+          name: Igrok 0.9.95 — Paper 1.21.4
+          body: |
+            Сборка плагина Igrok 0.9.95 для Paper 1.21.4.
+            Проверки Linux и Windows, включая тест смерти и повторного появления бота, должны завершиться успешно до публикации.
+          files: dist/Igrok-0.9.95.jar
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
