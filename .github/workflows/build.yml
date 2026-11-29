@@ -36,8 +36,8 @@ jobs:
       - name: Verify version, size and embedded resources
         shell: bash
         run: |
-          grep -Fq "version: 0.9.93" src/main/resources/plugin.yml
-          grep -Fq 'version = "0.9.93"' build.gradle
+          grep -Fq "version: 0.9.94" src/main/resources/plugin.yml
+          grep -Fq 'version = "0.9.94"' build.gradle
           JAR="$(find build/libs -maxdepth 1 -name 'Igrok-*.jar' -print -quit)"
           test -n "$JAR"
           SIZE="$(stat -c%s "$JAR")"
@@ -94,7 +94,7 @@ jobs:
           EOF
           cd runtime
           set +e
-          timeout --signal=TERM --kill-after=15s 180s java -Xms512M -Xmx2G -jar paper.jar --nogui > server.log 2>&1
+          timeout --signal=TERM --kill-after=15s 180s java -Digrok.test.respawn=true -Xms512M -Xmx2G -jar paper.jar --nogui > server.log 2>&1
           result=$?
           set -e
           cat server.log
@@ -114,6 +114,11 @@ jobs:
           grep -Fq "[IgrokAI] SPAWN_SURFACE_POLICY_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] PRACTICAL_ORDER_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] GAME_DECISION_SELECTED" server.log
+          grep -Fq "[IgrokAI] RESPAWN_SMOKE_TEST_OK" server.log
+          if grep -Fq "[IgrokAI] RESPAWN_SMOKE_TEST_FAILED" server.log; then
+            echo "Igrok failed to respawn after a real in-game death."
+            exit 1
+          fi
           python3 - <<'PY'
           import re
           from pathlib import Path
@@ -185,13 +190,13 @@ jobs:
       - name: Verify version, size and embedded resources
         shell: pwsh
         run: |
-          if ((Get-Item "build/libs/Igrok-0.9.93.jar").Length -ge 209715200) {
+          if ((Get-Item "build/libs/Igrok-0.9.94.jar").Length -ge 209715200) {
             throw "Igrok JAR exceeds the 200 MiB limit."
           }
           @'
           import zipfile
           from pathlib import Path
-          jar = Path("build/libs/Igrok-0.9.93.jar")
+          jar = Path("build/libs/Igrok-0.9.94.jar")
           with zipfile.ZipFile(jar) as archive:
               names = set(archive.namelist())
               corrupt = archive.testzip()
@@ -213,7 +218,7 @@ jobs:
           $runtime = Join-Path $PWD "runtime"
           New-Item -ItemType Directory -Force -Path (Join-Path $runtime "plugins") | Out-Null
           Invoke-WebRequest -Uri "https://fill-data.papermc.io/v1/objects/5ee4f542f628a14c644410b08c94ea42e772ef4d29fe92973636b6813d4eaffc/paper-1.21.4-232.jar" -OutFile (Join-Path $runtime "paper.jar")
-          Copy-Item "build/libs/Igrok-0.9.93.jar" (Join-Path $runtime "plugins/Igrok.jar")
+          Copy-Item "build/libs/Igrok-0.9.94.jar" (Join-Path $runtime "plugins/Igrok.jar")
           "eula=true" | Set-Content (Join-Path $runtime "eula.txt") -Encoding ASCII
           @(
             "server-port=25565",
@@ -234,7 +239,7 @@ jobs:
           $runtime = Join-Path $PWD "runtime"
           $log = Join-Path $runtime "server-windows.log"
           $err = Join-Path $runtime "server-windows.err"
-          $process = Start-Process -FilePath "java" -ArgumentList @("-Xms512M", "-Xmx2G", "-jar", "paper.jar", "--nogui") -WorkingDirectory $runtime -RedirectStandardOutput $log -RedirectStandardError $err -PassThru
+          $process = Start-Process -FilePath "java" -ArgumentList @("-Digrok.test.respawn=true", "-Xms512M", "-Xmx2G", "-jar", "paper.jar", "--nogui") -WorkingDirectory $runtime -RedirectStandardOutput $log -RedirectStandardError $err -PassThru
           $deadline = (Get-Date).AddSeconds(240)
           $spawned = $false
           $aiReady = $false
@@ -244,6 +249,7 @@ jobs:
           $spawnPolicyReady = $false
           $orderParserReady = $false
           $surfaceReady = $false
+          $respawnReady = $false
           while ((Get-Date) -lt $deadline -and -not $process.HasExited) {
             Start-Sleep -Seconds 1
             $process.Refresh()
@@ -261,7 +267,8 @@ jobs:
                 $dz = [Math]::Abs([int]$Matches[2])
                 if ([Math]::Max($dx, $dz) -le 32) { $surfaceReady = $true }
               }
-              if ($spawned -and $aiReady -and $policyReady -and $decisionReady -and $learningReady -and $spawnPolicyReady -and $orderParserReady -and $surfaceReady) { break }
+              if ($current -match "RESPAWN_SMOKE_TEST_OK") { $respawnReady = $true }
+              if ($spawned -and $aiReady -and $policyReady -and $decisionReady -and $learningReady -and $spawnPolicyReady -and $orderParserReady -and $surfaceReady -and $respawnReady) { break }
             }
           }
           $process.Refresh()
@@ -274,7 +281,11 @@ jobs:
           if ($output -notmatch "Paper startup is complete; scheduling Igrok spawn after world initialization") {
             throw "Igrok did not wait for the completed server startup event before spawning."
           }
-          if (-not $spawned -or -not $aiReady -or -not $policyReady -or -not $decisionReady -or -not $learningReady -or -not $orderParserReady -or -not $surfaceReady) {
+          if ($output -match "RESPAWN_SMOKE_TEST_FAILED") {
+            Write-Host $output
+            throw "Paper failed to create a replacement NPC after death."
+          }
+          if (-not $spawned -or -not $aiReady -or -not $policyReady -or -not $decisionReady -or -not $learningReady -or -not $orderParserReady -or -not $surfaceReady -or -not $respawnReady) {
             Write-Host $output
             if (Test-Path $err) { Get-Content $err }
             throw "Paper spawn, safe world-spawn surface, embedded AI self-test, or neural gameplay decision did not finish within 240 seconds."

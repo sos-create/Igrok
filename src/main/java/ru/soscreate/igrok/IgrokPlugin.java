@@ -60,6 +60,8 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
     private boolean initialSpawnScheduled;
     private BukkitTask initialSpawnRetryTask;
     private long nextRespawnAttemptAtMillis;
+    private BukkitTask respawnSmokeTestTask;
+    private boolean respawnSmokeTestStarted;
     private BukkitTask brainTask;
     private BukkitTask memorySaveTask;
     private BukkitTask stateSaveTask;
@@ -159,6 +161,7 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         if (initialSpawnRetryTask != null) initialSpawnRetryTask.cancel();
         if (respawnTask != null) respawnTask.cancel();
         if (respawnWatchdogTask != null) respawnWatchdogTask.cancel();
+        if (respawnSmokeTestTask != null) respawnSmokeTestTask.cancel();
         if (chunkAreaManager != null) chunkAreaManager.stop();
         if (skinFallbackTask != null) skinFallbackTask.cancel();
         if (dialogue != null) dialogue.shutdown();
@@ -417,8 +420,52 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
                 if (chunkAreaManager != null && getConfig().getBoolean("chunks.enabled", true)) {
                     chunkAreaManager.start();
                 }
+                startRespawnSmokeTestIfRequested();
             });
         });
+    }
+
+    /**
+     * CI-only end-to-end lifecycle test: kill the first fake player and require a
+     * new ServerPlayer instance to register under the same name after automatic respawn.
+     * Disabled on ordinary servers unless the JVM flag is explicitly enabled.
+     */
+    private void startRespawnSmokeTestIfRequested() {
+        if (!Boolean.getBoolean("igrok.test.respawn") || respawnSmokeTestStarted) return;
+        Player first = controller == null ? null : controller.bukkitPlayer();
+        if (first == null) return;
+        respawnSmokeTestStarted = true;
+        int originalEntityId = first.getEntityId();
+        getLogger().info("[IgrokAI] RESPAWN_SMOKE_TEST_ARMED entity=" + originalEntityId);
+        respawnSmokeTestTask = Bukkit.getScheduler().runTaskLater(this, () -> {
+            respawnSmokeTestTask = null;
+            Player target = controller == null ? null : controller.bukkitPlayer();
+            if (target == null || target.getEntityId() != originalEntityId) {
+                getLogger().severe("[IgrokAI] RESPAWN_SMOKE_TEST_FAILED: original player vanished before test damage.");
+                return;
+            }
+            getLogger().warning("[IgrokAI] RESPAWN_SMOKE_TEST_KILLING entity=" + originalEntityId);
+            target.damage(target.getHealth() + 100.0);
+
+            final int[] waitedTicks = {0};
+            respawnSmokeTestTask = Bukkit.getScheduler().runTaskTimer(this, () -> {
+                waitedTicks[0] += 10;
+                Player replacement = controller == null ? null : controller.bukkitPlayer();
+                if (replacement != null && replacement.isValid() && !replacement.isDead()
+                        && replacement.getEntityId() != originalEntityId) {
+                    respawnSmokeTestTask.cancel();
+                    respawnSmokeTestTask = null;
+                    getLogger().info("[IgrokAI] RESPAWN_SMOKE_TEST_OK oldEntity="
+                            + originalEntityId + " newEntity=" + replacement.getEntityId());
+                    return;
+                }
+                if (waitedTicks[0] >= 600) {
+                    respawnSmokeTestTask.cancel();
+                    respawnSmokeTestTask = null;
+                    getLogger().severe("[IgrokAI] RESPAWN_SMOKE_TEST_FAILED: no replacement entity after 30 seconds.");
+                }
+            }, 10L, 10L);
+        }, 40L);
     }
 
     private void savePersistentState() {
@@ -778,7 +825,11 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
             if (!isEnabled() || spawnPending) return;
             Player current = controller == null ? null : controller.bukkitPlayer();
             if (current != null && current.isValid() && !current.isDead()) return;
-            if (controller != null) controller.remove();
+            if (controller != null && !controller.remove()) {
+                nextRespawnAttemptAtMillis = System.currentTimeMillis() + 2_000L;
+                getLogger().warning("Igrok respawn will retry after the previous fake player is fully removed from PlayerList.");
+                return;
+            }
             // Paper may finish removing the old embedded ServerPlayer asynchronously.
             // Never register a second profile with the same name while the first one
             // is still present in PlayerList; let the watchdog retry after the list clears.

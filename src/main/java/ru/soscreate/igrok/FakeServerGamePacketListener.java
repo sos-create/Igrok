@@ -34,6 +34,11 @@ final class FakeServerGamePacketListener extends ServerGamePacketListenerImpl {
 
     /** Player death, plugin shutdown and server shutdown can all request disconnect.
      * Retiring the same Paper entity scheduler twice throws Already retired. */
+    /** Prevent channel closure from running a second PlayerList removal after direct lifecycle cleanup. */
+    void markDisconnectHandled() {
+        disconnectHandled.set(true);
+    }
+
     @Override
     public void onDisconnect(DisconnectionDetails details) {
         if (!disconnectHandled.compareAndSet(false, true)) return;

@@ -37,6 +37,10 @@ final class IgrokServerPlayer extends ServerPlayer {
         fakeListener.rebindPlayListener();
     }
 
+    void markDisconnectHandled() {
+        fakeListener.markDisconnectHandled();
+    }
+
     void setMovementIntent(double directionX, double directionZ, double speed) {
         if (!Double.isFinite(directionX) || !Double.isFinite(directionZ)
                 || !Double.isFinite(speed) || speed <= 0.0) {
