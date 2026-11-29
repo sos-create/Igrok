@@ -51,6 +51,8 @@ final class SurvivalController {
     private final IgrokPlugin plugin;
     private final AutonomousPlanner autonomousPlanner = new AutonomousPlanner();
     private final RecipeKnowledge recipeKnowledge = new RecipeKnowledge();
+    private final Map<String, Long> miningCooldownUntilMillis = new HashMap<>();
+    private static final long MAX_PERSISTED_MINING_COOLDOWN_MILLIS = 15 * 60 * 1000L;
     private int nextRecipeRefreshTick;
     private boolean requestedPlankCrafting;
     private boolean requestedWoodCollectionFinished;
@@ -86,25 +88,34 @@ final class SurvivalController {
         autonomousPlanner.saveState(data);
         if (knownCraftingTable == null || knownCraftingTable.getWorld() == null) {
             data.set("survival.crafting-table.world", null);
-            return;
+        } else {
+            data.set("survival.crafting-table.world", knownCraftingTable.getWorld().getName());
+            data.set("survival.crafting-table.x", knownCraftingTable.getBlockX());
+            data.set("survival.crafting-table.y", knownCraftingTable.getBlockY());
+            data.set("survival.crafting-table.z", knownCraftingTable.getBlockZ());
         }
-        data.set("survival.crafting-table.world", knownCraftingTable.getWorld().getName());
-        data.set("survival.crafting-table.x", knownCraftingTable.getBlockX());
-        data.set("survival.crafting-table.y", knownCraftingTable.getBlockY());
-        data.set("survival.crafting-table.z", knownCraftingTable.getBlockZ());
+        for (String resource : List.of("wood", "stone", "coal", "iron", "redstone")) {
+            data.set("survival.mining-cooldowns." + resource, miningCooldownUntilMillis.getOrDefault(resource, 0L));
+        }
     }
 
     void loadState(YamlConfiguration data) {
         autonomousPlanner.loadState(data);
+        long now = System.currentTimeMillis();
+        for (String resource : List.of("wood", "stone", "coal", "iron", "redstone")) {
+            long expiresAt = data.getLong("survival.mining-cooldowns." + resource, 0L);
+            long remaining = expiresAt - now;
+            if (remaining > 0 && remaining <= MAX_PERSISTED_MINING_COOLDOWN_MILLIS) {
+                miningCooldownUntilMillis.put(resource, expiresAt);
+            }
+        }
         String worldName = data.getString("survival.crafting-table.world", "");
         if (worldName.isBlank()) return;
         World world = Bukkit.getWorld(worldName);
         if (world == null) return;
         int y = data.getInt("survival.crafting-table.y", world.getMinHeight());
         if (y < world.getMinHeight() || y >= world.getMaxHeight()) return;
-        knownCraftingTable = new Location(world,
-                data.getInt("survival.crafting-table.x"),
-                y,
+        knownCraftingTable = new Location(world, data.getInt("survival.crafting-table.x"), y,
                 data.getInt("survival.crafting-table.z"));
         nextCraftingTableScanTick = 0;
     }
@@ -331,10 +342,10 @@ final class SurvivalController {
                 plugin.skills().level("building"),
                 plugin.houseBuilder().hasCompletedProject("watchtower"),
                 plugin.houseBuilder().hasCompletedProject("workshop"),
-                tick >= nextWoodGoalTick,
-                tick >= nextStoneGoalTick,
-                tick >= nextCoalGoalTick,
-                tick >= nextIronGoalTick,
+                isMiningSearchReady("wood", tick),
+                isMiningSearchReady("stone", tick),
+                isMiningSearchReady("coal", tick),
+                isMiningSearchReady("iron", tick),
                 personality.curiosity(),
                 personality.creativity(),
                 DevelopmentTree.stage(plugin.skills()),
@@ -343,7 +354,7 @@ final class SurvivalController {
                         && (plugin.houseBuilder().hasCompletedProject("watchtower")
                             || plugin.skills().level("crafting") >= 2),
                 count(bot, Material.REDSTONE),
-                tick >= nextRedstoneGoalTick,
+                isMiningSearchReady("redstone", tick),
                 count(bot, Material.PISTON),
                 count(bot, Material.REDSTONE_BLOCK),
                 "piston_lab".equals(builder.nextProjectType()),
@@ -445,30 +456,49 @@ final class SurvivalController {
     }
 
     void deferMining(String mode, int tick) {
-        switch (mode) {
-            case "wood" -> nextWoodGoalTick = Math.max(nextWoodGoalTick, tick + 2400);
-            case "coal" -> nextCoalGoalTick = Math.max(nextCoalGoalTick, tick + 1800);
-            case "iron" -> nextIronGoalTick = Math.max(nextIronGoalTick, tick + 2400);
-            case "redstone" -> nextRedstoneGoalTick = Math.max(nextRedstoneGoalTick, tick + 2400);
-            default -> nextStoneGoalTick = Math.max(nextStoneGoalTick, tick + 1600);
+        String resource = mode == null ? "stone" : mode.toLowerCase(java.util.Locale.ROOT);
+        long cooldownMillis;
+        switch (resource) {
+            case "wood" -> { nextWoodGoalTick = Math.max(nextWoodGoalTick, tick + 2400); cooldownMillis = 120_000L; }
+            case "coal" -> { nextCoalGoalTick = Math.max(nextCoalGoalTick, tick + 1800); cooldownMillis = 90_000L; }
+            case "iron" -> { nextIronGoalTick = Math.max(nextIronGoalTick, tick + 2400); cooldownMillis = 120_000L; }
+            case "redstone" -> { nextRedstoneGoalTick = Math.max(nextRedstoneGoalTick, tick + 2400); cooldownMillis = 120_000L; }
+            default -> { resource = "stone"; nextStoneGoalTick = Math.max(nextStoneGoalTick, tick + 1600); cooldownMillis = 80_000L; }
         }
-        // Invalidate the previous MINE choice now that its search has failed.
+        miningCooldownUntilMillis.put(resource, System.currentTimeMillis() + cooldownMillis);
         cachedAutonomyDecision = null;
         cachedAutonomyCurrent = null;
         cachedAutonomyTick = Integer.MIN_VALUE;
     }
 
-    /** Shared cooldown check for both the deterministic planner and neural suggestions. */
+    private static boolean miningSearchReady(int tick, int nextSearchTick, long nowMillis, long cooldownUntilMillis) {
+        return tick >= nextSearchTick && nowMillis >= cooldownUntilMillis;
+    }
+
     boolean isMiningSearchReady(String mode, int tick) {
         String resource = mode == null ? "wood" : mode.toLowerCase(java.util.Locale.ROOT);
-        return switch (resource) {
-            case "wood" -> tick >= nextWoodGoalTick;
-            case "coal" -> tick >= nextCoalGoalTick;
-            case "iron" -> tick >= nextIronGoalTick;
-            case "redstone" -> tick >= nextRedstoneGoalTick;
-            case "stone" -> tick >= nextStoneGoalTick;
-            default -> true;
+        int nextTick = switch (resource) {
+            case "wood" -> nextWoodGoalTick;
+            case "coal" -> nextCoalGoalTick;
+            case "iron" -> nextIronGoalTick;
+            case "redstone" -> nextRedstoneGoalTick;
+            case "stone" -> nextStoneGoalTick;
+            default -> 0;
         };
+        if (!List.of("wood", "stone", "coal", "iron", "redstone").contains(resource)) return true;
+        long until = miningCooldownUntilMillis.getOrDefault(resource, 0L);
+        boolean ready = miningSearchReady(tick, nextTick, System.currentTimeMillis(), until);
+        if (ready && until > 0L) miningCooldownUntilMillis.remove(resource);
+        return ready;
+    }
+
+    static boolean miningCooldownPersistenceSelfTest() {
+        long now = 1_000_000L;
+        long until = now + 120_000L;
+        return !miningSearchReady(0, 0, now, until)
+                && !miningSearchReady(2400, 2400, now + 119_999L, until)
+                && miningSearchReady(2400, 2400, until, until)
+                && !miningSearchReady(0, 0, now, until);
     }
 
     Animals findFoodAnimal(Player bot, double radius) {
