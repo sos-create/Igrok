@@ -104,13 +104,14 @@ chunks:
 # Knowledge combines the built-in Minecraft tree with the live recipes registered by this Paper server.
 # Native CPU runtime currently supports Windows x64 and Linux x64.
 # The model starts automatically after plugin enable, outside the server tick.
+# Pending chat is prioritized; inference remains single-threaded by default.
 local-mind:
   enabled: true
   threads: 1
   startup-timeout-seconds: 90
-  request-timeout-seconds: 20
+  request-timeout-seconds: 30
   context-tokens: 4096
-  response-tokens: 128
+  response-tokens: 80
   # The model's strategic decisions are limited to safe, predefined gameplay goals.
   temperature: 0.30
   startup-self-test: true
