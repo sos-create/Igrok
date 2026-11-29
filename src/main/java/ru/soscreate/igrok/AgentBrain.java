@@ -153,6 +153,11 @@ final class AgentBrain {
      * never cancel a verified task by returning IDLE (or a lower-priority option).
      */
     static GoalPlanner.Goal arbitrateNeuralGoal(GoalPlanner.Goal planned, GoalPlanner.Goal suggested) {
+        // Unproductive mining must yield when the agent chooses to scout another
+        // area. A verified target/progress is protected earlier in chooseGoal().
+        if (planned == GoalPlanner.Goal.MINE && suggested == GoalPlanner.Goal.EXPLORE) {
+            return GoalPlanner.Goal.EXPLORE;
+        }
         if (planned != null && planned != GoalPlanner.Goal.IDLE) return planned;
         return suggested == null ? GoalPlanner.Goal.IDLE : suggested;
     }
@@ -165,6 +170,7 @@ final class AgentBrain {
 
     static boolean autonomyArbitrationSelfTest() {
         return arbitrateNeuralGoal(GoalPlanner.Goal.MINE, GoalPlanner.Goal.IDLE) == GoalPlanner.Goal.MINE
+                && arbitrateNeuralGoal(GoalPlanner.Goal.MINE, GoalPlanner.Goal.EXPLORE) == GoalPlanner.Goal.EXPLORE
                 && arbitrateNeuralGoal(GoalPlanner.Goal.EXPLORE, GoalPlanner.Goal.IDLE) == GoalPlanner.Goal.EXPLORE
                 && arbitrateNeuralGoal(GoalPlanner.Goal.IDLE, GoalPlanner.Goal.EXPLORE) == GoalPlanner.Goal.EXPLORE
                 && arbitrateNeuralGoal(GoalPlanner.Goal.IDLE, GoalPlanner.Goal.IDLE) == GoalPlanner.Goal.IDLE
