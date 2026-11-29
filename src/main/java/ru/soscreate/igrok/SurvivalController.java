@@ -429,12 +429,16 @@ final class SurvivalController {
 
     void deferMining(String mode, int tick) {
         switch (mode) {
-            case "wood" -> nextWoodGoalTick = tick + 400;
-            case "coal" -> nextCoalGoalTick = tick + 500;
-            case "iron" -> nextIronGoalTick = tick + 600;
-            case "redstone" -> nextRedstoneGoalTick = tick + 600;
-            default -> nextStoneGoalTick = tick + 400;
+            case "wood" -> nextWoodGoalTick = Math.max(nextWoodGoalTick, tick + 2400);
+            case "coal" -> nextCoalGoalTick = Math.max(nextCoalGoalTick, tick + 1800);
+            case "iron" -> nextIronGoalTick = Math.max(nextIronGoalTick, tick + 2400);
+            case "redstone" -> nextRedstoneGoalTick = Math.max(nextRedstoneGoalTick, tick + 2400);
+            default -> nextStoneGoalTick = Math.max(nextStoneGoalTick, tick + 1600);
         }
+        // Invalidate the previous MINE choice now that its search has failed.
+        cachedAutonomyDecision = null;
+        cachedAutonomyCurrent = null;
+        cachedAutonomyTick = Integer.MIN_VALUE;
     }
 
     Animals findFoodAnimal(Player bot, double radius) {

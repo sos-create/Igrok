@@ -59,6 +59,7 @@ final class AgentBrain {
     private boolean miningRequested;
     private boolean attackRequested;
     private boolean explorationRequested;
+    private int nextExploreSearchTick;
     private String miningMode = "wood";
     private Block miningTarget;
     private int miningTicks;
@@ -156,11 +157,22 @@ final class AgentBrain {
         return suggested == null ? GoalPlanner.Goal.IDLE : suggested;
     }
 
+    static boolean hasVerifiedMiningProgress(boolean miningRequested, boolean targetSelected,
+                                             boolean miningAdvanced, int ticksSinceProgress) {
+        return miningRequested && (targetSelected || miningAdvanced)
+                && ticksSinceProgress >= 0 && ticksSinceProgress < 160;
+    }
+
     static boolean autonomyArbitrationSelfTest() {
         return arbitrateNeuralGoal(GoalPlanner.Goal.MINE, GoalPlanner.Goal.IDLE) == GoalPlanner.Goal.MINE
                 && arbitrateNeuralGoal(GoalPlanner.Goal.EXPLORE, GoalPlanner.Goal.IDLE) == GoalPlanner.Goal.EXPLORE
                 && arbitrateNeuralGoal(GoalPlanner.Goal.IDLE, GoalPlanner.Goal.EXPLORE) == GoalPlanner.Goal.EXPLORE
-                && arbitrateNeuralGoal(GoalPlanner.Goal.IDLE, GoalPlanner.Goal.IDLE) == GoalPlanner.Goal.IDLE;
+                && arbitrateNeuralGoal(GoalPlanner.Goal.IDLE, GoalPlanner.Goal.IDLE) == GoalPlanner.Goal.IDLE
+                && !hasVerifiedMiningProgress(true, false, false, 0)
+                && !hasVerifiedMiningProgress(true, false, false, 80)
+                && !hasVerifiedMiningProgress(true, true, false, 160)
+                && hasVerifiedMiningProgress(true, true, false, 40)
+                && hasVerifiedMiningProgress(true, false, true, 40);
     }
 
     /** Social speech may accompany independent idle or self-chosen exploration, never urgent work. */
@@ -1557,11 +1569,12 @@ final class AgentBrain {
             if (neuralGoal != null) {
                 boolean urgentFood = bot.getFoodLevel() <= 8 && !survival.hasFood(bot);
                 boolean currentTaskIsMakingProgress =
-                        // A bounded resource scan is part of the mining task too.
-                        // Keep it alive even before the first target block is found.
-                        (goal == GoalPlanner.Goal.MINE && miningRequested)
-                        || (goal == GoalPlanner.Goal.MINE && miningTarget != null
-                                && tickCounter - lastTaskProgressTick < 160)
+                        // A request flag is not proof of progress. A mine with no
+                        // selected block and no recent break progress must yield.
+                        (goal == GoalPlanner.Goal.MINE && hasVerifiedMiningProgress(
+                                miningRequested, miningTarget != null,
+                                minedThisTask != lastTaskMinedCount || miningTicks > lastTaskMiningTicks,
+                                tickCounter - lastTaskProgressTick))
                         || (goal == GoalPlanner.Goal.EXPLORE && exploreTarget != null
                                 && tickCounter - lastTaskProgressTick < 160)
                         || (goal == GoalPlanner.Goal.HUNT && foodTarget != null
@@ -1923,6 +1936,8 @@ final class AgentBrain {
                     state = "Ближайшие деревья закончились; ищу следующий участок леса";
                     return;
                 }
+                // An empty scan is negative feedback, not successful mining.
+                planner.rewardLastDecision(-0.30);
                 survival.deferMining(miningMode, tickCounter);
                 if (miningMode.equals("wood")) {
                     plugin.getLogger().info("[IgrokAI] WOOD_SEARCH_EMPTY no_breakable_tree_in_loaded_search=true");
@@ -2283,7 +2298,7 @@ final class AgentBrain {
         // nearbyVisible checks a short local volume, then ray-traces each useful
         // candidate. No x-ray scan, chunk loads, or long stationary scan is used.
         List<BlockPerception.Observation> visible =
-                BlockPerception.nearbyVisible(bot, radius, 64);
+                BlockPerception.nearbyVisible(bot, radius, 64, miningMode.equals("wood"));
         for (BlockPerception.Observation observation : visible) {
             if (!isWantedResource(observation.material())) continue;
             Location location = observation.location();
@@ -2361,6 +2376,10 @@ final class AgentBrain {
     }
 
     private void explore(Player bot) {
+        if (exploreTarget == null && tickCounter < nextExploreSearchTick) {
+            state = "Ищу безопасный участок для продолжения разведки";
+            return;
+        }
         if (exploreTarget == null || bot.getLocation().distanceSquared(exploreTarget) < 2.0) {
             if (exploreTarget != null) {
                 planner.rewardLastDecision(0.18);
@@ -2460,16 +2479,20 @@ final class AgentBrain {
                 }
             }
             if (exploreTarget == null) {
-                goal = GoalPlanner.Goal.IDLE;
-                explorationRequested = false;
-                manualOrderActive = false;
-                nextExploreTick = tickCounter + 200;
+                exploreTarget = findFallbackExplorationTarget(bot, origin, radius);
+            }
+            if (exploreTarget == null) {
+                // Keep EXPLORE active and retry shortly instead of idling after
+                // one unlucky batch of random waypoint candidates.
+                explorationRequested = true;
+                nextExploreSearchTick = tickCounter + 40;
                 navigator.stop();
-                state = "Не нашёл безопасную точку в загруженной области";
-                decisionReason = "В текущих загруженных чанках нет подходящей точки; прекращаю перебор и повторю поиск позже.";
+                state = "Нет безопасной точки в текущих загруженных чанках; повторяю поиск";
+                decisionReason = "Случайные и резервные точки не подошли; повторю поиск без загрузки новых чанков.";
                 decisionConfidence = 0.60;
                 return;
             }
+            nextExploreSearchTick = tickCounter + 40;
             explorationRequested = false;
         }
         state = "Ищу ресурсы и исследую окрестности";
@@ -2483,14 +2506,70 @@ final class AgentBrain {
         if (!navigator.moveTo(exploreTarget, canSprint)) {
             rememberFailedRoute(exploreTarget);
             exploreTarget = null;
-            explorationRequested = false;
+            explorationRequested = true;
             manualOrderActive = false;
-            nextExploreTick = tickCounter + 200;
+            nextExploreSearchTick = tickCounter + 20;
             navigator.stop();
-            state = "Маршрут не найден; временно откладываю разведку";
-            decisionReason = "Не удалось построить безопасный маршрут к точке; не повторяю тот же поиск каждую секунду.";
+            state = "Маршрут не найден; выбираю другую точку разведки";
+            decisionReason = "Не удалось построить безопасный маршрут к точке; запомнил её и проверю другое направление.";
             decisionConfidence = 0.60;
         }
+    }
+
+    private Location findFallbackExplorationTarget(Player bot, Location origin, int radius) {
+        int[][] offsets = {
+                {8, 0}, {-8, 0}, {0, 8}, {0, -8},
+                {8, 6}, {-8, 6}, {8, -6}, {-8, -6},
+                {12, 0}, {-12, 0}, {0, 12}, {0, -12},
+                {6, 10}, {-6, 10}, {6, -10}, {-6, -10},
+                {4, 0}, {-4, 0}, {0, 4}, {0, -4}
+        };
+        World world = bot.getWorld();
+        int maxDistance = Math.max(6, Math.min(16, radius + 2));
+        int rotation = Math.floorMod(tickCounter / 40, offsets.length);
+        Location best = null;
+        double bestScore = Double.POSITIVE_INFINITY;
+        for (int attempt = 0; attempt < offsets.length; attempt++) {
+            int[] offset = offsets[(attempt + rotation) % offsets.length];
+            int x = origin.getBlockX() + offset[0];
+            int z = origin.getBlockZ() + offset[1];
+            if (!world.isChunkLoaded(x >> 4, z >> 4)) continue;
+            int groundY = world.getHighestBlockYAt(x, z);
+            while (groundY > world.getMinHeight() + 2) {
+                String name = world.getBlockAt(x, groundY, z).getType().name();
+                if (!name.endsWith("_LEAVES") && !name.endsWith("_LOG")
+                        && !name.endsWith("_WOOD") && !name.endsWith("_STEM")
+                        && !name.endsWith("_HYPHAE")) break;
+                groundY--;
+            }
+            if (groundY <= world.getMinHeight() + 1) continue;
+            Material support = world.getBlockAt(x, groundY, z).getType();
+            if (support == Material.WATER || support == Material.LAVA
+                    || support == Material.MAGMA_BLOCK || support == Material.CACTUS
+                    || support == Material.POWDER_SNOW) continue;
+            Location candidate = new Location(world, x + 0.5, groundY + 1, z + 0.5);
+            double distance = Math.sqrt(candidate.distanceSquared(origin));
+            if (distance < 3.5 || distance > maxDistance
+                    || !navigator.canStandAt(candidate)
+                    || isLearnedDanger(candidate) || isLearnedFailedRoute(candidate)) continue;
+            double score = Math.abs(distance - Math.min(10.0, radius * 0.65))
+                    + Math.abs(candidate.getBlockY() - origin.getBlockY()) * 1.2
+                    + attempt * 0.01;
+            if (activeBehaviorVariant != null) {
+                if (activeBehaviorVariant.routeStyle() == BehaviorVariantEngine.RouteStyle.WIDE_SCOUT
+                        || activeBehaviorVariant.routeStyle() == BehaviorVariantEngine.RouteStyle.UNSEEN_TERRITORY) {
+                    score -= distance * 0.08;
+                } else if (activeBehaviorVariant.routeStyle() == BehaviorVariantEngine.RouteStyle.SAFE_GROUND
+                        || activeBehaviorVariant.routeStyle() == BehaviorVariantEngine.RouteStyle.KNOWN_CORRIDOR) {
+                    score += Math.abs(candidate.getBlockY() - origin.getBlockY()) * 0.5;
+                }
+            }
+            if (score < bestScore) {
+                bestScore = score;
+                best = candidate;
+            }
+        }
+        return best;
     }
 
     void follow(Player player) {
