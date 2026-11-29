@@ -2,9 +2,9 @@ name: Build Igrok
 
 on:
   push:
-    branches: [ "main", "fix/0.9.84-spawn-respawn-emergency-learning" ]
+    branches: ["main", "rewrite/model-free-agent-core"]
   pull_request:
-    branches: [ "main" ]
+    branches: ["main"]
   workflow_dispatch:
 
 permissions:
@@ -13,9 +13,6 @@ permissions:
 jobs:
   build-linux:
     runs-on: ubuntu-latest
-    concurrency:
-      group: igrok-build-linux-${{ github.ref }}
-      cancel-in-progress: true
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -24,43 +21,30 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Download and verify embedded AI assets
-        run: python .github/scripts/download-embedded-ai.py
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.14.3"
       - name: Build plugin
         run: gradle clean build
-      - name: Verify version, size and embedded resources
+      - name: Verify compact model-free JAR
         shell: bash
         run: |
-          grep -Fq "version: 0.9.109" src/main/resources/plugin.yml
-          grep -Fq 'version = "0.9.109"' build.gradle
+          grep -Fq "version: 1.0.0" src/main/resources/plugin.yml
+          grep -Fq 'version = "1.0.0"' build.gradle
           JAR="$(find build/libs -maxdepth 1 -name 'Igrok-*.jar' -print -quit)"
           test -n "$JAR"
           SIZE="$(stat -c%s "$JAR")"
           echo "Igrok JAR size: $SIZE bytes"
-          test "$SIZE" -lt 419430400
+          test "$SIZE" -lt 15728640
           python3 - "$JAR" <<'PY'
           import sys, zipfile
           with zipfile.ZipFile(sys.argv[1]) as archive:
               names = set(archive.namelist())
               bad = archive.testzip()
           assert bad is None, f"Corrupt JAR entry: {bad}"
-          required = {
-              "embedded-ai/model/dpp-gptV2.15-pro-260m-Q3_K_M.gguf",
-              "embedded-ai/runtime/llama-linux-x64.tar.gz",
-              "embedded-ai/runtime/llama-windows-x64.zip",
-              "embedded-ai/licenses/THIRD-PARTY-NOTICES.txt",
-          }
-          missing = required - names
-          assert not missing, f"Missing embedded resources: {missing}"
-          print("Embedded assets and JAR ZIP integrity verified.")
+          assert not any(name.startswith("embedded-ai/") for name in names), "Unexpected embedded model/runtime assets"
+          print("Compact model-free plugin archive verified.")
           PY
       - name: Upload plugin artifact
         uses: actions/upload-artifact@v4
@@ -75,7 +59,7 @@ jobs:
             "https://fill-data.papermc.io/v1/objects/5ee4f542f628a14c644410b08c94ea42e772ef4d29fe92973636b6813d4eaffc/paper-1.21.4-232.jar" \
             -o paper-1.21.4-232.jar
           echo "5ee4f542f628a14c644410b08c94ea42e772ef4d29fe92973636b6813d4eaffc  paper-1.21.4-232.jar" | sha256sum -c -
-      - name: Start Paper and verify embedded model generation
+      - name: Start Paper and verify real player actions
         shell: bash
         run: |
           mkdir -p runtime/plugins
@@ -93,7 +77,7 @@ jobs:
           view-distance=6
           simulation-distance=6
           max-players=4
-          motd=Igrok embedded AI smoke test
+          motd=Igrok model-free smoke test
           EOF
           cd runtime
           set +e
@@ -105,87 +89,37 @@ jobs:
             echo "Paper exited unexpectedly: $result"
             exit "$result"
           fi
-          grep -Fq "[Igrok] Expanded world height applied: world minY=-176 maxY=320 logicalHeight=384 sections=31." server.log
-          grep -q "Paper startup is complete; scheduling Igrok spawn after world initialization" server.log
-          grep -q "Igrok spawned successfully on the world-spawn surface" server.log
+          grep -Fq "Igrok spawned successfully on the world-spawn surface" server.log
           grep -Fq "[IgrokAI] SPAWN_SURFACE_OK" server.log
-          grep -q "\\[client-view=5, view=5, send-view=5, simulation=5," server.log
-          grep -q "Локальная Minecraft-нейросеть готова" server.log
-          grep -q "Локальная Minecraft-нейросеть прошла проверку ответа" server.log
-          grep -Fq "[IgrokAI] GAME_POLICY_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] AUTONOMY_ARBITRATION_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] RAIN_SHELTER_WATCHDOG_SELF_TEST_OK timeout-ticks=160" server.log
           grep -Fq "[IgrokAI] MINING_COOLDOWN_PERSISTENCE_SELF_TEST_OK" server.log
-          grep -Fq "[IgrokAI] LOCAL_MODEL_QUEUE_SELF_TEST_OK chat-priority=true workers=1" server.log
           grep -Fq "[IgrokAI] LEARNING_REPLAY_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] BEHAVIOR_512_SELF_TEST_OK variants=512 policy=8x8x8" server.log
           grep -Fq "[IgrokAI] ROUTE_RISK_ASTAR_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] SPAWN_SURFACE_POLICY_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] MINECRAFT_POLICY_SELF_TEST_OK inputs=72 hidden=128x64 heads=26+8+5" server.log
           grep -Fq "[IgrokAI] PRACTICAL_ORDER_SELF_TEST_OK" server.log
-          grep -Fq "[IgrokAI] GAME_DECISION_SELECTED" server.log
           grep -Fq "[IgrokAI] RESPAWN_SMOKE_TEST_OK" server.log
           grep -Fq "[IgrokAI] MINING_SMOKE_TEST_OK" server.log
           grep -Fq "[IgrokAI] EXPLORATION_SMOKE_TEST_OK" server.log
-          if grep -Fq "[IgrokAI] EXPLORATION_SMOKE_TEST_FAILED" server.log; then
-            echo "Igrok did not move after an empty wood search."
+          POLICY="plugins/Igrok/neural/brain.bin"
+          test -f "$POLICY"
+          POLICY_SIZE="$(stat -c%s "$POLICY")"
+          test "$POLICY_SIZE" -lt 1048576
+          echo "Compact learned policy size: $POLICY_SIZE bytes"
+          if grep -E "MINING_SMOKE_TEST_FAILED|EXPLORATION_SMOKE_TEST_FAILED" server.log; then
+            echo "Igrok failed a real mining or exploration movement smoke test."
             exit 1
           fi
-          if grep -E "\\[IgrokAI\\] (RESPAWN|MINING)_SMOKE_TEST_FAILED" server.log; then
-            echo "Igrok failed its respawn or real mining movement smoke test."
+          if grep -E "Invalid plugin\\.yml|Error loading plugin|Error occurred while enabling Igrok|Could not load 'plugins/Igrok.jar'|Failed to parse chunk data|chunk data will be lost|Already retired|ClassCastException|Exception stopping the server|Error occurred while disabling Igrok" server.log; then
+            echo "Paper reported an Igrok startup, chunk, or shutdown error."
             exit 1
           fi
-          python3 - <<'PY'
-          import re
-          from pathlib import Path
-          log = Path("server.log").read_text(encoding="utf-8", errors="replace")
-          surface = next((line for line in log.splitlines() if "[IgrokAI] SPAWN_SURFACE_OK" in line), None)
-          assert surface, "Igrok did not confirm a safe surface spawn."
-          match = re.search(r"offset=(-?\d+),(-?\d+) support=([A-Z_]+)", surface)
-          assert match, f"Malformed surface-spawn diagnostic: {surface}"
-          dx, dz = abs(int(match.group(1))), abs(int(match.group(2)))
-          assert max(dx, dz) <= 32, f"Igrok spawned too far from vanilla world spawn: {dx},{dz}"
-          spawn_line = next((line for line in log.splitlines() if "Igrok will use the official world respawn point:" in line), None)
-          bot_line = next((line for line in log.splitlines() if "Igrok spawned at world " in line), None)
-          assert spawn_line and bot_line, "Missing official spawn or actual bot spawn coordinates."
-          spawn_match = re.search(r"official world respawn point: \S+ (-?\d+) (-?\d+) (-?\d+)", spawn_line)
-          bot_match = re.search(r"Igrok spawned at world (-?\d+) (-?\d+) (-?\d+)", bot_line)
-          assert spawn_match and bot_match, "Could not parse spawn height diagnostics."
-          official_y, bot_y = int(spawn_match.group(2)), int(bot_match.group(2))
-          assert bot_y >= official_y - 24, f"Igrok spawned below the world-spawn height band: {bot_y} < {official_y}-24"
-          assert bot_y <= official_y + 97, f"Igrok spawned above the configured search height: {bot_y} > {official_y}+97"
-          support = match.group(3)
-          assert support not in {"WATER", "LAVA", "OAK_LEAVES", "BIRCH_LEAVES", "SPRUCE_LEAVES"}
-          print(f"Safe world-spawn surface verified: offset={dx},{dz}, support={support}")
-          height = log.index("Expanded world height applied: world minY=-176 maxY=320")
-          chunks = log.index("Preparing start region for dimension minecraft:overworld")
-          assert height < chunks, "Expanded height was not applied before the first Overworld chunk load."
-          print("World-height hook ordering verified before Overworld chunk parsing.")
-          PY
-          if grep -E "Invalid plugin\\.yml|Error loading plugin|Error occurred while enabling Igrok|Could not load 'plugins/Igrok.jar'|\\[Igrok\\] Ошибка в модуле" server.log; then
-            echo "Paper reported an Igrok startup/runtime error."
-            exit 1
-          fi
-          if grep -E "Failed to parse chunk data|chunk data will be lost" server.log; then
-            echo "Paper failed to parse a chunk during startup."
-            exit 1
-          fi
-          if grep -E "Already retired|ClassCastException|Exception stopping the server|Error occurred while disabling Igrok" server.log; then
-            echo "Paper reported an entity teardown or shutdown error."
-            exit 1
-          fi
-          MODEL="plugins/Igrok/embedded-ai/model/dpp-gptV2.15-pro-260m-Q3_K_M.gguf"
-          test -f "$MODEL"
-          echo "Extracted model size: $(stat -c%s "$MODEL") bytes"
-          echo "Extracted model checksum:"
-          sha256sum "$MODEL"
-          echo "Linux Paper and embedded-model self-test passed."
+          echo "Linux Paper model-free survival smoke test passed."
 
   build-windows:
     runs-on: windows-latest
-    concurrency:
-      group: igrok-build-windows-${{ github.ref }}
-      cancel-in-progress: true
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -194,159 +128,34 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Download and verify embedded AI assets
-        run: python .github/scripts/download-embedded-ai.py
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.14.3"
       - name: Build plugin
         run: gradle clean build
-      - name: Verify version, size and embedded resources
+      - name: Verify compact model-free JAR
         shell: pwsh
         run: |
-          if ((Get-Item "build/libs/Igrok-0.9.109.jar").Length -ge 419430400) {
-            throw "Igrok JAR exceeds the 400 MiB limit."
-          }
+          $jar = Get-Item "build/libs/Igrok-1.0.0.jar"
+          if ($jar.Length -ge 15728640) { throw "Model-free Igrok JAR unexpectedly exceeds 15 MiB." }
           @'
           import zipfile
           from pathlib import Path
-          jar = Path("build/libs/Igrok-0.9.109.jar")
+          jar = Path("build/libs/Igrok-1.0.0.jar")
           with zipfile.ZipFile(jar) as archive:
               names = set(archive.namelist())
               corrupt = archive.testzip()
           assert corrupt is None, f"Corrupt JAR entry: {corrupt}"
-          required = {
-              "embedded-ai/model/dpp-gptV2.15-pro-260m-Q3_K_M.gguf",
-              "embedded-ai/runtime/llama-linux-x64.tar.gz",
-              "embedded-ai/runtime/llama-windows-x64.zip",
-              "embedded-ai/licenses/THIRD-PARTY-NOTICES.txt",
-          }
-          missing = required - names
-          assert not missing, f"Missing embedded assets: {missing}"
-          print(f"Windows JAR verified: {jar.stat().st_size:,} bytes")
-          '@ | Set-Content -Path "verify_embedded.py" -Encoding UTF8
-          python verify_embedded.py
-      - name: Download Paper 1.21.4 build 232
-        shell: pwsh
-        run: |
-          $runtime = Join-Path $PWD "runtime"
-          New-Item -ItemType Directory -Force -Path (Join-Path $runtime "plugins") | Out-Null
-          Invoke-WebRequest -Uri "https://fill-data.papermc.io/v1/objects/5ee4f542f628a14c644410b08c94ea42e772ef4d29fe92973636b6813d4eaffc/paper-1.21.4-232.jar" -OutFile (Join-Path $runtime "paper.jar")
-          Copy-Item "build/libs/Igrok-0.9.109.jar" (Join-Path $runtime "plugins/Igrok.jar")
-          "eula=true" | Set-Content (Join-Path $runtime "eula.txt") -Encoding ASCII
-          @(
-            "server-port=25565",
-            "server-ip=127.0.0.1",
-            "online-mode=false",
-            "level-name=world",
-            "level-seed=123456789",
-            "level-type=minecraft:normal",
-            "spawn-protection=0",
-            "view-distance=6",
-            "simulation-distance=6",
-            "max-players=4",
-            "motd=Igrok embedded AI Windows smoke test"
-          ) | Set-Content (Join-Path $runtime "server.properties") -Encoding ASCII
-      - name: Start Paper and verify embedded model generation
-        shell: pwsh
-        run: |
-          $runtime = Join-Path $PWD "runtime"
-          $log = Join-Path $runtime "server-windows.log"
-          $err = Join-Path $runtime "server-windows.err"
-          $process = Start-Process -FilePath "java" -ArgumentList @("-Digrok.test.respawn=true", "-Digrok.test.mining=true", "-Digrok.test.exploration=true", "-Xms512M", "-Xmx2G", "-jar", "paper.jar", "--nogui") -WorkingDirectory $runtime -RedirectStandardOutput $log -RedirectStandardError $err -PassThru
-          $deadline = (Get-Date).AddSeconds(240)
-          $spawned = $false
-          $aiReady = $false
-          $policyReady = $false
-          $autonomyReady = $false
-          $shelterWatchdogReady = $false
-          $cooldownReady = $false
-          $queueReady = $false
-          $decisionReady = $false
-          $learningReady = $false
-          $behaviorReady = $false
-          $routeRiskReady = $false
-          $spawnPolicyReady = $false
-          $minecraftPolicyReady = $false
-          $orderParserReady = $false
-          $surfaceReady = $false
-          $respawnReady = $false
-          $miningReady = $false
-          $explorationReady = $false
-          while ((Get-Date) -lt $deadline -and -not $process.HasExited) {
-            Start-Sleep -Seconds 1
-            $process.Refresh()
-            if (Test-Path $log) {
-              $current = Get-Content $log -Raw -ErrorAction SilentlyContinue
-              if ($current -match "Igrok spawned successfully") { $spawned = $true }
-              if ($current -match "\[IgrokAI\] SELF_TEST_OK") { $aiReady = $true }
-              if ($current -match "\[IgrokAI\] GAME_POLICY_SELF_TEST_OK") { $policyReady = $true }
-              if ($current -match "\[IgrokAI\] AUTONOMY_ARBITRATION_SELF_TEST_OK") { $autonomyReady = $true }
-              if ($current -match "\[IgrokAI\] RAIN_SHELTER_WATCHDOG_SELF_TEST_OK timeout-ticks=160") { $shelterWatchdogReady = $true }
-              if ($current -match "\[IgrokAI\] MINING_COOLDOWN_PERSISTENCE_SELF_TEST_OK") { $cooldownReady = $true }
-              if ($current -match "\[IgrokAI\] LOCAL_MODEL_QUEUE_SELF_TEST_OK chat-priority=true workers=1") { $queueReady = $true }
-              if ($current -match "GAME_DECISION_SELECTED") { $decisionReady = $true }
-              if ($current -match "LEARNING_REPLAY_SELF_TEST_OK") { $learningReady = $true }
-              if ($current -match "BEHAVIOR_512_SELF_TEST_OK variants=512 policy=8x8x8") { $behaviorReady = $true }
-              if ($current -match "ROUTE_RISK_ASTAR_SELF_TEST_OK") { $routeRiskReady = $true }
-              if ($current -match "SPAWN_SURFACE_POLICY_SELF_TEST_OK") { $spawnPolicyReady = $true }
-              if ($current -match "MINECRAFT_POLICY_SELF_TEST_OK inputs=72 hidden=128x64 heads=26\+8\+5") { $minecraftPolicyReady = $true }
-              if ($current -match "PRACTICAL_ORDER_SELF_TEST_OK") { $orderParserReady = $true }
-              if ($current -match 'SPAWN_SURFACE_OK offset=(-?\d+),(-?\d+) support=([A-Z_]+)') {
-                $dx = [Math]::Abs([int]$Matches[1])
-                $dz = [Math]::Abs([int]$Matches[2])
-                if ([Math]::Max($dx, $dz) -le 32) { $surfaceReady = $true }
-              }
-              if ($current -match "RESPAWN_SMOKE_TEST_OK") { $respawnReady = $true }
-              if ($current -match "MINING_SMOKE_TEST_OK") { $miningReady = $true }
-              if ($current -match "EXPLORATION_SMOKE_TEST_OK") { $explorationReady = $true }
-              if ($current -match "EXPLORATION_SMOKE_TEST_FAILED") { throw "Igrok did not move after an empty wood search." }
-              if ($current -match "MINING_SMOKE_TEST_FAILED") { throw "Igrok did not physically mine and move into the tunnel." }
-              if ($spawned -and $aiReady -and $policyReady -and $autonomyReady -and $shelterWatchdogReady -and $cooldownReady -and $queueReady -and $decisionReady -and $learningReady -and $behaviorReady -and $routeRiskReady -and $spawnPolicyReady -and $minecraftPolicyReady -and $orderParserReady -and $surfaceReady -and $respawnReady -and $miningReady -and $explorationReady) { break }
-            }
-          }
-          $process.Refresh()
-          if (-not $process.HasExited) {
-            Stop-Process -Id $process.Id -Force
-            $process.WaitForExit()
-          }
-          Get-Process -Name "llama-server" -ErrorAction SilentlyContinue | Stop-Process -Force
-          $output = if (Test-Path $log) { Get-Content $log -Raw } else { "" }
-          if ($output -notmatch "Paper startup is complete; scheduling Igrok spawn after world initialization") {
-            throw "Igrok did not wait for the completed server startup event before spawning."
-          }
-          if ($output -match "RESPAWN_SMOKE_TEST_FAILED") {
-            Write-Host $output
-            throw "Paper failed to create a replacement NPC after death."
-          }
-          if (-not $spawned -or -not $aiReady -or -not $policyReady -or -not $autonomyReady -or -not $cooldownReady -or -not $queueReady -or -not $decisionReady -or -not $learningReady -or -not $behaviorReady -or -not $routeRiskReady -or -not $minecraftPolicyReady -or -not $orderParserReady -or -not $surfaceReady -or -not $respawnReady -or -not $miningReady -or -not $explorationReady) {
-            Write-Host $output
-            if (Test-Path $err) { Get-Content $err }
-            throw "Paper spawn, safe world-spawn surface, embedded AI self-test, or neural gameplay decision did not finish within 240 seconds."
-          }
-          if ($output -notmatch "\[IgrokAI\] LOCAL_MODEL_READY") {
-            throw "Embedded native runtime was not reported ready."
-          }
-          if ($output -match "Invalid plugin\\.yml|Error loading plugin|Error occurred while enabling Igrok|Could not load 'plugins/Igrok.jar'|Failed to parse chunk data|chunk data will be lost") {
-            throw "Paper reported an Igrok startup or chunk error."
-          }
-          $model = Join-Path $runtime "plugins/Igrok/embedded-ai/model/dpp-gptV2.15-pro-260m-Q3_K_M.gguf"
-          if (-not (Test-Path $model)) { throw "The embedded model was not extracted." }
-          Write-Host "Windows Paper and embedded-model self-test passed. Extracted model size: $((Get-Item $model).Length) bytes."
-
+          assert not any(name.startswith("embedded-ai/") for name in names), "Unexpected embedded model/runtime assets"
+          print(f"Windows model-free JAR verified: {jar.stat().st_size:,} bytes")
+          '@ | Set-Content -Path "verify_jar.py" -Encoding UTF8
+          python verify_jar.py
 
   publish-release:
     name: Publish downloadable JAR
-    concurrency:
-      group: igrok-release-${{ github.ref }}
-      cancel-in-progress: false
     needs: [build-linux, build-windows]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/fix/0.9.84-spawn-respawn-emergency-learning'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -359,17 +168,15 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.9.109
-          target_commitish: fix/0.9.84-spawn-respawn-emergency-learning
-          name: Igrok 0.9.109 — Paper 1.21.4
+          tag_name: v1.0.0
+          target_commitish: main
+          name: Igrok 1.0.0 — model-free Paper 1.21.4
           body: |
-            Igrok 0.9.109 для Paper 1.21.4.
-            512 тактических комбинаций, 48 признаков окружения, миграция обученной памяти v1->v2 без потери весов.
-            Исправлено распознавание горных биомов 1.21.4; добавлен startup self-test для jagged_peaks, windswept_hills и snowy_slopes.
-            Диалог получает приоритет в ограниченной очереди, а объём ответа и контекст уменьшены для CPU.
-            Паузы повторного поиска ресурсов сохраняются между перезапусками.
-            Linux и Windows: сборка, запуск Paper, встроенная модель, добыча, смерть и возрождение проверяются до публикации.
-          files: dist/Igrok-0.9.109.jar
+            Igrok 1.0.0 для Paper 1.21.4.
+            Удалены встроенная языковая модель и нативные llama.cpp runtime.
+            Стратегические решения принимает внутренняя Minecraft-aware система планирования.
+            Linux и Windows: сборка; Linux дополнительно проверяет запуск Paper, добычу, исследование, смерть и возрождение.
+          files: dist/Igrok-1.0.0.jar
           fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

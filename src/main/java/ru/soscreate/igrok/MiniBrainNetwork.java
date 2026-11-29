@@ -15,16 +15,16 @@ import java.util.zip.GZIPInputStream;
 /**
  * Large local policy network for survival decisions.
  *
- * 256 inputs -> 6000 neurons -> 1024 neurons -> 8 goal scores.
- * Float32 weights occupy 30,780,896 bytes plus the 12-byte file header.
+ * 256 inputs -> 512 neurons -> 128 neurons -> 8 goal scores.
+ * Float32 weights occupy 793,120 bytes plus the 12-byte file header.
  * This is a decision policy, not a language model or a substitute for the
  * live Bukkit recipe/block/entity knowledge registry.
  */
 final class MiniBrainNetwork {
-    static final int INPUTS = 256, HIDDEN_1 = 6000, HIDDEN_2 = 1024;
+    static final int INPUTS = 256, HIDDEN_1 = 512, HIDDEN_2 = 128;
     static final int OUTPUTS = GoalPlanner.Goal.values().length;
-    static final int FORMAT_VERSION = 5;
-    static final long EXPECTED_MODEL_BYTES = 30_780_908L;
+    static final int FORMAT_VERSION = 6;
+    static final long EXPECTED_MODEL_BYTES = 793_132L;
     // The 0.9.67 migration preserved 321 real training samples. Let that
     // existing experience contribute immediately while the rule-based teacher
     // remains dominant and gradually increases neural influence as new outcomes arrive.
@@ -466,10 +466,10 @@ final class MiniBrainNetwork {
             initialized = true;
             if (!writeModelToDisk()) {
                 org.bukkit.Bukkit.getLogger().warning("[Igrok] Старое обучение перенесено в память процесса, "
-                        + "но файл 30 МБ пока не сохранён. Исходный снимок в agent-state.yml оставлен.");
+                        + "но файл policy пока не сохранён. Исходный снимок в agent-state.yml оставлен.");
                 return false;
             }
-            org.bukkit.Bukkit.getLogger().info("[Igrok] Перенёс обучение старой нейросети в модель 30 МБ; "
+            org.bukkit.Bukkit.getLogger().info("[Igrok] Перенёс доступные старые веса в компактную policy; "
                     + samples + " примеров сохранено.");
             return true;
         } catch (Exception error) {
@@ -480,25 +480,46 @@ final class MiniBrainNetwork {
 
     private boolean loadModel() {
         if (modelFile == null || !modelFile.isFile()) return false;
+        int version;
+        try (DataInputStream header = new DataInputStream(
+                new BufferedInputStream(new FileInputStream(modelFile)))) {
+            version = header.readInt();
+        } catch (Exception error) {
+            preserveCorruptModel(error);
+            return false;
+        }
+
+        // Version 5 was the oversized 6,000x1,024 policy (about 30 MiB).
+        // It is intentionally discarded in 1.0: replay samples and world/player
+        // memories remain in agent-state.yml; fresh compact weights are generated.
+        if (version == 5) {
+            try {
+                Files.deleteIfExists(modelFile.toPath());
+            } catch (IOException error) {
+                org.bukkit.Bukkit.getLogger().warning("[Igrok] Не удалось удалить старую 30-МБ policy: "
+                        + error.getMessage() + "; попробую заменить её компактной моделью.");
+            }
+            org.bukkit.Bukkit.getLogger().info("[Igrok] Сброшена старая 30-МБ policy; сохранённые игровые уроки и replay остаются.");
+            return false;
+        }
+
         boolean migratedLegacy = false;
         try (DataInputStream in = new DataInputStream(
                 new BufferedInputStream(new FileInputStream(modelFile)))) {
-            int version = in.readInt();
+            int storedVersion = in.readInt();
             long loadedSamples = in.readLong();
-            if (version == FORMAT_VERSION) {
+            if (storedVersion == FORMAT_VERSION) {
                 read(in, w1); read(in, b1); read(in, w2); read(in, b2); read(in, w3); read(in, b3);
                 if (in.read() != -1 || modelFile.length() != EXPECTED_MODEL_BYTES)
-                    throw new IOException("neural model length mismatch");
+                    throw new IOException("compact policy length mismatch");
                 samples = Math.max(0, loadedSamples);
                 initialized = true;
                 modelDirty = false;
                 return true;
             }
-            if (version != 4) throw new IOException("unsupported model version " + version);
+            if (storedVersion != 4) throw new IOException("unsupported policy version " + storedVersion);
 
-            // Read the complete old file and close its stream before replacing it.
-            // Windows will otherwise reject moving/copying brain.bin while this
-            // process still has the old file open for reading.
+            // Version 4 is smaller and can be cropped into the new compact topology.
             initializeFreshWeights();
             float[][] oldW1 = new float[480][128];
             float[] oldB1 = new float[480];
@@ -508,7 +529,7 @@ final class MiniBrainNetwork {
             float[] oldB3 = new float[8];
             read(in, oldW1); read(in, oldB1); read(in, oldW2);
             read(in, oldB2); read(in, oldW3); read(in, oldB3);
-            if (in.read() != -1) throw new IOException("trailing legacy model data");
+            if (in.read() != -1) throw new IOException("trailing legacy policy data");
             copyIntoExpanded(oldW1, oldB1, oldW2, oldB2, oldW3, oldB3);
             samples = Math.max(0, loadedSamples);
             initialized = true;
@@ -516,27 +537,31 @@ final class MiniBrainNetwork {
         } catch (Exception error) {
             initialized = false;
             samples = 0;
-            File backup = new File(modelFile.getParentFile(), modelFile.getName()
-                    + ".corrupt-" + System.currentTimeMillis());
-            try {
-                Files.copy(modelFile.toPath(), backup.toPath(), StandardCopyOption.REPLACE_EXISTING);
-            } catch (IOException ignored) { }
-            org.bukkit.Bukkit.getLogger().warning("[Igrok] Файл нейросети повреждён или несовместим; "
-                    + "копия оставлена, будет создана новая модель: " + error.getMessage());
+            preserveCorruptModel(error);
             return false;
         }
 
         if (migratedLegacy) {
-            // The old brain.bin input stream is now closed; Windows can replace it.
             if (writeModelToDisk()) {
-                org.bukkit.Bukkit.getLogger().info("[Igrok] Перенёс обучение модели 0.9.67 в новую нейросеть 30 МБ.");
+                org.bukkit.Bukkit.getLogger().info("[Igrok] Перенёс доступную часть старого обучения в компактную policy 1.0; "
+                        + samples + " примеров сохранено.");
             } else {
-                org.bukkit.Bukkit.getLogger().warning("[Igrok] Модель 0.9.67 загружена в память, "
-                        + "но сохранение 30 МБ не удалось; исходный файл оставлен.");
+                org.bukkit.Bukkit.getLogger().warning("[Igrok] Старая policy загружена в память, "
+                        + "но компактный файл пока не сохранён.");
             }
             return true;
         }
         return false;
+    }
+
+    private void preserveCorruptModel(Exception error) {
+        File backup = new File(modelFile.getParentFile(), modelFile.getName()
+                + ".corrupt-" + System.currentTimeMillis());
+        try {
+            Files.copy(modelFile.toPath(), backup.toPath(), StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException ignored) { }
+        org.bukkit.Bukkit.getLogger().warning("[Igrok] Файл policy повреждён или несовместим; "
+                + "копия оставлена, будет создана новая компактная policy: " + error.getMessage());
     }
 
     private void copyIntoExpanded(float[][] oldW1, float[] oldB1,
