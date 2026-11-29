@@ -10,13 +10,17 @@ Added a compact contextual policy trained from real in-game outcomes. It preserv
 - The neural policy only adjusts ranking among already-valid planner candidates. Emergency survival checks, recipes, protection events, navigation validation and hard safety restrictions remain authoritative.
 - A compressed, versioned policy snapshot is saved with agent state. The existing brain.bin and 512-profile learning are preserved.
 
-This is a Minecraft-specific online policy, not a pre-trained human-level Minecraft model. It learns preferences from this server's outcomes; the controllers execute concrete actions.### Автономность и восстановление задач (0.9.107)
+This is a Minecraft-specific online policy, not a pre-trained human-level Minecraft model. It learns preferences from this server's outcomes; the controllers execute concrete actions.
+
+### Автономность и восстановление задач (0.9.107)
 
 - Запрошенная добыча больше не считается прогрессом сама по себе: для удержания цели MINE нужен найденный блок или фактическое продвижение добычи.
 - После пустого поиска сбрасывается устаревшее стратегическое решение, начисляется отрицательная обратная связь и задаётся пауза перед повторным поиском этого ресурса.
 - При поиске дерева стволы теперь обнаруживаются сквозь листву и в более высокой полосе обзора; для руд и остальных блоков правила видимости не ослабляются.
 - Разведка использует резервные точки по фиксированным направлениям. После неудачного пути бот запоминает точку и проверяет другую, не загружая новые чанки.
 - Self-test проверяет сценарий «запрос добычи есть, блока и прогресса нет».
+- После неудачного автономного поиска ресурса его повторная добыча блокируется на время cooldown и для предложений большой языковой модели: вместо повторного MINE выбирается EXPLORE.
+- При пустом поиске задержка выбора точки разведки сбрасывается, навигатор останавливается и сразу ищется новый безопасный маршрут. Ручные команды игрока не блокируются этим cooldown.
 
 В сети принятия решений уже 6 000 + 1 024 скрытых нейрона, а 512 тактических профилей составлены из 8 целей, 8 тактик маршрута и 8 профилей риска. Эта версия исправляет связь обучения с реальными действиями, а не добавляет неиспользуемые веса ради большего размера JAR.
 
