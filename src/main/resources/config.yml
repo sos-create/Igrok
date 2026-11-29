@@ -1,4 +1,4 @@
-# Igrok 0.9.92 configuration
+# Igrok 0.9.96 configuration
 # Restore the original NewCart/CustomWorldHeight Overworld bounds before
 # Paper reads saved chunk data. Keep these values for this existing world.
 world-height:
