@@ -117,6 +117,9 @@ final class SurvivalController {
     }
 
     void finishRequestedWood() {
+        if (!requestedWoodCollectionFinished && requestedPlankCrafting) {
+            plugin.getLogger().info("[IgrokAI] WOOD_COLLECTION_FINISHED; switching to planks.");
+        }
         requestedWoodCollectionFinished = true;
     }
 
@@ -660,6 +663,7 @@ final class SurvivalController {
                 return;
             }
             if (!requestedWoodCollectionFinished) return;
+            plugin.getLogger().info("[IgrokAI] WOOD_PLANKS_STAGE_COMPLETE no_logs_available=true");
             requestedPlankCrafting = false;
             requestedWoodCollectionFinished = false;
         }
