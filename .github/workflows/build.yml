@@ -1,10 +1,5 @@
 name: Build Igrok
 
-# Do not waste hosted runners on superseded pushes; validate the newest branch head.
-concurrency:
-  group: igrok-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 on:
   push:
     branches: [ "main", "fix/0.9.84-spawn-respawn-emergency-learning" ]
@@ -18,6 +13,9 @@ permissions:
 jobs:
   build-linux:
     runs-on: ubuntu-latest
+    concurrency:
+      group: igrok-build-linux-${{ github.ref }}
+      cancel-in-progress: true
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -175,6 +173,9 @@ jobs:
 
   build-windows:
     runs-on: windows-latest
+    concurrency:
+      group: igrok-build-windows-${{ github.ref }}
+      cancel-in-progress: true
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -318,6 +319,9 @@ jobs:
 
   publish-release:
     name: Publish downloadable JAR
+    concurrency:
+      group: igrok-release-${{ github.ref }}
+      cancel-in-progress: false
     needs: [build-linux, build-windows]
     if: github.event_name == 'push' && github.ref == 'refs/heads/fix/0.9.84-spawn-respawn-emergency-learning'
     runs-on: ubuntu-latest
