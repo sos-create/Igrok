@@ -56,13 +56,13 @@ jobs:
           with zipfile.ZipFile(sys.argv[1]) as archive:
               names = set(archive.namelist())
               bad = archive.testzip()
-          assert bad is None, f"Corrupt JAR entry: {bad}"
-          assert not any(name.startswith("embedded-ai/") for name in names), "Unexpected embedded model/runtime assets"
-          corpus_name = "ai-data/dialogue-seed-ru.jsonl"
-          assert corpus_name in names, "Dialogue corpus missing from JAR resources"
-          import json
-          rows = [json.loads(line) for line in archive.read(corpus_name).decode("utf-8").splitlines() if line.strip()]
-          assert len(rows) == 1000, f"Expected 1000 bundled dialogue examples, got {len(rows)}"
+              assert bad is None, f"Corrupt JAR entry: {bad}"
+              assert not any(name.startswith("embedded-ai/") for name in names), "Unexpected embedded model/runtime assets"
+              corpus_name = "ai-data/dialogue-seed-ru.jsonl"
+              assert corpus_name in names, "Dialogue corpus missing from JAR resources"
+              import json
+              rows = [json.loads(line) for line in archive.read(corpus_name).decode("utf-8").splitlines() if line.strip()]
+              assert len(rows) == 1000, f"Expected 1000 bundled dialogue examples, got {len(rows)}"
           print(f"Compact JAR verified; bundled dialogue corpus contains {len(rows)} examples.")
           PY
       - name: Upload plugin artifact
@@ -166,8 +166,8 @@ jobs:
           with zipfile.ZipFile(jar) as archive:
               names = set(archive.namelist())
               corrupt = archive.testzip()
-          assert corrupt is None, f"Corrupt JAR entry: {corrupt}"
-          assert not any(name.startswith("embedded-ai/") for name in names), "Unexpected embedded model/runtime assets"
+              assert corrupt is None, f"Corrupt JAR entry: {corrupt}"
+              assert not any(name.startswith("embedded-ai/") for name in names), "Unexpected embedded model/runtime assets"
               corpus_name = "ai-data/dialogue-seed-ru.jsonl"
               assert corpus_name in names, "Dialogue corpus missing from JAR resources"
               import json
