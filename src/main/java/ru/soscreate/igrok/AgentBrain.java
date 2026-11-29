@@ -1536,6 +1536,7 @@ final class AgentBrain {
         // Resource-driven exploration is a real work task, not optional wandering.
         // It must be allowed to run even while the casual exploration cooldown is active.
         boolean autonomousResourceExploration = false;
+        boolean preserveCurrentMiningPlan = false;
 
         // Autonomous survival goals are considered only when no player directive is active.
         // Immediate combat and fleeing from a critical threat always retain priority.
@@ -1575,12 +1576,14 @@ final class AgentBrain {
                                 minedThisTask != lastTaskMinedCount || miningTicks > lastTaskMiningTicks,
                                 tickCounter - lastTaskProgressTick)) {
                     chosen = GoalPlanner.Goal.MINE;
+                    preserveCurrentMiningPlan = true;
                     decisionReason = "Продолжаю добычу: у текущей задачи есть выбранная цель или недавний фактический прогресс.";
                     decisionConfidence = Math.max(decisionConfidence, 0.86);
                 }
 
                 if (chosen == GoalPlanner.Goal.MINE) {
-                    String plannedMode = autonomous.miningMode();
+                    String plannedMode = preserveCurrentMiningPlan
+                            ? miningMode : autonomous.miningMode();
                     boolean newMiningPlan = !miningRequested || !miningMode.equals(plannedMode);
                     if (newMiningPlan) {
                         miningMode = plannedMode;
