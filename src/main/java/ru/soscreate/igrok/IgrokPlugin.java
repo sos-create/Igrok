@@ -142,6 +142,10 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         }
         getLogger().info("[IgrokAI] BEHAVIOR_512_SELF_TEST_OK variants="
                 + BehaviorVariantEngine.VARIANT_COUNT + " policy=8x8x8");
+        if (!AgentNavigator.behaviorCostSelfTest()) {
+            throw new IllegalStateException("Igrok route/risk A* policy self-test failed");
+        }
+        getLogger().info("[IgrokAI] ROUTE_RISK_ASTAR_SELF_TEST_OK");
         dialogue = new ChatDialogue(this);
         socialLife = new SocialLife(this);
         Bukkit.getPluginManager().registerEvents(this, this);
