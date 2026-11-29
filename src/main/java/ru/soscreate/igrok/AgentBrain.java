@@ -49,6 +49,7 @@ final class AgentBrain {
     private int navigatorEntityId = Integer.MIN_VALUE;
 
     private GoalPlanner.Goal goal = GoalPlanner.Goal.IDLE;
+    private BehaviorVariantEngine.Variant activeBehaviorVariant;
     private UUID followTarget;
     private Monster threat;
     private UUID defensivePlayerId;
@@ -137,6 +138,13 @@ final class AgentBrain {
     AgentMemory memory() { return memory; }
     String state() { return state; }
     int miningProgressForSmokeTest() { return minedThisTask; }
+    String behaviorSummary() {
+        return activeBehaviorVariant == null ? "Тактический вариант ещё не выбран."
+                : "Вариант #" + activeBehaviorVariant.id() + ": "
+                + activeBehaviorVariant.goal().name() + ", маршрут "
+                + activeBehaviorVariant.routeStyle().name() + ", риск "
+                + activeBehaviorVariant.riskStyle().name() + ".";
+    }
 
     /**
      * Deterministic survival planning has priority over the compact language model.
@@ -1415,6 +1423,7 @@ final class AgentBrain {
                 followed != null, miningRequested, explore, attackRequested,
                 personality.bravery(), personality.curiosity(), goal), bot);
         GoalPlanner.Goal chosen = decision.goal();
+        activeBehaviorVariant = decision.behavior();
         decisionReason = decision.reason();
         decisionConfidence = decision.confidence();
 
@@ -1626,6 +1635,15 @@ final class AgentBrain {
             navigator.stop();
             goal = chosen;
         }
+        if (activeBehaviorVariant == null || activeBehaviorVariant.goal() != chosen) {
+            GoalPlanner.Situation finalSituation = new GoalPlanner.Situation(
+                    health, maxHealth, threatDistance, threat != null,
+                    followed != null, miningRequested, explore, attackRequested,
+                    personality.bravery(), personality.curiosity(), goal);
+            BehaviorVariantEngine.Selection tactical =
+                    planner.chooseBehaviorVariant(chosen, finalSituation, bot);
+            activeBehaviorVariant = tactical == null ? null : tactical.variant();
+        }
         planner.recordExecutedDecision(chosen);
 
         if (chosen == GoalPlanner.Goal.EXPLORE && exploreTarget == null && !explorationRequested) {
@@ -1691,7 +1709,13 @@ final class AgentBrain {
         double distance = bot.getLocation().distance(target);
         survival.equipBestWeapon(bot);
 
-        if (distance > 4.0) {
+        double preferredEngageDistance = activeBehaviorVariant == null ? 3.2
+                : switch (activeBehaviorVariant.riskStyle()) {
+                    case CAUTIOUS, HEALTH_FIRST, FOOD_CONSERVING, NIGHT_SAFE -> 4.2;
+                    case ADVENTUROUS, OPPORTUNISTIC -> 2.8;
+                    case BALANCED, TOOL_CONSERVING -> 3.5;
+                };
+        if (distance > Math.max(3.6, preferredEngageDistance + 0.5)) {
             state = "Сближаюсь с противником";
             boolean canSprint = distance > 8.0 && bot.getFoodLevel() >= 12 && bot.getHealth() > 8.0;
             if (!moveTowardSafely(bot, target, 0.15, canSprint)) {
@@ -2228,6 +2252,15 @@ final class AgentBrain {
                 || miningMode.equals("redstone"))
                 ? Math.min(14, configuredRadius + 2 + awarenessSkill / 6)
                 : configuredRadius;
+        if (activeBehaviorVariant != null) {
+            radius += switch (activeBehaviorVariant.routeStyle()) {
+                case WIDE_SCOUT, UNSEEN_TERRITORY -> 3;
+                case RESOURCE_EDGES, CAVE_SYSTEMS -> 2;
+                case FASTEST_PATH, SAFE_GROUND -> -1;
+                case HIGH_GROUND, KNOWN_CORRIDOR -> 0;
+            };
+            radius = Math.max(6, Math.min(miningMode.equals("wood") ? 18 : 16, radius));
+        }
 
         if (miningMode.equals("wood") && manualOrderActive) {
             manualWoodLastSearchWasWide = manualWoodWideSearchRequired;
@@ -2346,6 +2379,16 @@ final class AgentBrain {
             int radius = isLearnedDanger(bot.getLocation())
                     ? 30 + (int) (personality.curiosity() * 4)
                     : 10 + (int) (personality.curiosity() * 8);
+            if (!isLearnedDanger(bot.getLocation()) && activeBehaviorVariant != null) {
+                radius += switch (activeBehaviorVariant.routeStyle()) {
+                    case WIDE_SCOUT, UNSEEN_TERRITORY -> 5;
+                    case RESOURCE_EDGES, CAVE_SYSTEMS -> 3;
+                    case HIGH_GROUND -> 2;
+                    case FASTEST_PATH, KNOWN_CORRIDOR -> -2;
+                    case SAFE_GROUND -> -3;
+                };
+                radius = Math.max(8, Math.min(16, radius));
+            }
             Location origin = bot.getLocation();
             double bestCandidateScore = Double.POSITIVE_INFINITY;
             // Score many candidate waypoints, preferring a safe, relatively level route
@@ -2370,6 +2413,28 @@ final class AgentBrain {
                 if (distance < 6.0) continue;
                 double score = Math.abs(distance - radius * 0.68)
                         + Math.abs(y - origin.getBlockY()) * 1.4;
+                if (activeBehaviorVariant != null) {
+                    switch (activeBehaviorVariant.routeStyle()) {
+                        case FASTEST_PATH -> score += distance * 0.22;
+                        case SAFE_GROUND, KNOWN_CORRIDOR -> score += Math.abs(y - origin.getBlockY()) * 0.8;
+                        case WIDE_SCOUT, UNSEEN_TERRITORY -> score -= distance * 0.16;
+                        case HIGH_GROUND -> score -= Math.max(-3.0, Math.min(8.0,
+                                (y - origin.getBlockY()) * 0.45));
+                        case CAVE_SYSTEMS -> {
+                            // Prefer sheltered entrances and cliff-side approaches over
+                            // isolated flat points when scouting for cave systems.
+                            int coverY = Math.min(bot.getWorld().getMaxHeight() - 1, y + 3);
+                            Material cover = bot.getWorld().getBlockAt(x, coverY, z).getType();
+                            if (cover.isSolid()) score -= 1.2;
+                            else score += 0.4;
+                        }
+                        case RESOURCE_EDGES -> {
+                            // Edge routes stay near varied terrain where trees, stone
+                            // outcrops and exposed resource faces are more likely.
+                            score -= Math.min(2.0, Math.abs(y - origin.getBlockY()) * 0.12);
+                        }
+                    }
+                }
                 int[][] sides = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
                 for (int[] side : sides) {
                     int nx = x + side[0];
@@ -2406,8 +2471,12 @@ final class AgentBrain {
         }
         state = "Ищу ресурсы и исследую окрестности";
         double travelDistance = bot.getLocation().distance(exploreTarget);
-        boolean canSprint = travelDistance > 9.0 && bot.getFoodLevel() >= 14
-                && bot.getHealth() >= bot.getMaxHealth() * 0.65;
+        boolean conserveFood = activeBehaviorVariant != null
+                && (activeBehaviorVariant.riskStyle() == BehaviorVariantEngine.RiskStyle.FOOD_CONSERVING
+                    || activeBehaviorVariant.riskStyle() == BehaviorVariantEngine.RiskStyle.CAUTIOUS
+                    || activeBehaviorVariant.riskStyle() == BehaviorVariantEngine.RiskStyle.HEALTH_FIRST);
+        boolean canSprint = travelDistance > 9.0 && bot.getFoodLevel() >= (conserveFood ? 17 : 14)
+                && bot.getHealth() >= bot.getMaxHealth() * (conserveFood ? 0.78 : 0.65);
         if (!navigator.moveTo(exploreTarget, canSprint)) {
             rememberFailedRoute(exploreTarget);
             exploreTarget = null;
