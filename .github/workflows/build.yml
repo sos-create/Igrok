@@ -93,6 +93,7 @@ jobs:
           grep -Fq "[IgrokAI] SPAWN_SURFACE_OK" server.log
           grep -Fq "[IgrokAI] AUTONOMY_ARBITRATION_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] RAIN_SHELTER_WATCHDOG_SELF_TEST_OK timeout-ticks=160" server.log
+          grep -Fq "[IgrokAI] FOOD_NUTRITION_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] MINING_COOLDOWN_PERSISTENCE_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] LEARNING_REPLAY_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] BEHAVIOR_512_SELF_TEST_OK variants=512 policy=8x8x8" server.log
