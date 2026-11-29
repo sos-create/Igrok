@@ -76,6 +76,10 @@ final class ChatDialogue implements Listener {
         String lower = rawMessage.toLowerCase(Locale.ROOT);
         Player sender = Bukkit.getPlayer(senderId);
         boolean addressed = mentionsBot(lower, plugin.getConfig().getString("bot-name", "Igrok"));
+        // Explicit commands from authorized owners work even when the bot is far away.
+        // Ordinary conversation remains limited to the configured listening radius.
+        boolean remoteOwnerOrder = sender != null && sender.hasPermission("igrok.control")
+                && plugin.cognition().recognizeAction(rawMessage) != null;
         // A nearby solo player may speak naturally without repeating the bot name.
         // An authorized spectator can also issue an explicit emergency rescue request
         // remotely; this matters when the bot is trapped far from the owner's camera.
@@ -85,7 +89,8 @@ final class ChatDialogue implements Listener {
                 && detectPracticalOrder(lower) != null;
         // Do not cache addressed messages sent outside listening range: otherwise
         // repeating the exact same sentence after walking closer is suppressed.
-        if (addressed && (sender == null || !isWithinListenRadius(sender)) && !remoteRescue) return;
+        if (addressed && (sender == null || !isWithinListenRadius(sender))
+                && !remoteRescue && !remoteOwnerOrder) return;
         long followUpMillis = Math.max(10L,
                 plugin.getConfig().getLong("chat.follow-up-window-seconds", 90)) * 1000L;
         long questionAt = lastBotQuestionAt.getOrDefault(senderId, 0L);
@@ -100,7 +105,7 @@ final class ChatDialogue implements Listener {
 
         // Ignore unrelated public messages before recording their fingerprints.
         // This keeps them from blocking a later, genuinely addressed message.
-        if (!addressed && !continuation && !ordinaryStart && !remoteRescue) return;
+        if (!addressed && !continuation && !ordinaryStart && !remoteRescue && !remoteOwnerOrder) return;
 
         String previousFingerprint = lastIncomingFingerprint.get(senderId);
         long previousAt = lastIncomingAt.getOrDefault(senderId, 0L);
@@ -109,6 +114,13 @@ final class ChatDialogue implements Listener {
 
         lastIncomingFingerprint.put(senderId, fingerprint);
         lastIncomingAt.put(senderId, now);
+        if (remoteOwnerOrder) {
+            PendingMessage queued = pendingMessages.remove(senderId);
+            if (queued != null && queued.task != null) queued.task.cancel();
+            localAiRequests.remove(senderId);
+            processMessage(senderId, rawMessage);
+            return;
+        }
         if (lastIncomingFingerprint.size() > 512) {
             lastIncomingFingerprint.entrySet().removeIf(entry ->
                     now - lastIncomingAt.getOrDefault(entry.getKey(), 0L) > 300_000L);
@@ -247,7 +259,11 @@ final class ChatDialogue implements Listener {
                 || !plugin.controller().isSpawned() || rawMessage == null || rawMessage.isBlank()) return;
         Player sender = Bukkit.getPlayer(senderId);
         Player bot = plugin.controller().bukkitPlayer();
-        if (sender == null || bot == null || sender.getWorld() != bot.getWorld()) return;
+        if (sender == null || bot == null) return;
+        // Explicit authorized commands also work across dimensions; normal conversation does not.
+        boolean remoteOwnerOrder = sender.hasPermission("igrok.control")
+                && plugin.cognition().recognizeAction(rawMessage) != null;
+        if (sender.getWorld() != bot.getWorld() && !remoteOwnerOrder) return;
         // A newer message supersedes any unfinished local-model interpretation.
         localAiRequests.remove(senderId);
 
@@ -257,7 +273,9 @@ final class ChatDialogue implements Listener {
         boolean remoteRescue = sender.getGameMode() == org.bukkit.GameMode.SPECTATOR
                 && sender.hasPermission("igrok.control") && detectPracticalOrder(message) != null;
         boolean addressed = mentionsBot(message, plugin.getConfig().getString("bot-name", "Igrok"));
-        if (sender.getLocation().distanceSquared(bot.getLocation()) > radius * radius && !remoteRescue) return;
+        if (sender.getWorld() == bot.getWorld()
+                && sender.getLocation().distanceSquared(bot.getLocation()) > radius * radius
+                && !remoteRescue && !remoteOwnerOrder) return;
         boolean ordinaryStart = canStartOrdinaryChat(sender);
         long followUpMillis = Math.max(10L,
                 plugin.getConfig().getLong("chat.follow-up-window-seconds", 90)) * 1000L;
@@ -265,7 +283,7 @@ final class ChatDialogue implements Listener {
         boolean continuation = activeConversation || (questionAt > 0L
                 && System.currentTimeMillis() - questionAt <= followUpMillis
                 && isConversationalFollowUp(message));
-        if (!addressed && !continuation && !ordinaryStart && !remoteRescue) return;
+        if (!addressed && !continuation && !ordinaryStart && !remoteRescue && !remoteOwnerOrder) return;
         if (continuation) lastBotQuestionAt.remove(senderId);
         lastConversationAt.put(senderId, System.currentTimeMillis());
 
@@ -273,7 +291,8 @@ final class ChatDialogue implements Listener {
         if (pendingThoughts.size() > 512) pendingThoughts.keySet().removeIf(id -> Bukkit.getPlayer(id) == null);
         if (lastReply.size() > 512) lastReply.entrySet().removeIf(entry -> now - entry.getValue() > 300_000L);
         long cooldown = Math.max(1L, plugin.getConfig().getLong("chat.cooldown-seconds", 5)) * 1000L;
-        if (!continuation && now - lastReply.getOrDefault(senderId, 0L) < cooldown) return;
+        if (!continuation && !remoteOwnerOrder
+                && now - lastReply.getOrDefault(senderId, 0L) < cooldown) return;
         lastReply.put(senderId, now);
 
         // Award communication experience only after duplicate/cooldown checks.
@@ -406,11 +425,15 @@ final class ChatDialogue implements Listener {
             case "follow" -> { plugin.brain().follow(sender); started = true; }
             case "stop" -> { plugin.brain().pauseByPlayer(); started = true; }
             case "wood" -> started = plugin.brain().requestMining("wood");
+            case "wood_planks" -> started = plugin.brain().requestWoodAndPlanks();
             case "stone" -> started = plugin.brain().requestMining("stone");
             case "escape" -> started = plugin.brain().requestEscape();
             case "attack" -> started = plugin.brain().attackNearest();
             case "explore" -> { plugin.brain().exploreNow(); started = true; }
             default -> started = false;
+        }
+        if (started && thoughtDirectOrder) {
+            plugin.getLogger().info("[IgrokAI] OWNER_ORDER_ACCEPTED action=" + action);
         }
         String successReply = started && modelDirectOrder && modelReply != null && !modelReply.isBlank()
                 ? modelReply : composer.actionReply(action, true, started, sender);
