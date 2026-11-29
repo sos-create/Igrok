@@ -1912,6 +1912,10 @@ final class AgentBrain {
                 if (!wasProspecting || actualResource || miningMode.equals("stone")) {
                     minedThisTask++;
                 }
+                if (miningMode.equals("wood") && actualResource) {
+                    plugin.getLogger().info("[IgrokAI] WOOD_BLOCK_MINED block="
+                            + brokenType.name() + " total=" + minedThisTask);
+                }
                 if (wasProspecting) {
                     prospectingBlocks++;
                     prospectingTotalBlocks++;
