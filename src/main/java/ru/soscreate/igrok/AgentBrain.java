@@ -1272,8 +1272,10 @@ final class AgentBrain {
                 || tickCounter < nextNeuralDecisionTick
                 || !neuralDecisionPending.compareAndSet(false, true)) return;
 
-        int interval = Math.max(100,
-                plugin.getConfig().getInt("brain.neural-decision-interval-ticks", 200));
+        // Existing 0.9.91 config files keep their old value after a JAR update.
+        // Enforce a one-minute floor so a slow CPU does not repeatedly queue costly decisions.
+        int interval = Math.max(1200,
+                plugin.getConfig().getInt("brain.neural-decision-interval-ticks", 1200));
         nextNeuralDecisionTick = tickCounter + interval;
         // Capture all Bukkit/world data synchronously. The worker receives only text.
         // This is a deliberately cheap snapshot. Do not call worldObservation() here:
