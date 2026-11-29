@@ -1901,6 +1901,38 @@ final class AgentBrain {
         }
     }
 
+    private void beginExplorationAfterEmptyResourceSearch() {
+        miningRequested = false;
+        manualOrderActive = false;
+        minedThisTask = 0;
+        miningTarget = null;
+        miningTicks = 0;
+        miningTargetProspecting = false;
+        resetProspectingForNewOrder();
+        goal = GoalPlanner.Goal.EXPLORE;
+        explorationRequested = true;
+        exploreTarget = null;
+        nextExploreSearchTick = tickCounter;
+        navigator.stop();
+        state = "Ресурс рядом не найден; ухожу исследовать новый участок";
+        decisionReason = "Пустой поиск завершён. Отхожу в другой район и не повторяю добычу до окончания паузы.";
+        plugin.getLogger().fine("[IgrokAI] RESOURCE_SEARCH_RECOVERY action=EXPLORE resource=" + miningMode);
+    }
+
+    /** CI-only reproduction of a failed wood search followed by real exploration. */
+    boolean beginWoodRecoverySmokeTest() {
+        Player bot = plugin.controller() == null ? null : plugin.controller().bukkitPlayer();
+        if (bot == null || !bot.isOnline() || bot.isDead()) return false;
+        ensureNavigator(bot);
+        miningMode = "wood";
+        miningRequested = true;
+        manualOrderActive = true;
+        survival.deferMining("wood", tickCounter);
+        beginExplorationAfterEmptyResourceSearch();
+        return goal == GoalPlanner.Goal.EXPLORE && !miningRequested
+                && explorationRequested && !survival.isMiningSearchReady("wood", tickCounter);
+    }
+
     private void mine(Player bot) {
         if (!miningRequested) {
             goal = GoalPlanner.Goal.IDLE;
@@ -1978,18 +2010,7 @@ final class AgentBrain {
                     plugin.getLogger().info("[IgrokAI] WOOD_SEARCH_EMPTY no_breakable_tree_in_loaded_search=true");
                     survival.finishRequestedWood();
                 }
-                miningRequested = false;
-                manualOrderActive = false;
-                minedThisTask = 0;
-                goal = GoalPlanner.Goal.EXPLORE;
-                explorationRequested = true;
-                exploreTarget = null;
-                // Do not inherit a previous exploration delay after an empty resource scan.
-                // The next brain tick must immediately select a fresh safe waypoint.
-                nextExploreSearchTick = tickCounter;
-                navigator.stop();
-                state = "Ресурс рядом не найден; ухожу исследовать новый участок";
-                decisionReason = "Пустой поиск завершён. Отхожу в другой район и не повторяю добычу до окончания паузы.";
+                beginExplorationAfterEmptyResourceSearch();
             }
             if (goal != GoalPlanner.Goal.EXPLORE) state = "Ищу ресурсы";
             return;
