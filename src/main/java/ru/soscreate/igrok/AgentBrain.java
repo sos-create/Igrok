@@ -136,6 +136,7 @@ final class AgentBrain {
     AgentPersonality personality() { return personality; }
     AgentMemory memory() { return memory; }
     String state() { return state; }
+    int miningProgressForSmokeTest() { return minedThisTask; }
 
     /**
      * Deterministic survival planning has priority over the compact language model.
@@ -1856,8 +1857,10 @@ final class AgentBrain {
                     miningTargetProspecting = miningTarget != null;
                 }
             }
+            // Visible perception is cheap; retry promptly instead of standing
+            // idle for five seconds when no exposed vein is in sight.
             nextSearchTick = tickCounter + (miningTarget == null
-                    ? (prospectingActive ? 2 : 100) : 0);
+                    ? (prospectingActive ? 2 : 20) : 0);
             miningTicks = 0;
         }
         if (miningTarget == null) {
