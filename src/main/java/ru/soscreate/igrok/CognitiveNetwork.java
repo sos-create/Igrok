@@ -124,6 +124,17 @@ final class CognitiveNetwork {
     }
 
 
+    /** Fast model-free recognition used to route explicit owner orders before chat-distance filtering. */
+    String recognizeAction(String message) {
+        if (message == null || message.isBlank()) return null;
+        return requestedAction(language.parse(message));
+    }
+
+    boolean practicalOrderParserSelfTest() {
+        return "wood_planks".equals(recognizeAction(
+                "добуть блоки дерева потом переделай в доски"));
+    }
+
     private void boostPlayerBehavior(double[] activation, int[] counts) {
         if (counts == null || counts.length < 5) return;
         long total = 0;
@@ -214,7 +225,11 @@ final class CognitiveNetwork {
         if (containsAny(text, "атак", "напад", "защит", "убей", "attack", "fight")) return "attack";
         if (containsAny(text, "исслед", "развед", "прогуля", "осмотр", "explore")) return "explore";
         if (containsAny(text, "дерев", "бревн", "лес", "wood", "tree", "log")
-                && containsAny(text, "добу", "сруб", "наруб", "руб", "коп", "собер", "принес")) return "wood";
+                && containsAny(text, "добу", "сруб", "наруб", "руб", "коп", "собер", "принес")) {
+            boolean wantsPlanks = containsAny(text, "доск", "планк", "plank",
+                    "передел", "переработ", "скрафт", "крафт");
+            return wantsPlanks ? "wood_planks" : "wood";
+        }
         if (containsAny(text, "кам", "руд", "желез", "угол", "алмаз", "stone", "ore", "iron", "diamond")
                 && containsAny(text, "добу", "коп", "найд", "принес", "собер", "ищ")) return "stone";
         if (containsAny(text, "коп", "шахт", "добу", "mine") && !containsAny(text, "дерев", "бревн")) return "stone";
@@ -227,7 +242,7 @@ final class CognitiveNetwork {
             case "build" -> Intent.BUILD;
             case "follow" -> Intent.FOLLOW;
             case "stop" -> Intent.STOP;
-            case "wood" -> Intent.MINE_WOOD;
+            case "wood", "wood_planks" -> Intent.MINE_WOOD;
             case "stone" -> Intent.MINE_STONE;
             case "attack" -> Intent.ATTACK;
             case "explore" -> Intent.EXPLORE;
