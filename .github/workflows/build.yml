@@ -39,8 +39,8 @@ jobs:
       - name: Verify version, size and embedded resources
         shell: bash
         run: |
-          grep -Fq "version: 0.9.105" src/main/resources/plugin.yml
-          grep -Fq 'version = "0.9.105"' build.gradle
+          grep -Fq "version: 0.9.106" src/main/resources/plugin.yml
+          grep -Fq 'version = "0.9.106"' build.gradle
           JAR="$(find build/libs -maxdepth 1 -name 'Igrok-*.jar' -print -quit)"
           test -n "$JAR"
           SIZE="$(stat -c%s "$JAR")"
@@ -118,6 +118,7 @@ jobs:
           grep -Fq "[IgrokAI] BEHAVIOR_512_SELF_TEST_OK variants=512 policy=8x8x8" server.log
           grep -Fq "[IgrokAI] ROUTE_RISK_ASTAR_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] SPAWN_SURFACE_POLICY_SELF_TEST_OK" server.log
+          grep -Fq "[IgrokAI] MINECRAFT_POLICY_SELF_TEST_OK inputs=72 hidden=128x64 heads=26+8+5" server.log
           grep -Fq "[IgrokAI] PRACTICAL_ORDER_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] GAME_DECISION_SELECTED" server.log
           grep -Fq "[IgrokAI] RESPAWN_SMOKE_TEST_OK" server.log
@@ -200,13 +201,13 @@ jobs:
       - name: Verify version, size and embedded resources
         shell: pwsh
         run: |
-          if ((Get-Item "build/libs/Igrok-0.9.105.jar").Length -ge 209715200) {
+          if ((Get-Item "build/libs/Igrok-0.9.106.jar").Length -ge 209715200) {
             throw "Igrok JAR exceeds the 200 MiB limit."
           }
           @'
           import zipfile
           from pathlib import Path
-          jar = Path("build/libs/Igrok-0.9.105.jar")
+          jar = Path("build/libs/Igrok-0.9.106.jar")
           with zipfile.ZipFile(jar) as archive:
               names = set(archive.namelist())
               corrupt = archive.testzip()
@@ -228,7 +229,7 @@ jobs:
           $runtime = Join-Path $PWD "runtime"
           New-Item -ItemType Directory -Force -Path (Join-Path $runtime "plugins") | Out-Null
           Invoke-WebRequest -Uri "https://fill-data.papermc.io/v1/objects/5ee4f542f628a14c644410b08c94ea42e772ef4d29fe92973636b6813d4eaffc/paper-1.21.4-232.jar" -OutFile (Join-Path $runtime "paper.jar")
-          Copy-Item "build/libs/Igrok-0.9.105.jar" (Join-Path $runtime "plugins/Igrok.jar")
+          Copy-Item "build/libs/Igrok-0.9.106.jar" (Join-Path $runtime "plugins/Igrok.jar")
           "eula=true" | Set-Content (Join-Path $runtime "eula.txt") -Encoding ASCII
           @(
             "server-port=25565",
@@ -260,6 +261,7 @@ jobs:
           $behaviorReady = $false
           $routeRiskReady = $false
           $spawnPolicyReady = $false
+          $minecraftPolicyReady = $false
           $orderParserReady = $false
           $surfaceReady = $false
           $respawnReady = $false
@@ -278,6 +280,7 @@ jobs:
               if ($current -match "BEHAVIOR_512_SELF_TEST_OK variants=512 policy=8x8x8") { $behaviorReady = $true }
               if ($current -match "ROUTE_RISK_ASTAR_SELF_TEST_OK") { $routeRiskReady = $true }
               if ($current -match "SPAWN_SURFACE_POLICY_SELF_TEST_OK") { $spawnPolicyReady = $true }
+              if ($current -match "MINECRAFT_POLICY_SELF_TEST_OK inputs=72 hidden=128x64 heads=26\+8\+5") { $minecraftPolicyReady = $true }
               if ($current -match "PRACTICAL_ORDER_SELF_TEST_OK") { $orderParserReady = $true }
               if ($current -match 'SPAWN_SURFACE_OK offset=(-?\d+),(-?\d+) support=([A-Z_]+)') {
                 $dx = [Math]::Abs([int]$Matches[1])
@@ -287,7 +290,7 @@ jobs:
               if ($current -match "RESPAWN_SMOKE_TEST_OK") { $respawnReady = $true }
               if ($current -match "MINING_SMOKE_TEST_OK") { $miningReady = $true }
               if ($current -match "MINING_SMOKE_TEST_FAILED") { throw "Igrok did not physically mine and move into the tunnel." }
-              if ($spawned -and $aiReady -and $policyReady -and $autonomyReady -and $decisionReady -and $learningReady -and $behaviorReady -and $routeRiskReady -and $spawnPolicyReady -and $orderParserReady -and $surfaceReady -and $respawnReady -and $miningReady) { break }
+              if ($spawned -and $aiReady -and $policyReady -and $autonomyReady -and $decisionReady -and $learningReady -and $behaviorReady -and $routeRiskReady -and $spawnPolicyReady -and $minecraftPolicyReady -and $orderParserReady -and $surfaceReady -and $respawnReady -and $miningReady) { break }
             }
           }
           $process.Refresh()
@@ -304,7 +307,7 @@ jobs:
             Write-Host $output
             throw "Paper failed to create a replacement NPC after death."
           }
-          if (-not $spawned -or -not $aiReady -or -not $policyReady -or -not $autonomyReady -or -not $decisionReady -or -not $learningReady -or -not $behaviorReady -or -not $routeRiskReady -or -not $orderParserReady -or -not $surfaceReady -or -not $respawnReady -or -not $miningReady) {
+          if (-not $spawned -or -not $aiReady -or -not $policyReady -or -not $autonomyReady -or -not $decisionReady -or -not $learningReady -or -not $behaviorReady -or -not $routeRiskReady -or -not $minecraftPolicyReady -or -not $orderParserReady -or -not $surfaceReady -or -not $respawnReady -or -not $miningReady) {
             Write-Host $output
             if (Test-Path $err) { Get-Content $err }
             throw "Paper spawn, safe world-spawn surface, embedded AI self-test, or neural gameplay decision did not finish within 240 seconds."
@@ -339,15 +342,15 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.9.105
+          tag_name: v0.9.106
           target_commitish: fix/0.9.84-spawn-respawn-emergency-learning
-          name: Igrok 0.9.105 — Paper 1.21.4
+          name: Igrok 0.9.106 — Paper 1.21.4
           body: |
-            Igrok 0.9.105 для Paper 1.21.4.
+            Igrok 0.9.106 для Paper 1.21.4.
             512 тактических комбинаций, 48 признаков окружения, миграция обученной памяти v1->v2 без потери весов.
             Исправлено распознавание горных биомов 1.21.4; добавлен startup self-test для jagged_peaks, windswept_hills и snowy_slopes.
             Linux и Windows: сборка, запуск Paper, встроенная модель, добыча, смерть и возрождение проверяются до публикации.
-          files: dist/Igrok-0.9.105.jar
+          files: dist/Igrok-0.9.106.jar
           fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

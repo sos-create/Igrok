@@ -110,6 +110,8 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
             throw new IllegalStateException("Igrok spawn-surface policy self-test failed");
         }
         getLogger().info("[IgrokAI] SPAWN_SURFACE_POLICY_SELF_TEST_OK");
+        if(!MinecraftPolicyNetwork.selfTest())throw new IllegalStateException("Igrok Minecraft policy self-test failed");
+        getLogger().info("[IgrokAI] MINECRAFT_POLICY_SELF_TEST_OK inputs=72 hidden=128x64 heads=26+8+5");
         new ExpandedWorldHeight(this).register();
         stateFile = new File(getDataFolder(), "agent-state.yml");
         stateData = YamlConfiguration.loadConfiguration(stateFile);

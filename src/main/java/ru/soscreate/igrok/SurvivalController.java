@@ -83,6 +83,7 @@ final class SurvivalController {
     }
 
     void saveState(YamlConfiguration data) {
+        autonomousPlanner.saveState(data);
         if (knownCraftingTable == null || knownCraftingTable.getWorld() == null) {
             data.set("survival.crafting-table.world", null);
             return;
@@ -94,6 +95,7 @@ final class SurvivalController {
     }
 
     void loadState(YamlConfiguration data) {
+        autonomousPlanner.loadState(data);
         String worldName = data.getString("survival.crafting-table.world", "");
         if (worldName.isBlank()) return;
         World world = Bukkit.getWorld(worldName);
@@ -107,6 +109,7 @@ final class SurvivalController {
         nextCraftingTableScanTick = 0;
     }
 
+    void rewardAutonomousDecision(double reward){autonomousPlanner.rewardLastDecision(reward);}
     void setLearnedFoodCaution(boolean enabled) {
         learnedFoodCaution = enabled;
     }
@@ -296,7 +299,15 @@ final class SurvivalController {
         int projectMissingCobblestone = projectUnlocked ? builder.missingRequired(Material.COBBLESTONE) : 0;
         int projectMissingPiston = projectUnlocked ? builder.missingRequired(Material.PISTON) : 0;
         int projectMissingRedstoneBlock = projectUnlocked ? builder.missingRequired(Material.REDSTONE_BLOCK) : 0;
-
+        int nearbyAnimals=0,nearbyMonsters=0;
+        for(Entity entity:bot.getNearbyEntities(12.0,6.0,12.0)){
+            if(!entity.isValid()||entity.isDead())continue;
+            if(entity instanceof Monster)nearbyMonsters++;else if(entity instanceof Animals)nearbyAnimals++;
+        }
+        int occupiedSlots=0;for(ItemStack item:bot.getInventory().getStorageContents())if(item!=null&&!item.getType().isAir())occupiedSlots++;
+        int environment=switch(bot.getWorld().getEnvironment()){case NORMAL->0;case NETHER->1;case THE_END->2;default->0;};
+        int biomeGroup=MinecraftPolicyNetwork.biomeGroup(bot.getLocation().getBlock().getBiome().name());
+        long worldTime=bot.getWorld().getTime();
         AutonomousPlanner.Snapshot snapshot = new AutonomousPlanner.Snapshot(
                 bot.getFoodLevel(),
                 hasFood(bot),
@@ -342,7 +353,13 @@ final class SurvivalController {
                 projectMissingCobblestone,
                 projectMissingPiston,
                 projectMissingRedstoneBlock,
-                projectReady);
+                projectReady,
+                bot.getHealth()/Math.max(1.0,bot.getMaxHealth()),occupiedSlots/36.0,nearbyAnimals,nearbyMonsters,
+                bot.getLocation().getBlock().getLightLevel(),
+                bot.getWorld().getTemperature(bot.getLocation().getBlockX(),bot.getLocation().getBlockZ())/2.0,
+                environment,biomeGroup,bot.isInWater(),bot.getWorld().hasStorm(),bot.getWorld().isThundering(),worldTime<12000,
+                (bot.getLocation().getBlockY()-bot.getWorld().getMinHeight())
+                    /(double)Math.max(1,bot.getWorld().getMaxHeight()-bot.getWorld().getMinHeight()));
 
         AutonomousPlanner.Decision decision = autonomousPlanner.choose(snapshot);
         if (decision == null) {

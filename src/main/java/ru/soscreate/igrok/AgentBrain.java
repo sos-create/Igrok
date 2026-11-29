@@ -646,7 +646,7 @@ final class AgentBrain {
                 || lastTaskPosition.getWorld() != bot.getWorld()
                 || lastTaskPosition.distanceSquared(bot.getLocation()) >= 1.0;
         if (minedSomething || changedPosition) {
-            planner.rewardLastDecision(0.10);
+            rewardDecision(0.10);
             if (changedPosition && lastTaskPosition != null
                     && lastTaskPosition.getWorld() == bot.getWorld()
                     && lastTaskPosition.distanceSquared(bot.getLocation()) >= 1.0) {
@@ -666,7 +666,7 @@ final class AgentBrain {
         // No movement and no mined blocks for 8 seconds is a real stall, not a long task.
         if (tickCounter - lastTaskProgressTick < 160) return;
         taskRecoveryAttempts++;
-        planner.rewardLastDecision(-0.30);
+        rewardDecision(-0.30);
         navigator.stop();
         if (goal == GoalPlanner.Goal.IDLE && idleWanderTarget != null) {
             rememberFailedRoute(idleWanderTarget);
@@ -994,7 +994,7 @@ final class AgentBrain {
         if (goal == GoalPlanner.Goal.HUNT && foodTarget != null
                 && foodTarget.getUniqueId().equals(killed.getUniqueId())
                 && killed instanceof org.bukkit.entity.Animals) {
-            planner.rewardLastDecision(0.30);
+            rewardDecision(0.30);
             survival.deferHunt(tickCounter);
             foodTarget = null;
             goal = GoalPlanner.Goal.IDLE;
@@ -1003,7 +1003,7 @@ final class AgentBrain {
             decisionReason = "Охота завершилась успешно. Запомнил, что выбранный способ добычи еды сработал.";
         } else if (goal == GoalPlanner.Goal.DEFEND && threat != null
                 && threat.getUniqueId().equals(killed.getUniqueId())) {
-            planner.rewardLastDecision(0.24);
+            rewardDecision(0.24);
             threat = null;
             attackRequested = false;
             goal = GoalPlanner.Goal.IDLE;
@@ -1197,9 +1197,13 @@ final class AgentBrain {
                 + memory.rememberedMessages() + " сохранённых реплик, " + memory.totalMined()
                 + " добытых блоков, файл " + memory.storedBytes() + " байт.");
     }
+    private void rewardDecision(double reward) {
+        planner.rewardLastDecision(reward);
+        survival.rewardAutonomousDecision(reward);
+    }
 
     void learnFromDeath(Location deathLocation, String damageCause, String killerType) {
-        planner.rewardLastDecision(-0.80);
+        rewardDecision(-0.80);
         String cause = damageCause == null ? "UNKNOWN" : damageCause.toUpperCase(Locale.ROOT);
         String killer = killerType == null ? "" : killerType.toUpperCase(Locale.ROOT);
         boolean locationWasDangerous = cause.equals("FALL") || cause.equals("LAVA")
@@ -1832,7 +1836,7 @@ final class AgentBrain {
         }
         if (survival.sleepTick(bot, navigator, tickCounter)) {
             if (bot.isSleeping() && !rewardedSleepSession) {
-                planner.rewardLastDecision(0.18);
+                rewardDecision(0.18);
                 rewardedSleepSession = true;
             }
             state = bot.isSleeping() ? "Сплю и восстанавливаю силы" : "Ищу место для сна";
@@ -1943,7 +1947,7 @@ final class AgentBrain {
                     return;
                 }
                 // An empty scan is negative feedback, not successful mining.
-                planner.rewardLastDecision(-0.30);
+                rewardDecision(-0.30);
                 survival.deferMining(miningMode, tickCounter);
                 if (miningMode.equals("wood")) {
                     plugin.getLogger().info("[IgrokAI] WOOD_SEARCH_EMPTY no_breakable_tree_in_loaded_search=true");
@@ -2020,7 +2024,7 @@ final class AgentBrain {
                 nextSearchTick = tickCounter + (prospectingActive ? 2 : scanInterval);
                 int limit = Math.max(1, plugin.getConfig().getInt("brain.mining.blocks-per-order", 4));
                 if (minedThisTask >= limit) {
-                    planner.rewardLastDecision(0.25);
+                    rewardDecision(0.25);
                     if (miningMode.equals("wood")) survival.finishRequestedWood();
                     miningRequested = false;
                     manualOrderActive = false;
@@ -2388,7 +2392,7 @@ final class AgentBrain {
         }
         if (exploreTarget == null || bot.getLocation().distanceSquared(exploreTarget) < 2.0) {
             if (exploreTarget != null) {
-                planner.rewardLastDecision(0.18);
+                rewardDecision(0.18);
             }
             if (!explorationRequested) {
                 exploreTarget = null;
