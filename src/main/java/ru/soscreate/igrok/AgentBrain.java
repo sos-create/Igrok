@@ -1683,7 +1683,11 @@ final class AgentBrain {
     private GoalPlanner.Goal applyAiStrategicAdvice(GoalPlanner.Goal chosen,
                                                      Player followed,
                                                      double threatDistance) {
-        if (chosen != GoalPlanner.Goal.IDLE || manualOrderActive || followed != null
+        boolean replaceableGoal = chosen == GoalPlanner.Goal.IDLE
+                || (chosen == GoalPlanner.Goal.EXPLORE && exploreTarget == null && !explorationRequested)
+                || (chosen == GoalPlanner.Goal.MINE && miningTarget == null && minedThisTask == 0)
+                || (chosen == GoalPlanner.Goal.HUNT && foodTarget == null);
+        if (!replaceableGoal || manualOrderActive || followed != null
                 || threat != null || tickCounter > aiSuggestionExpiresTick
                 || aiSuggestedGoal == null || aiSuggestedGoal == GoalPlanner.Goal.IDLE
                 || aiSuggestedGoal == GoalPlanner.Goal.FLEE
