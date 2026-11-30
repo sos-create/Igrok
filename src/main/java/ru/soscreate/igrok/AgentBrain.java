@@ -1602,13 +1602,16 @@ final class AgentBrain {
         aiDecisionPending = true;
         nextAiDecisionTick = tickCounter + Math.max(200,
                 plugin.getConfig().getInt("ai.strategic-planning-interval-ticks", 200));
-        String observation = localMindContext(null,
-                "Выбери следующую стратегическую цель выживания и объясни почему.");
+        int planningInterval = Math.max(1200,
+                plugin.getConfig().getInt("ai.strategic-planning-interval-ticks", 1200));
+        nextAiDecisionTick = tickCounter + planningInterval;
+        String observation = localMindStrategicContext();
         mind.chooseGameAction(observation).whenComplete((decision, error) -> {
             if (!plugin.isEnabled()) return;
             try {
                 Bukkit.getScheduler().runTask(plugin, () -> {
                     aiDecisionPending = false;
+                    nextAiDecisionTick = tickCounter + planningInterval;
                     if (error != null || decision == null) {
                         plugin.getLogger().warning("[IgrokAI] STRATEGIC_MODEL_DECISION_FAILED: "
                                 + (error == null ? "invalid model response" : error.getClass().getSimpleName()));
@@ -1629,6 +1632,54 @@ final class AgentBrain {
                 // Server is stopping.
             }
         });
+    }
+
+
+    /**
+     * Compact observation for slow LLM planning. Keep only high-value facts so
+     * CPU inference does not repeatedly prefill thousands of low-priority tokens.
+     * This method is called on the Paper thread; only the resulting String leaves it.
+     */
+    String localMindStrategicContext() {
+        Player bot = plugin.controller().bukkitPlayer();
+        StringBuilder context = new StringBuilder(4200);
+        appendMindContext(context, "ПРАВИЛА ВЫЖИВАНИЯ И ПРОГРЕССИИ: ",
+                MinecraftKnowledgeBase.contextFor("выживание ресурсы инструменты добыча еда опасности"), 1050);
+        appendMindContext(context, "ЧТО Я ВИЖУ В МИРЕ: ", worldObservation(), 650);
+        if (bot != null && bot.isOnline()) {
+            context.append("ЗДОРОВЬЕ ").append(String.format(Locale.ROOT, "%.0f", bot.getHealth()))
+                    .append("/").append(String.format(Locale.ROOT, "%.0f", bot.getMaxHealth()))
+                    .append("; ГОЛОД ").append(bot.getFoodLevel()).append("/20; ОПЫТ ")
+                    .append(bot.getLevel()).append(". ИНВЕНТАРЬ: ");
+            boolean first = true;
+            int shown = 0;
+            for (ItemStack stack : bot.getInventory().getStorageContents()) {
+                if (stack == null || stack.getType().isAir()) continue;
+                if (!first) context.append(", ");
+                first = false;
+                context.append(BlockPerception.russianName(stack.getType())).append(" x").append(stack.getAmount());
+                if (++shown >= 12) break;
+            }
+            if (first) context.append("пуст");
+            context.append(".\n");
+        }
+        appendMindContext(context, "ТЕКУЩАЯ ЦЕЛЬ И ПРОГРЕСС: ",
+                goal.name() + "; " + state + "; " + decisionReason
+                        + "; добыто=" + minedThisTask + "; ресурс=" + miningMode, 340);
+        appendMindContext(context, "ЧЕРТЁЖ И НЕДОСТАЮЩИЕ МАТЕРИАЛЫ: ", craftingPlanSummary(), 300);
+        appendMindContext(context, "РЕЦЕПТЫ, ПОДТВЕРЖДЁННЫЕ СЕРВЕРОМ: ",
+                survival.recipeKnowledgeContext("полезные рецепты для текущего выживания", 600), 600);
+        String lessons = lastLesson;
+        if (!learnedFailedRoutes.isEmpty()) {
+            lessons += " Не возвращаться по неудачным маршрутам: "
+                    + String.join("; ", learnedFailedRoutes.subList(
+                            Math.max(0, learnedFailedRoutes.size() - 2), learnedFailedRoutes.size()));
+        }
+        appendMindContext(context, "УРОКИ ПОСЛЕ ОШИБОК: ", lessons, 300);
+        appendMindContext(context, "НАВЫКИ И ХАРАКТЕР: ",
+                personalityDescription() + "; " + skillSummary(), 300);
+        String result = context.toString();
+        return result.length() <= 4200 ? result : result.substring(0, 4200);
     }
 
     private GoalPlanner.Goal applyAiStrategicAdvice(GoalPlanner.Goal chosen,
