@@ -984,11 +984,9 @@ final class HouseBuilder {
                         }
                     }
                 }
-                for (int x : new int[]{-2, 2}) {
-                    for (int z : new int[]{-2, 2}) {
-                        add(x, 1, z, wallMaterial);
-                        add(x, 2, z, wallMaterial);
-                    }
+                for (int[] column : new int[][]{{-2, 0}, {2, 0}, {0, -2}, {0, 2}}) {
+                    add(column[0], 1, column[1], wallMaterial);
+                    add(column[0], 2, column[1], wallMaterial);
                 }
             }
         }
