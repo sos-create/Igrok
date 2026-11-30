@@ -113,7 +113,7 @@ jobs:
           echo "Verified Qwen GGUF file size: $MODEL_BYTES bytes"
           cd runtime
           set +e
-          /usr/bin/time -v timeout --signal=TERM --kill-after=190s 300s java -Digrok.test.respawn=true -Digrok.test.mining=true -Digrok.test.exploration=true -Xms512M -Xmx2G -jar paper.jar --nogui > server.log 2> resource-usage.txt
+          /usr/bin/time -v timeout --signal=TERM --kill-after=190s 300s java -Digrok.test.ai=true -Digrok.test.respawn=true -Digrok.test.mining=true -Digrok.test.exploration=true -Xms512M -Xmx2G -jar paper.jar --nogui > server.log 2> resource-usage.txt
           result=$?
           cat resource-usage.txt
           set -e
@@ -124,6 +124,7 @@ jobs:
           fi
           grep -Fq "Igrok spawned successfully on the world-spawn surface" server.log
           grep -Fq "[IgrokAI] AI_RUNTIME_SELF_TEST_OK" server.log
+          grep -Fq "[IgrokAI] CHAT_MODEL_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] STRATEGIC_MODEL_DECISION_OK" server.log
           DECISIONS="$(grep -Fc "[IgrokAI] STRATEGIC_MODEL_DECISION_OK" server.log)"
           test "$DECISIONS" -le 2
