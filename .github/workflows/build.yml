@@ -108,6 +108,9 @@ jobs:
             "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q3_k_m.gguf" \
             -o runtime/plugins/Igrok/models/qwen2.5-1.5b-instruct-q3_k_m.gguf
           echo "58cb5c05ecef48e82961f1a2be6544145ea26136f69dddda4bbbd092f0e4b993  runtime/plugins/Igrok/models/qwen2.5-1.5b-instruct-q3_k_m.gguf" | sha256sum -c -
+          MODEL_BYTES="$(stat -c%s runtime/plugins/Igrok/models/qwen2.5-1.5b-instruct-q3_k_m.gguf)"
+          test "$MODEL_BYTES" -ge 900000000 -a "$MODEL_BYTES" -le 1050000000
+          echo "Verified Qwen GGUF file size: $MODEL_BYTES bytes"
           cd runtime
           set +e
           /usr/bin/time -v timeout --signal=TERM --kill-after=190s 300s java -Digrok.test.respawn=true -Digrok.test.mining=true -Digrok.test.exploration=true -Xms512M -Xmx2G -jar paper.jar --nogui > server.log 2> resource-usage.txt
