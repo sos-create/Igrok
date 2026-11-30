@@ -911,7 +911,7 @@ final class HouseBuilder {
                 return;
             }
             double distanceSquared = actor.getLocation().distanceSquared(workStandPosition);
-            if (distanceSquared > 0.64) {
+            if (!reachedBuildStand(workStandPosition)) {
                 // moveTo can keep returning true while a geometrically valid route
                 // is physically blocked by the structure just built. Track real
                 // displacement rather than trusting the navigator's return value.
@@ -942,10 +942,16 @@ final class HouseBuilder {
             }
             resetNavigationAttempt();
             if (!withinPlacementReach(target)) {
-                workStandPosition = null;
+                // Navigator arrival uses a smaller horizontal tolerance than the
+                // former 0.8-block builder threshold. A nearby candidate may be
+                // geometrically valid but the actual player's eye ray can still be
+                // blocked from the edge of that cell. Reject this exact viewpoint
+                // and try another side instead of repeatedly selecting it.
+                rejectedStandPositions.add(standKey(workStandPosition));
                 navigationFailures++;
-                if (navigationFailures > 12) {
-                    stopForSafety("Не удалось подойти к блоку с доступной стороны.");
+                workStandPosition = null;
+                if (navigationFailures > 64) {
+                    stopForSafety("Не удалось подобрать точку подхода после перебора доступных сторон.");
                 }
                 return;
             }
@@ -1011,6 +1017,20 @@ final class HouseBuilder {
 
     private boolean withinPlacementReach(Block target) {
         return BlockPerception.canSee(actor.getEyeLocation(), target, 4.5);
+    }
+
+    /**
+     * Matches AgentNavigator's actual arrival tolerance: horizontal distance
+     * only, plus the same vertical allowance. Using a 3-D 0.8-block radius here
+     * could declare arrival before the navigator had reached its target cell.
+     */
+    private boolean reachedBuildStand(Location destination) {
+        if (actor == null || destination == null || destination.getWorld() != actor.getWorld()) return false;
+        Location current = actor.getLocation();
+        double dx = current.getX() - destination.getX();
+        double dz = current.getZ() - destination.getZ();
+        return dx * dx + dz * dz < 0.28
+                && Math.abs(current.getY() - destination.getY()) < 1.1;
     }
 
     private void resetNavigationAttempt() {
