@@ -1,3 +1,8 @@
+import org.gradle.api.tasks.bundling.ZipEntryCompression
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
+
 plugins {
     id "java"
     id "io.papermc.paperweight.userdev" version "2.0.0-beta.17"
@@ -5,7 +10,7 @@ plugins {
 }
 
 group = "ru.soscreate"
-version = "1.3.0"
+version = "1.4.0"
 
 java {
     toolchain { languageVersion = JavaLanguageVersion.of(21) }
@@ -21,15 +26,87 @@ dependencies {
     implementation("de.kherud:llama:4.2.0")
 }
 
+def modelFileName = "qwen2.5-1.5b-instruct-q3_k_m.gguf"
+def modelUrl = "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/${modelFileName}"
+def modelSha256 = "58cb5c05ecef48e82961f1a2be6544145ea26136f69dddda4bbbd092f0e4b993"
+def modelMinBytes = 900_000_000L
+def modelMaxBytes = 1_050_000_000L
+def modelCacheFile = file("model-cache/${modelFileName}")
+def bundledModelFile = layout.buildDirectory.file("generated/resources/ai-model/ai-model/${modelFileName}")
+
+tasks.register("prepareBundledQwenModel") {
+    inputs.file(modelCacheFile).optional()
+    outputs.file(bundledModelFile)
+    doLast {
+        def verifyModel = { File candidate ->
+            if (!candidate.isFile() || candidate.length() < modelMinBytes || candidate.length() > modelMaxBytes) {
+                return false
+            }
+            def digest = MessageDigest.getInstance("SHA-256")
+            candidate.withInputStream { stream ->
+                byte[] buffer = new byte[1024 * 1024]
+                int count
+                while ((count = stream.read(buffer)) > 0) digest.update(buffer, 0, count)
+            }
+            return modelSha256.equalsIgnoreCase(digest.digest().encodeHex().toString())
+        }
+
+        if (!verifyModel(modelCacheFile)) {
+            modelCacheFile.parentFile.mkdirs()
+            def temporary = new File(modelCacheFile.parentFile, modelFileName + ".part")
+            temporary.delete()
+            logger.lifecycle("Downloading the verified Qwen GGUF model for embedding into Igrok JAR (~924 MB)...")
+            def connection = new URL(modelUrl).openConnection()
+            connection.connectTimeout = 30_000
+            connection.readTimeout = 900_000
+            connection.setRequestProperty("User-Agent", "Igrok-Paper-Plugin/1.4")
+            connection.inputStream.withCloseable { input ->
+                temporary.withOutputStream { output -> output << input }
+            }
+            if (!verifyModel(temporary)) {
+                temporary.delete()
+                throw new GradleException("Qwen model download failed size/SHA-256 verification.")
+            }
+            Files.move(temporary.toPath(), modelCacheFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
+
+        if (!verifyModel(modelCacheFile)) {
+            throw new GradleException("Qwen model cache is invalid; refusing to package an unverified model.")
+        }
+        File destination = bundledModelFile.get().asFile
+        destination.parentFile.mkdirs()
+        Files.copy(modelCacheFile.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        logger.lifecycle("Verified Qwen GGUF embedded into plugin resources: ${modelCacheFile.length()} bytes.")
+    }
+}
+
+sourceSets {
+    main {
+        resources.srcDir(layout.buildDirectory.dir("generated/resources/ai-model"))
+    }
+}
+
+tasks.named("processResources") {
+    dependsOn("prepareBundledQwenModel")
+}
+
 tasks {
     jar {
         archiveBaseName.set("Igrok")
         archiveClassifier.set("plain")
+        // The plain development JAR is intentionally model-free. The distributable
+        // shaded JAR below is the only artifact that contains the bundled GGUF.
+        exclude("ai-model/**")
     }
     shadowJar {
         archiveBaseName.set("Igrok")
         archiveClassifier.set("")
         mergeServiceFiles()
+        // GGUF is already quantized/compressed. STORE avoids spending minutes
+        // recompressing ~1 GB and lets the plugin stream it straight from the JAR.
+        entryCompression = ZipEntryCompression.STORED
+        isPreserveFileTimestamps = false
+        isReproducibleFileOrder = true
     }
     build.dependsOn shadowJar
     compileJava {
