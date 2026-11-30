@@ -17,8 +17,11 @@ import java.util.Locale;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.logging.Level;
 
 /**
@@ -47,6 +50,13 @@ final class LocalMinecraftMind implements AutoCloseable {
                 thread.setPriority(Thread.NORM_PRIORITY - 1);
                 return thread;
             }, new ThreadPoolExecutor.AbortPolicy());
+    private final ScheduledExecutorService retryTimer = Executors.newSingleThreadScheduledExecutor(task -> {
+        Thread thread = new Thread(task, "Igrok-AI-Retry");
+        thread.setDaemon(true);
+        thread.setPriority(Thread.MIN_PRIORITY);
+        return thread;
+    });
+    private final AtomicInteger retryAttempts = new AtomicInteger();
     private final AtomicBoolean closed = new AtomicBoolean();
     private volatile boolean ready;
     private volatile boolean loading;
@@ -92,6 +102,7 @@ final class LocalMinecraftMind implements AutoCloseable {
                     if (runtimeProbe == null || !runtimeProbe.toUpperCase(Locale.ROOT).contains("AI_RUNTIME_OK")) {
                         throw new IllegalStateException("llama.cpp returned an empty runtime self-test");
                     }
+                    retryAttempts.set(0);
                     ready = true;
                     plugin.getLogger().info("[IgrokAI] AI_RUNTIME_SELF_TEST_OK output="
                             + safe(runtimeProbe, 48));
@@ -114,6 +125,7 @@ final class LocalMinecraftMind implements AutoCloseable {
                             "[IgrokAI] Не удалось загрузить локальную нейросеть. "
                                     + "Детерминированные игровые контроллеры продолжат работу.", error);
                     closeModel();
+                    scheduleRetry();
                 } finally {
                     loading = false;
                 }
@@ -121,6 +133,24 @@ final class LocalMinecraftMind implements AutoCloseable {
         } catch (RuntimeException rejected) {
             loading = false;
             plugin.getLogger().warning("[IgrokAI] Очередь загрузки нейросети занята.");
+        }
+    }
+
+    private void scheduleRetry() {
+        if (closed.get() || !plugin.getConfig().getBoolean("ai.enabled", true)) return;
+        int attempt = retryAttempts.getAndIncrement();
+        long delayMinutes = switch (Math.min(attempt, 3)) {
+            case 0 -> 1L;
+            case 1 -> 5L;
+            case 2 -> 15L;
+            default -> 60L;
+        };
+        plugin.getLogger().warning("[IgrokAI] Модель пока недоступна; повторная попытка загрузки через "
+                + delayMinutes + " мин. Сервер и игровые контроллеры продолжают работать.");
+        try {
+            retryTimer.schedule(this::start, delayMinutes, TimeUnit.MINUTES);
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {
+            // Plugin is shutting down.
         }
     }
 
@@ -134,7 +164,7 @@ final class LocalMinecraftMind implements AutoCloseable {
         }
         String prompt = buildChatPrompt(playerName, message, context);
         return submit(() -> {
-            String answer = complete(prompt, 120);
+            String answer = complete(prompt);
             answer = cleanAnswer(answer);
             return answer.isBlank() ? null : new Answer(answer);
         });
@@ -166,7 +196,7 @@ final class LocalMinecraftMind implements AutoCloseable {
                 <|im_end|>
                 <|im_start|>assistant
                 """;
-        return submit(() -> parseDecision(complete(prompt, 100)));
+        return submit(() -> parseDecision(complete(prompt)));
     }
 
     private <T> CompletableFuture<T> submit(java.util.concurrent.Callable<T> action) {
@@ -190,10 +220,13 @@ final class LocalMinecraftMind implements AutoCloseable {
         return future;
     }
 
-    private String complete(String prompt, int tokens) {
+    private String complete(String prompt) {
         if (model == null || closed.get()) return "";
         return model.complete(new InferenceParameters(prompt)
-                .setNPredict(tokens)
+                // -1 removes the arbitrary per-reply token cut-off. Qwen ends at its
+                // normal end-of-turn marker or when the configured model context is full.
+                .setNPredict(-1)
+                .setStopStrings("<|im_end|>", "<|endoftext|>")
                 .setTemperature(0.38f)
                 .setTopP(0.86f)
                 .setRepeatPenalty(1.08f));
@@ -331,7 +364,6 @@ final class LocalMinecraftMind implements AutoCloseable {
     private static String cleanAnswer(String value) {
         if (value == null) return "";
         String answer = value.replace("<|im_end|>", "").replace("<|endoftext|>", "").trim();
-        if (answer.length() > 700) answer = answer.substring(0, 700);
         return answer;
     }
 
@@ -352,6 +384,7 @@ final class LocalMinecraftMind implements AutoCloseable {
     @Override
     public void close() {
         if (!closed.compareAndSet(false, true)) return;
+        retryTimer.shutdownNow();
         // JNI inference must never be interrupted: llama.cpp may crash the JVM
         // if its native context is closed while generation is still running.
         // Clear pending work, enqueue native destruction behind the active call,
