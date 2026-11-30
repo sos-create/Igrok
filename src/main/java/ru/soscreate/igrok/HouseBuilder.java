@@ -37,6 +37,8 @@ import java.util.concurrent.CompletableFuture;
  * through that it cannot afford the cabin.
  */
 final class HouseBuilder {
+    private static final int MAX_DECORATIVE_PROJECTS = 16;
+
     private record BlockStep(int x, int y, int z, Material material,
                              BlockData data, boolean consumeItem) { }
 
@@ -95,7 +97,8 @@ final class HouseBuilder {
         completedProjects.clear();
         completedProjects.addAll(data.getStringList("builder.completed-projects"));
         projectType = data.getString("builder.project-type", "shelter");
-        if (!Set.of("shelter", "watchtower", "workshop", "piston_lab").contains(projectType)) {
+        if (!Set.of("shelter", "watchtower", "workshop", "piston_lab").contains(projectType)
+                && !isDecorationProject(projectType)) {
             projectType = "shelter";
         }
         if (!data.getBoolean("builder.active", false) || isBuilding()) return;
@@ -397,6 +400,14 @@ final class HouseBuilder {
         if (workshopReady) return "workshop";
         if (skill >= 2 && !completedProjects.contains("watchtower")) return "watchtower";
         if (skill >= 4 && !completedProjects.contains("workshop")) return "workshop";
+        if (skill >= 4 && completedProjects.contains("workshop")) {
+            int maximumDecorations = Math.max(0, Math.min(MAX_DECORATIVE_PROJECTS,
+                    plugin.getConfig().getInt("building.max-decorative-projects", 6)));
+            for (int number = 1; number <= maximumDecorations; number++) {
+                String project = "decor_" + number;
+                if (!completedProjects.contains(project)) return project;
+            }
+        }
         if (skill >= 5 && completedProjects.contains("workshop")
                 && !completedProjects.contains("piston_lab")) return "piston_lab";
         return "";
@@ -795,6 +806,28 @@ final class HouseBuilder {
         workStandPosition = null;
         if (navigator != null) navigator.stop();
         plugin.skills().gain("building", 4);
+        if (isDecorationProject(projectType)) {
+            plugin.skills().gain("decoration", 12);
+            plugin.skills().gain("architecture", 6);
+            plugin.skills().gain("creativity", 4);
+        }
+    }
+
+    static boolean decorationBlueprintSelfTest() {
+        HouseBuilder test = new HouseBuilder(null);
+        test.wallMaterial = Material.OAK_PLANKS;
+        for (int number = 1; number <= 4; number++) {
+            test.plan.clear();
+            test.createDecorationPlan(number);
+            if (test.plan.size() < 8 || test.plan.size() > 48) return false;
+            Set<String> coordinates = new HashSet<>();
+            for (BlockStep step : test.plan) {
+                String key = step.x() + ":" + step.y() + ":" + step.z();
+                if (!coordinates.add(key) || step.material() == null
+                        || test.isForbiddenMaterial(step.material())) return false;
+            }
+        }
+        return true;
     }
 
     private Location findSite(Location anchor) {
@@ -862,11 +895,102 @@ final class HouseBuilder {
 
     private void createProjectPlan(String type) {
         plan.clear();
+        if (isDecorationProject(type)) {
+            int number = Integer.parseInt(type.substring("decor_".length()));
+            createDecorationPlan(number);
+            return;
+        }
         switch (type) {
             case "watchtower" -> createWatchtowerPlan();
             case "workshop" -> createWorkshopPlan();
             case "piston_lab" -> createPistonLabPlan();
             default -> createCabinPlan();
+        }
+    }
+
+    private static boolean isDecorationProject(String type) {
+        if (type == null || !type.startsWith("decor_")) return false;
+        try {
+            int number = Integer.parseInt(type.substring("decor_".length()));
+            return number >= 1 && number <= MAX_DECORATIVE_PROJECTS;
+        } catch (NumberFormatException ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * A small, resource-paid decoration project. Designs use only common blocks
+     * already collected by the survival loop; no generated blocks, commands,
+     * chunk force-loading, or unsafe light/fire sources are involved.
+     */
+    private void createDecorationPlan(int number) {
+        switch ((number - 1) % 4) {
+            case 0 -> {
+                // Patterned courtyard with four low corner pillars.
+                for (int x = -2; x <= 2; x++) {
+                    for (int z = -2; z <= 2; z++) {
+                        if (Math.abs(x) == 2 || Math.abs(z) == 2) {
+                            add(x, 0, z, Material.COBBLESTONE);
+                        } else if (x == 0 || z == 0) {
+                            add(x, 0, z, wallMaterial);
+                        }
+                    }
+                }
+                for (int x : new int[]{-2, 2}) {
+                    for (int z : new int[]{-2, 2}) {
+                        add(x, 1, z, wallMaterial);
+                        add(x, 2, z, wallMaterial);
+                    }
+                }
+            }
+            case 1 -> {
+                // Short paved walk with paired entrance markers.
+                for (int z = -3; z <= 3; z++) add(0, 0, z, Material.COBBLESTONE);
+                for (int z : new int[]{-3, -1, 1, 3}) {
+                    add(-1, 0, z, wallMaterial);
+                    add(1, 0, z, wallMaterial);
+                }
+                for (int z : new int[]{-3, 3}) {
+                    add(-1, 1, z, wallMaterial);
+                    add(1, 1, z, wallMaterial);
+                }
+            }
+            case 2 -> {
+                // Compact open pavilion: stone floor, timber posts and a roof ring.
+                for (int x = -1; x <= 1; x++) {
+                    for (int z = -1; z <= 1; z++) add(x, 0, z, Material.COBBLESTONE);
+                }
+                for (int x : new int[]{-1, 1}) {
+                    for (int z : new int[]{-1, 1}) {
+                        for (int y = 1; y <= 3; y++) add(x, y, z, wallMaterial);
+                    }
+                }
+                for (int x = -1; x <= 1; x++) {
+                    for (int z = -1; z <= 1; z++) {
+                        if (Math.abs(x) == 1 || Math.abs(z) == 1) add(x, 4, z, wallMaterial);
+                    }
+                }
+            }
+            default -> {
+                // Diamond mosaic and four short timber corner columns.
+                for (int x = -2; x <= 2; x++) {
+                    for (int z = -2; z <= 2; z++) {
+                        if (Math.abs(x) + Math.abs(z) <= 2) {
+                            if (Math.abs(x) == 1 && z == 0 || Math.abs(z) == 1 && x == 0) {
+                                add(x, 0, z, wallMaterial);
+                            } else {
+                                add(x, 0, z, Material.COBBLESTONE);
+                            }
+                        }
+                    }
+                }
+                for (int x : new int[]{-2, 2}) {
+                    for (int z : new int[]{-2, 2}) {
+                        add(x, 1, z, wallMaterial);
+                        add(x, 2, z, wallMaterial);
+                    }
+                }
+            }
         }
     }
 
