@@ -134,6 +134,7 @@ jobs:
           grep -Fq "Igrok spawned successfully on the world-spawn surface" server.log
           grep -Fq "[IgrokAI] MEMORY_COMPACTION_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] AI_RUNTIME_SELF_TEST_OK" server.log
+          grep -Fq "[IgrokAI] STRATEGIC_PARSER_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] CHAT_MODEL_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] STRATEGIC_MODEL_DECISION_OK" server.log
           DECISIONS="$(grep -Fc "[IgrokAI] STRATEGIC_MODEL_DECISION_OK" server.log)"
