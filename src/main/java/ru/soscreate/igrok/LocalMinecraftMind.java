@@ -270,20 +270,32 @@ final class LocalMinecraftMind implements AutoCloseable {
     }
 
     private String retrieveDialogueExamples(String query) {
-        List<String> matches = new ArrayList<>();
-        String normalized = query.toLowerCase(Locale.ROOT);
+        if (query == null || query.isBlank()) return "";
+        String[] terms = query.toLowerCase(Locale.ROOT).replace('ё', 'е')
+                .split("[^\\p{L}\\p{N}]+");
+        List<String[]> ranked = new ArrayList<>();
         try (InputStream stream = getClass().getResourceAsStream("/ai-data/dialogue-seed-ru.jsonl")) {
             if (stream == null) return "";
             try (java.io.BufferedReader reader = new java.io.BufferedReader(
                     new java.io.InputStreamReader(stream, java.nio.charset.StandardCharsets.UTF_8))) {
                 String line;
-                while ((line = reader.readLine()) != null && matches.size() < 3) {
-                    String lower = line.toLowerCase(Locale.ROOT);
-                    if (normalized.length() > 2 && lower.contains(normalized)) matches.add(line);
+                while ((line = reader.readLine()) != null) {
+                    String lower = line.toLowerCase(Locale.ROOT).replace('ё', 'е');
+                    int score = 0;
+                    for (String term : terms) {
+                        if (term.length() >= 4 && lower.contains(term)) score++;
+                    }
+                    if (score > 0) ranked.add(new String[]{Integer.toString(score), line});
                 }
             }
         } catch (Exception ignored) { }
-        return String.join("\n", matches);
+        ranked.sort((a, b) -> Integer.compare(Integer.parseInt(b[0]), Integer.parseInt(a[0])));
+        StringBuilder result = new StringBuilder();
+        for (int i = 0; i < Math.min(3, ranked.size()); i++) {
+            if (result.length() > 0) result.append('\\n');
+            result.append(ranked.get(i)[1]);
+        }
+        return result.toString();
     }
 
     private static GameDecision parseDecision(String output) {
