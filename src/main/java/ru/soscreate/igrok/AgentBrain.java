@@ -1554,7 +1554,7 @@ final class AgentBrain {
                     return;
                 }
             } else if (plugin.skills().level("building") >= 2) {
-                String project = plugin.houseBuilder().nextProjectType();
+                String project = plugin.houseBuilder().nextProjectType(bot);
                 if (!project.isBlank() && plugin.houseBuilder().startProject(bot.getLocation())) {
                     navigator.stop();
                     goal = GoalPlanner.Goal.IDLE;
@@ -1668,7 +1668,7 @@ final class AgentBrain {
                 MinecraftKnowledgeBase.contextFor("выживание ресурсы инструменты добыча еда опасности"), 700);
         HouseBuilder builder = plugin.houseBuilder();
         if (builder != null) {
-            String nextProject = builder.nextProjectType();
+            String nextProject = builder.nextProjectType(bot);
             appendMindContext(context, "ПЛАНЫ СТРОИТЕЛЬСТВА И ДЕКОРА: ",
                     "убежище завершено=" + builder.hasCompleted()
                             + "; следующий проект=" + (nextProject.isBlank() ? "пока не открыт" : nextProject)
