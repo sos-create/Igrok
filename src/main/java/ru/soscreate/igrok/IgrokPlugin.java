@@ -93,6 +93,12 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         getConfig().addDefault("chunks.active-radius", 1);
         getConfig().addDefault("chunks.scout-cache", 24);
         getConfig().addDefault("chunks.max-async-loads", 2);
+        getConfig().addDefault("ai.enabled", true);
+        getConfig().addDefault("ai.download-model", true);
+        getConfig().addDefault("ai.model-file", "models/qwen2.5-1.5b-instruct-q3_k_m.gguf");
+        getConfig().addDefault("ai.cpu-threads", 2);
+        getConfig().addDefault("ai.context-size", 3072);
+        getConfig().addDefault("ai.strategic-planning-interval-ticks", 200);
         getConfig().options().copyDefaults(true);
         // Migrate only the previous stock defaults; preserve explicit owner tuning.
         if (getConfig().getInt("brain.mining.blocks-per-order", 4) == 4)
@@ -147,6 +153,7 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         }
         getLogger().info("[IgrokAI] PRACTICAL_ORDER_SELF_TEST_OK");
         localMind = new LocalMinecraftMind(this);
+        localMind.start();
         brain.loadState(stateData);
         if (!MiniBrainNetwork.replayBufferSelfTest()) {
             throw new IllegalStateException("Igrok learning replay self-test failed");
@@ -184,6 +191,7 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
 
     @Override
     public void onDisable() {
+        if (localMind != null) localMind.close();
         if (initialSpawnRetryTask != null) initialSpawnRetryTask.cancel();
         if (respawnTask != null) respawnTask.cancel();
         if (respawnWatchdogTask != null) respawnWatchdogTask.cancel();
