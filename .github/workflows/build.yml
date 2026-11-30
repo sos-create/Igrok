@@ -152,6 +152,7 @@ jobs:
           grep -Fq "[IgrokAI] SPAWN_SURFACE_POLICY_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] MINECRAFT_POLICY_SELF_TEST_OK inputs=72 hidden=128x64 heads=26+8+5" server.log
           grep -Fq "[IgrokAI] DECORATION_BLUEPRINT_SELF_TEST_OK variants=4 maxProjects=16" server.log
+          grep -Fq "[IgrokAI] SETTLEMENT_BLUEPRINT_SELF_TEST_OK projects=12" server.log
           grep -Fq "[IgrokAI] PRACTICAL_ORDER_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] RESPAWN_SMOKE_TEST_OK" server.log
           grep -Fq "[IgrokAI] MINING_SMOKE_TEST_OK" server.log
