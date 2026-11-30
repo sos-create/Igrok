@@ -619,13 +619,16 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
                 || bot == null || !bot.isOnline() || bot.isDead() || houseBuilder == null) return;
         decorationSmokeTestStarted = true;
         World world = bot.getWorld();
+        Location searchAnchor = bot.getLocation().clone();
         // HouseBuilder tests candidates in increasing distance, with (-6, 0)
-        // as the first candidate. Center the guaranteed flat pad there so this
-        // integration test never depends on natural terrain being unusually flat.
-        int centerX = bot.getLocation().getBlockX() - 6;
-        int centerZ = bot.getLocation().getBlockZ();
-        int floorY = Math.max(world.getMinHeight() + 2, bot.getLocation().getBlockY() - 1);
+        // as the first candidate. Center the disposable CI pad there.
+        int centerX = searchAnchor.getBlockX() - 6;
+        int centerZ = searchAnchor.getBlockZ();
+        int floorY = world.getMinHeight() + 2;
 
+        // Natural terrain can vary by several blocks and tree leaves can extend
+        // above the motion-blocking heightmap. Find the highest surface in the
+        // whole 9x9 footprint before laying a perfectly level test platform.
         for (int x = centerX - 4; x <= centerX + 4; x++) {
             for (int z = centerZ - 4; z <= centerZ + 4; z++) {
                 if (!world.isChunkLoaded(x >> 4, z >> 4)
@@ -633,14 +636,41 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
                     getLogger().severe("[IgrokAI] DECORATION_SMOKE_TEST_FAILED: test pad is not in loaded chunks or world border.");
                     return;
                 }
+                floorY = Math.max(floorY, world.getHighestBlockYAt(x, z));
             }
+        }
+        if (floorY + 6 >= world.getMaxHeight()) {
+            getLogger().severe("[IgrokAI] DECORATION_SMOKE_TEST_FAILED: no build height above the test pad.");
+            return;
         }
 
         for (int x = centerX - 4; x <= centerX + 4; x++) {
             for (int z = centerZ - 4; z <= centerZ + 4; z++) {
-                world.getBlockAt(x, floorY, z).setType(Material.DIRT, false);
-                for (int y = floorY + 1; y <= floorY + 5; y++) {
+                // Clear enough vertical space for the blueprint, then place a
+                // common solid floor at the exact same Y in every column.
+                int clearTo = Math.min(world.getMaxHeight() - 1, floorY + 40);
+                for (int y = floorY + 1; y <= clearTo; y++) {
                     world.getBlockAt(x, y, z).setType(Material.AIR, false);
+                }
+                world.getBlockAt(x, floorY, z).setType(Material.DIRT, false);
+            }
+        }
+
+        // Verify the exact invariant HouseBuilder.findSite/isSuitableSite needs.
+        for (int x = centerX - 4; x <= centerX + 4; x++) {
+            for (int z = centerZ - 4; z <= centerZ + 4; z++) {
+                if (world.getHighestBlockYAt(x, z) != floorY) {
+                    getLogger().severe("[IgrokAI] DECORATION_SMOKE_TEST_FAILED: heightmap is not level at "
+                            + x + "," + z + " expectedY=" + floorY
+                            + " actualY=" + world.getHighestBlockYAt(x, z));
+                    return;
+                }
+                for (int y = floorY + 1; y <= floorY + 5; y++) {
+                    if (!world.getBlockAt(x, y, z).isEmpty()) {
+                        getLogger().severe("[IgrokAI] DECORATION_SMOKE_TEST_FAILED: test pad is obstructed at "
+                                + x + "," + y + "," + z);
+                        return;
+                    }
                 }
             }
         }
@@ -651,13 +681,16 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         bot.getInventory().setItem(2, new org.bukkit.inventory.ItemStack(Material.TORCH, 64));
         bot.setGameMode(org.bukkit.GameMode.SURVIVAL);
 
-        int observedGroundY = world.getHighestBlockYAt(centerX, centerZ);
-        if (observedGroundY != floorY) {
-            getLogger().severe("[IgrokAI] DECORATION_SMOKE_TEST_FAILED: prepared pad heightmap mismatch expected="
-                    + floorY + " actual=" + observedGroundY);
+        // Place the fake player on the outer edge of the pad, outside the
+        // blueprint footprint. The builder still performs normal navigation,
+        // range and line-of-sight checks for every placed block.
+        Location staging = new Location(world, centerX + 3.5, floorY + 1, centerZ + 0.5,
+                searchAnchor.getYaw(), 0.0F);
+        if (!bot.teleport(staging)) {
+            getLogger().severe("[IgrokAI] DECORATION_SMOKE_TEST_FAILED: could not move test player to the flat pad.");
             return;
         }
-        if (!houseBuilder.startDecorationSmokeTest(bot, bot.getLocation())) {
+        if (!houseBuilder.startDecorationSmokeTest(bot, searchAnchor)) {
             getLogger().severe("[IgrokAI] DECORATION_SMOKE_TEST_FAILED: inspect DECORATION_SMOKE_TEST_PREP_FAILED or SITE_FAILED above.");
             return;
         }
