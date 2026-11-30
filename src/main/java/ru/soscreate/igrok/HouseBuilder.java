@@ -1143,6 +1143,89 @@ final class HouseBuilder {
         }
     }
 
+    private void createStorageHutPlan() {
+        // A compact store: stone footing, door-sized entrance, optional window,
+        // timber roof and a real chest the inventory manager can use.
+        for (int x = -1; x <= 1; x++) {
+            for (int z = -1; z <= 1; z++) add(x, 0, z, Material.COBBLESTONE);
+        }
+        for (int y = 1; y <= 2; y++) {
+            for (int x = -1; x <= 1; x++) {
+                for (int z = -1; z <= 1; z++) {
+                    if (Math.abs(x) != 1 && Math.abs(z) != 1) continue;
+                    if (z == 1 && x == 0) continue;
+                    if (glassMaterial != null && y == 2 && x == 0 && z == -1) continue;
+                    add(x, y, z, wallMaterial);
+                }
+            }
+        }
+        if (doorMaterial != null) {
+            Door lower = (Door) doorMaterial.createBlockData();
+            lower.setFacing(BlockFace.SOUTH);
+            lower.setHalf(Bisected.Half.BOTTOM);
+            Door upper = (Door) lower.clone();
+            upper.setHalf(Bisected.Half.TOP);
+            addData(0, 1, 1, doorMaterial, lower, true);
+            addData(0, 2, 1, doorMaterial, upper, false);
+        }
+        if (glassMaterial != null) add(0, 2, -1, glassMaterial);
+        for (int x = -1; x <= 1; x++) {
+            for (int z = -1; z <= 1; z++) add(x, 3, z, wallMaterial);
+        }
+        add(0, 1, 0, Material.CHEST);
+    }
+
+    private void createAnimalPenPlan() {
+        // A fenced 5x5 paddock with a real gate and a small stone feed pad.
+        for (int x = -2; x <= 2; x++) {
+            for (int z = -2; z <= 2; z++) {
+                if (Math.abs(x) != 2 && Math.abs(z) != 2) continue;
+                if (x == 0 && z == 2) continue;
+                add(x, 0, z, fenceMaterial == null ? Material.OAK_FENCE : fenceMaterial);
+            }
+        }
+        Material gate = gateMaterial == null ? Material.OAK_FENCE_GATE : gateMaterial;
+        addData(0, 0, 2, gate, gate.createBlockData(), true);
+        add(-1, 0, 0, Material.COBBLESTONE);
+        add(1, 0, 0, Material.COBBLESTONE);
+    }
+
+    private void createSmelteryPlan() {
+        // Open-sided covered furnace station with a nonflammable base.
+        for (int x = -1; x <= 1; x++) {
+            for (int z = -1; z <= 1; z++) add(x, 0, z, Material.COBBLESTONE);
+        }
+        for (int x : new int[]{-1, 1}) {
+            for (int z : new int[]{-1, 1}) {
+                add(x, 1, z, wallMaterial);
+                add(x, 2, z, wallMaterial);
+            }
+        }
+        for (int x = -1; x <= 1; x++) {
+            for (int z = -1; z <= 1; z++) {
+                if (Math.abs(x) == 1 || Math.abs(z) == 1) add(x, 3, z, wallMaterial);
+            }
+        }
+        add(0, 1, 0, Material.FURNACE);
+    }
+
+    private void createFlowerGardenPlan() {
+        // Cross-shaped stone paths and four real flowers on the natural soil.
+        for (int x = -2; x <= 2; x++) {
+            for (int z = -2; z <= 2; z++) {
+                if (Math.abs(x) == 2 || Math.abs(z) == 2 || x == 0 || z == 0) {
+                    add(x, 0, z, Material.COBBLESTONE);
+                }
+            }
+        }
+        if (flowerMaterial != null) {
+            add(-1, 0, -1, flowerMaterial);
+            add(1, 0, -1, flowerMaterial);
+            add(-1, 0, 1, flowerMaterial);
+            add(1, 0, 1, flowerMaterial);
+        }
+    }
+
     private static boolean isDecorationProject(String type) {
         if (type == null || !type.startsWith("decor_")) return false;
         try {
@@ -1357,12 +1440,20 @@ final class HouseBuilder {
             add(0, 2, -2, glassMaterial);
         }
 
-        // Compact roof keeps the shelter affordable so it remains one
-        // possible project among several, rather than a long mandatory grind.
+        // Terraced roof is more house-like than a flat lid while staying
+        // inside the compact site clearance envelope.
         for (int x = -2; x <= 2; x++) {
             for (int z = -2; z <= 2; z++) add(x, 3, z, wallMaterial);
         }
-        add(0, 0, 3, Material.COBBLESTONE);
+        for (int x = -1; x <= 1; x++) {
+            for (int z = -1; z <= 1; z++) add(x, 4, z, wallMaterial);
+        }
+
+        // Covered front porch with stone steps, timber posts and a lintel.
+        for (int x = -1; x <= 1; x++) add(x, 0, 3, Material.COBBLESTONE);
+        add(-1, 1, 4, wallMaterial);
+        add(1, 1, 4, wallMaterial);
+        for (int x = -1; x <= 1; x++) add(x, 2, 4, wallMaterial);
     }
 
     private void add(int x, int y, int z, Material material) {
