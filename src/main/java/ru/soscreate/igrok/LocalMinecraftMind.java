@@ -36,8 +36,6 @@ final class LocalMinecraftMind implements AutoCloseable {
     private record DialogueExample(String normalized, String original) { }
 
     private static final String MODEL_FILE = "qwen2.5-1.5b-instruct-q3_k_m.gguf";
-    private static final String MODEL_URL =
-            "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/" + MODEL_FILE;
     private static final String MODEL_SHA256 =
             "58cb5c05ecef48e82961f1a2be6544145ea26136f69dddda4bbbd092f0e4b993";
     private static final long MODEL_MIN_BYTES = 900_000_000L;
@@ -79,10 +77,9 @@ final class LocalMinecraftMind implements AutoCloseable {
                 try {
                     Path modelPath = resolveModelPath();
                     if (!Files.isRegularFile(modelPath) || !verifyModel(modelPath)) {
-                        if (!plugin.getConfig().getBoolean("ai.download-model", true)) {
-                            throw new IllegalStateException("GGUF model missing and ai.download-model=false");
-                        }
-                        downloadModel(modelPath);
+                        extractBundledModel(modelPath);
+                    } else {
+                        plugin.getLogger().info("[IgrokAI] Встроенная модель уже распакована и SHA-256 проверен.");
                     }
                     int threads = Math.max(1, Math.min(2,
                             plugin.getConfig().getInt("ai.cpu-threads", 1)));
@@ -333,31 +330,30 @@ final class LocalMinecraftMind implements AutoCloseable {
         }
     }
 
-    private void downloadModel(Path destination) throws Exception {
+    /**
+     * llama.cpp requires a real filesystem path, so the GGUF is bundled as a
+     * JAR resource and extracted once to the plugin data directory. No network
+     * access is needed on the game server.
+     */
+    private void extractBundledModel(Path destination) throws Exception {
+        String resourceName = "/ai-model/" + MODEL_FILE;
         Path temporary = destination.resolveSibling(destination.getFileName() + ".part");
         Files.deleteIfExists(temporary);
-        plugin.getLogger().info("[IgrokAI] Загружаю Qwen2.5-1.5B-Instruct Q3_K_M (около 924 МБ). "
-                + "Загрузка выполняется в фоне и не блокирует Paper.");
-        java.net.http.HttpClient client = java.net.http.HttpClient.newBuilder()
-                .followRedirects(java.net.http.HttpClient.Redirect.NORMAL)
-                .connectTimeout(java.time.Duration.ofSeconds(30))
-                .build();
-        java.net.http.HttpRequest request = java.net.http.HttpRequest.newBuilder()
-                .uri(java.net.URI.create(MODEL_URL))
-                .timeout(java.time.Duration.ofHours(3))
-                .header("User-Agent", "Igrok-Paper-Plugin/1.1")
-                .GET().build();
-        java.net.http.HttpResponse<Path> response = client.send(request,
-                java.net.http.HttpResponse.BodyHandlers.ofFile(temporary));
-        if (response.statusCode() != 200) {
+        plugin.getLogger().info("[IgrokAI] Извлекаю встроенную Qwen-модель из JAR (около 924 МБ).");
+        try (InputStream bundled = getClass().getResourceAsStream(resourceName)) {
+            if (bundled == null) {
+                throw new IllegalStateException("Bundled GGUF resource is missing from Igrok JAR: " + resourceName);
+            }
+            Files.copy(bundled, temporary, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        } catch (Exception error) {
             Files.deleteIfExists(temporary);
-            throw new IllegalStateException("Model download HTTP " + response.statusCode());
+            throw error;
         }
         long size = Files.size(temporary);
         if (size < MODEL_MIN_BYTES || size > MODEL_MAX_BYTES
                 || !MODEL_SHA256.equalsIgnoreCase(sha256(temporary))) {
             Files.deleteIfExists(temporary);
-            throw new IllegalStateException("Downloaded GGUF failed size/SHA-256 verification");
+            throw new IllegalStateException("Bundled GGUF failed size/SHA-256 verification");
         }
         try {
             Files.move(temporary, destination, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
@@ -365,7 +361,8 @@ final class LocalMinecraftMind implements AutoCloseable {
         } catch (java.nio.file.AtomicMoveNotSupportedException ignored) {
             Files.move(temporary, destination, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         }
-        plugin.getLogger().info("[IgrokAI] Модель загружена и SHA-256 проверен: " + size + " байт.");
+        plugin.getLogger().info("[IgrokAI] BUNDLED_MODEL_EXTRACTED_OK bytes=" + size
+                + " sha256=" + MODEL_SHA256);
     }
 
     private static String sha256(Path file) throws Exception {
