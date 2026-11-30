@@ -142,7 +142,7 @@ jobs:
             echo "Igrok failed a real mining or exploration movement smoke test."
             exit 1
           fi
-          if grep -E "Invalid plugin\\.yml|Error loading plugin|Error occurred while enabling Igrok|Could not load 'plugins/Igrok.jar'|Failed to parse chunk data|chunk data will be lost|Already retired|ClassCastException|Exception stopping the server|Error occurred while disabling Igrok" server.log; then
+          if grep -E "Invalid plugin\\.yml|Error loading plugin|Error occurred while enabling Igrok|Could not load 'plugins/Igrok.jar'|Failed to parse chunk data|chunk data will be lost|Already retired|ClassCastException|Exception stopping the server|Error occurred while disabling Igrok|SIGSEGV|A fatal error has been detected|Problematic frame" server.log; then
             echo "Paper reported an Igrok startup, chunk, or shutdown error."
             exit 1
           fi
