@@ -105,7 +105,7 @@ ai:
   download-model: true
   model-file: models/qwen2.5-1.5b-instruct-q3_k_m.gguf
   cpu-threads: 1
-  context-size: 3072
+  context-size: 2048
   # Inference is event-driven; no neural generation is performed every tick.
   strategic-planning-interval-ticks: 2400
   # Chat generation ends at the model end-of-turn marker; it has no fixed reply-token cap.
