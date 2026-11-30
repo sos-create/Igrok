@@ -734,10 +734,13 @@ final class AgentNavigator {
         double sideZ = dx / horizontal * 0.19;
         double startY = current.getY();
         double rise = Math.max(0.0, next.y() - startY);
-        // The normal jump impulse peaks a little above one block. Keep the
-        // estimate conservative; vanilla physics still decides the real motion.
+        // Igrok primes a jump before horizontal movement and limits horizontal
+        // speed for the first four ticks. Samples before 42% of the arc therefore
+        // overestimate how far the player has travelled while underestimating
+        // the vertical rise, falsely treating ordinary one-block steps as walls.
+        // Keep the later samples conservative; vanilla physics still decides motion.
         double jumpHeight = 0.62;
-        double[] samples = {0.22, 0.42, 0.62, 0.82, 0.96};
+        double[] samples = {0.42, 0.56, 0.70, 0.84, 0.96};
         double[] bodyHeights = {0.10, 0.90, 1.70};
         for (double t : samples) {
             double x = current.getX() + dx * t;
@@ -959,6 +962,15 @@ final class AgentNavigator {
                     WITHER_ROSE, SWEET_BERRY_BUSH, POWDER_SNOW, POINTED_DRIPSTONE -> true;
             default -> false;
         };
+    }
+
+    static boolean jumpStepArcSelfTest() {
+        double[] samples = {0.42, 0.56, 0.70, 0.84, 0.96};
+        for (double t : samples) {
+            double feetHeight = t + 0.62 * 4.0 * t * (1.0 - t);
+            if (feetHeight < 1.0) return false;
+        }
+        return true;
     }
 
     static boolean behaviorCostSelfTest() {
