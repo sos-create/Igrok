@@ -311,19 +311,26 @@ final class LocalMinecraftMind implements AutoCloseable {
         String prefix = prompt.substring(0, contextStart);
         String snapshot = prompt.substring(contextStart, contextEnd);
         String suffix = prompt.substring(contextEnd);
+        // The beginning contains health, inventory and the active task; the end
+        // contains accumulated lessons and settlement priorities. Preserve both
+        // ends so compaction cannot silently remove long-term learning.
+        int tailLength = Math.min(snapshot.length(), Math.min(1000, Math.max(420, snapshot.length() / 3)));
+        int headLimit = Math.max(0, snapshot.length() - tailLength);
+        String tail = snapshot.substring(headLimit);
+        String omission = "\\n[Промежуточные подробности сокращены; текущая задача и накопленные уроки сохранены]\\n";
         int low = 0;
-        int high = snapshot.length();
+        int high = headLimit;
         while (low < high) {
             int middle = low + (high - low + 1) / 2;
-            String candidate = prefix + snapshot.substring(0, middle) + suffix;
+            String candidate = prefix + snapshot.substring(0, middle) + omission + tail + suffix;
             if (model.encode(candidate).length <= maximumPromptTokens) low = middle;
             else high = middle - 1;
         }
-        String fitted = prefix + snapshot.substring(0, low) + suffix;
+        String fitted = prefix + snapshot.substring(0, low) + omission + tail + suffix;
         int fittedTokens = model.encode(fitted).length;
         if (fittedTokens > maximumPromptTokens) return prompt;
         plugin.getLogger().info("[IgrokAI] Контекст запроса уплотнён: "
-                + originalTokens + "→" + fittedTokens + " токенов; состояние и цель сохранены.");
+                + originalTokens + "→" + fittedTokens + " токенов; сохранены начало состояния и хвост долговременной памяти.");
         return fitted;
     }
 
