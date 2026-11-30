@@ -128,6 +128,10 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         houseBuilder = new HouseBuilder(this);
         memory = new AgentMemory(getDataFolder());
         memory.load();
+        if (!AgentMemory.compactionSelfTest()) {
+            throw new IllegalStateException("Igrok long-term memory compaction self-test failed");
+        }
+        getLogger().info("[IgrokAI] MEMORY_COMPACTION_SELF_TEST_OK");
         skills = new AgentSkillBook(new File(getDataFolder(), "skills.yml"));
         skills.load();
         brain = new AgentBrain(this, memory);
