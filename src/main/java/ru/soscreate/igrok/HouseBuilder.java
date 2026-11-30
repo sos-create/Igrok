@@ -281,6 +281,33 @@ final class HouseBuilder {
         return task != null || resumePending || pausedForCombat;
     }
 
+    /** Compact, read-only diagnostics for CI and owner troubleshooting. */
+    String diagnosticStatus(Player observer) {
+        String position = observer == null ? "none"
+                : observer.getWorld().getName() + ":"
+                + observer.getLocation().getBlockX() + ","
+                + observer.getLocation().getBlockY() + ","
+                + observer.getLocation().getBlockZ();
+        String stand = workStandPosition == null ? "none"
+                : workStandPosition.getBlockX() + ","
+                + workStandPosition.getBlockY() + ","
+                + workStandPosition.getBlockZ();
+        String next = "none";
+        if (cursor >= 0 && cursor < plan.size()) {
+            BlockStep step = plan.get(cursor);
+            next = step.material().name() + "@"
+                    + (base.getBlockX() + step.x()) + ","
+                    + (base.getBlockY() + step.y()) + ","
+                    + (base.getBlockZ() + step.z());
+        }
+        return "project=" + projectType + ",active=" + isBuilding()
+                + ",task=" + (task != null) + ",resumePending=" + resumePending
+                + ",pausedCombat=" + pausedForCombat + ",cursor=" + cursor
+                + "/" + plan.size() + ",placed=" + placed
+                + ",navFailures=" + navigationFailures + ",next=" + next
+                + ",stand=" + stand + ",player=" + position;
+    }
+
     boolean isPausedForCombat() {
         return pausedForCombat;
     }
