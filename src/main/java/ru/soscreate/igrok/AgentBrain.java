@@ -1600,8 +1600,6 @@ final class AgentBrain {
         LocalMinecraftMind mind = plugin.localMind();
         if (mind == null || !mind.enabled() || aiDecisionPending || tickCounter < nextAiDecisionTick) return;
         aiDecisionPending = true;
-        nextAiDecisionTick = tickCounter + Math.max(200,
-                plugin.getConfig().getInt("ai.strategic-planning-interval-ticks", 200));
         int planningInterval = Math.max(1200,
                 plugin.getConfig().getInt("ai.strategic-planning-interval-ticks", 1200));
         nextAiDecisionTick = tickCounter + planningInterval;
@@ -1621,7 +1619,7 @@ final class AgentBrain {
                         aiSuggestedGoal = GoalPlanner.Goal.valueOf(decision.goal());
                         aiSuggestedResource = decision.resource();
                         aiSuggestedReason = decision.reason();
-                        aiSuggestionExpiresTick = tickCounter + 400;
+                        aiSuggestionExpiresTick = tickCounter + 1200;
                         plugin.getLogger().info("[IgrokAI] STRATEGIC_MODEL_DECISION_OK goal="
                                 + aiSuggestedGoal + " resource=" + aiSuggestedResource);
                     } catch (IllegalArgumentException ignored) {
