@@ -3,3 +3,6 @@ build/
 out/
 .idea/
 *.iml
+
+# Large Qwen weights are CI/build inputs and must never be committed.
+model-cache/
