@@ -59,6 +59,10 @@ final class HouseBuilder {
     private AgentNavigator navigator;
     private Location workStandPosition;
     private int navigationFailures;
+    private final Set<String> rejectedStandPositions = new HashSet<>();
+    private Location lastNavigationPosition;
+    private double lastNavigationDistanceSquared = Double.POSITIVE_INFINITY;
+    private int stalledNavigationChecks;
     private long actorUnavailableSinceMillis;
     private boolean resumePending;
     private boolean pausedForCombat;
@@ -304,8 +308,11 @@ final class HouseBuilder {
                 + ",task=" + (task != null) + ",resumePending=" + resumePending
                 + ",pausedCombat=" + pausedForCombat + ",cursor=" + cursor
                 + "/" + plan.size() + ",placed=" + placed
-                + ",navFailures=" + navigationFailures + ",next=" + next
-                + ",stand=" + stand + ",player=" + position;
+                + ",navFailures=" + navigationFailures + ",navStall=" + stalledNavigationChecks
+                + ",rejectedStands=" + rejectedStandPositions.size() + ",next=" + next
+                + ",stand=" + stand
+                + (navigator == null ? ",navigator=none" : ",navigator={" + navigator.diagnosticStatus() + "}")
+                + ",player=" + position;
     }
 
     boolean isPausedForCombat() {
@@ -340,6 +347,7 @@ final class HouseBuilder {
         actor = bot;
         navigator = new AgentNavigator(actor, plugin.skills());
         workStandPosition = null;
+        resetNavigationRecovery();
         navigationFailures = 0;
         actorUnavailableSinceMillis = 0L;
         beginResumeChunkLoad();
@@ -669,6 +677,7 @@ final class HouseBuilder {
             actor = currentBot;
             navigator = new AgentNavigator(actor, plugin.skills());
             workStandPosition = null;
+            resetNavigationRecovery();
             navigationFailures = 0;
             beginResumeChunkLoad();
             return;
@@ -710,24 +719,43 @@ final class HouseBuilder {
             if (navigator == null) navigator = new AgentNavigator(actor, plugin.skills());
             if (workStandPosition == null || !isSafeStandingSpot(workStandPosition)) {
                 workStandPosition = findBuildStandPosition(target);
-                navigationFailures = 0;
+                resetNavigationAttempt();
             }
             if (workStandPosition == null) {
                 stopForSafety("Не нашёл безопасное место, откуда можно поставить следующий блок.");
                 return;
             }
-            if (actor.getLocation().distanceSquared(workStandPosition) > 0.64) {
+            double distanceSquared = actor.getLocation().distanceSquared(workStandPosition);
+            if (distanceSquared > 0.64) {
+                // moveTo can keep returning true while a geometrically valid route
+                // is physically blocked by the structure just built. Track real
+                // displacement rather than trusting the navigator's return value.
+                observeNavigationProgress(distanceSquared);
+                if (stalledNavigationChecks >= 40) {
+                    rejectedStandPositions.add(standKey(workStandPosition));
+                    navigationFailures++;
+                    if (navigator != null) navigator.stop();
+                    workStandPosition = null;
+                    resetNavigationAttempt();
+                    if (navigationFailures > 8) {
+                        stopForSafety("Не удалось найти достижимую точку подхода к блоку после нескольких безопасных обходов.");
+                    }
+                    return;
+                }
+
                 boolean moving = navigator.moveTo(workStandPosition);
                 if (!moving && actor.getLocation().distanceSquared(workStandPosition) > 0.64) {
                     navigationFailures++;
-                    if (navigationFailures > 50) {
-                        stopForSafety("Не смог дойти до места строительства; удалённая установка блоков запрещена.");
+                    if (navigationFailures > 8) {
+                        rejectedStandPositions.add(standKey(workStandPosition));
+                        if (navigator != null) navigator.stop();
+                        workStandPosition = null;
+                        resetNavigationAttempt();
                     }
-                } else {
-                    navigationFailures = 0;
                 }
                 return;
             }
+            resetNavigationAttempt();
             if (!withinPlacementReach(target)) {
                 workStandPosition = null;
                 navigationFailures++;
@@ -757,6 +785,7 @@ final class HouseBuilder {
         cursor++;
         placed++;
         workStandPosition = null;
+        resetNavigationRecovery();
         navigationFailures = 0;
         if (cursor >= plan.size()) finish();
     }
@@ -796,8 +825,33 @@ final class HouseBuilder {
     }
 
     private boolean withinPlacementReach(Block target) {
-        Location center = target.getLocation().add(0.5, 0.5, 0.5);
         return BlockPerception.canSee(actor.getEyeLocation(), target, 4.5);
+    }
+
+    private void resetNavigationAttempt() {
+        lastNavigationPosition = null;
+        lastNavigationDistanceSquared = Double.POSITIVE_INFINITY;
+        stalledNavigationChecks = 0;
+    }
+
+    private void resetNavigationRecovery() {
+        resetNavigationAttempt();
+        rejectedStandPositions.clear();
+    }
+
+    private void observeNavigationProgress(double distanceSquared) {
+        Location current = actor == null ? null : actor.getLocation();
+        boolean moved = current != null && lastNavigationPosition != null
+                && current.distanceSquared(lastNavigationPosition) >= 0.0256;
+        boolean closer = distanceSquared < lastNavigationDistanceSquared - 0.0256;
+        if (moved || closer) stalledNavigationChecks = 0;
+        else stalledNavigationChecks++;
+        lastNavigationDistanceSquared = distanceSquared;
+        lastNavigationPosition = current == null ? null : current.clone();
+    }
+
+    private String standKey(Location location) {
+        return location.getBlockX() + ":" + location.getBlockY() + ":" + location.getBlockZ();
     }
 
     private Location findBuildStandPosition(Block target) {
@@ -815,7 +869,8 @@ final class HouseBuilder {
                         Location candidate = new Location(world, target.getX() + dx + 0.5,
                                 target.getY() + dy, target.getZ() + dz + 0.5,
                                 current.getYaw(), 0.0F);
-                        if (!isSafeStandingSpot(candidate)) continue;
+                        if (!isSafeStandingSpot(candidate)
+                                || rejectedStandPositions.contains(standKey(candidate))) continue;
                         Location eye = candidate.clone().add(0.0, 1.62, 0.0);
                         Vector direction = center.toVector().subtract(eye.toVector());
                         double distance = direction.length();
