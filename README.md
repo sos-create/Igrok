@@ -8,7 +8,7 @@ Igrok is a server-side player agent for **Paper 1.21.4 / Java 21**. It uses a re
 - **Model file:** approximately 924 MB (downloaded on first startup, not packed into the plugin JAR).
 - **Runtime:** llama.cpp JNI through `de.kherud:llama`; CPU runtime is shaded into the plugin JAR for supported x64 Windows/Linux and other upstream-supported CPU platforms.
 - **Integrity:** downloaded GGUF is checked against its expected SHA-256 before loading.
-- **Default performance profile:** 1 CPU thread (configurable up to 2), 3072-token context, one inference worker and a bounded queue of 8 requests. Chat generation has no arbitrary fixed output-token cap; it ends at the Qwen end-of-turn marker or when the finite context window is exhausted.
+- **Default performance profile:** 1 CPU thread (configurable up to 2), 2048-token context, one inference worker and a bounded queue of 8 requests. Chat generation has no arbitrary fixed output-token cap; it ends at the Qwen end-of-turn marker or when the finite context window is exhausted.
 - **Scheduling/recovery:** event-driven dialogue and strategic planning every 2400 ticks (120 seconds after the previous inference completes); never run inference every tick. Failed model downloads or native initialization are retried with 1/5/15/60-minute backoff while Java gameplay controllers continue.
 - **Storage:** `plugins/Igrok/models/qwen2.5-1.5b-instruct-q3_k_m.gguf`.
 - **License:** upstream Qwen2.5 model is Apache-2.0; see the model card and upstream repository before redistribution.
@@ -50,7 +50,7 @@ If the model is unavailable, download fails, the checksum is wrong or native ini
 1. Use Paper 1.21.4 and Java 21 on a supported CPU platform.
 2. Put `Igrok-1.2.0.jar` in `plugins/`.
 3. Start the server with internet access for the first model download. The first startup downloads about 924 MB to `plugins/Igrok/models/`; subsequent starts reuse the verified file.
-4. Review `plugins/Igrok/config.yml`. Defaults are 1 CPU thread (configurable up to 2) and a 3072-token context. There is no fixed chat reply-token count; the model stops at its end-of-turn marker, within the finite context window.
+4. Review `plugins/Igrok/config.yml`. Defaults are 1 CPU thread (configurable up to 2) and a 2048-token context. There is no fixed chat reply-token count; the model stops at its end-of-turn marker, within the finite context window.
 5. Restart after changing model or startup settings.
 
 If the server is offline on first startup, set `ai.download-model: false` only when the verified GGUF file is already present. Without the model, chat falls back to the deterministic dialogue composer and neural strategic proposals remain unavailable.
