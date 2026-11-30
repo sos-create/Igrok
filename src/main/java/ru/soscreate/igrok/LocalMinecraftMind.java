@@ -353,5 +353,16 @@ final class LocalMinecraftMind implements AutoCloseable {
             // when the server JVM exits.
         }
         worker.shutdown();
+        try {
+            // Wait for the bounded native generation to return before Paper
+            // tears down the JVM. Never interrupt llama.cpp while inside JNI.
+            if (!worker.awaitTermination(180, TimeUnit.SECONDS)) {
+                plugin.getLogger().severe("[IgrokAI] Native inference did not finish within 180 seconds; "
+                        + "leaving the daemon worker uninterrupted to avoid a JVM crash.");
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            plugin.getLogger().warning("[IgrokAI] Shutdown wait interrupted; native worker was not force-stopped.");
+        }
     }
 }
