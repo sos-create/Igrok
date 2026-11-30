@@ -163,19 +163,14 @@ final class SurvivalController {
         String project;
         if (!builder.hasCompleted()) {
             builder.canBuild(bot);
-            project = "убежища";
+            project = builder.projectDisplayName("shelter");
         } else {
             String next = builder.nextProjectType(bot);
             if (next.isBlank()) {
-                return "Сейчас у меня нет незавершённого чертежа. Я крафчу только то, что нужно для выживания: подходящие инструменты, еду при голоде, свет в темноте или рабочую станцию под конкретное сырьё.";
+                return "Сейчас все доступные проекты завершены или нет подходящих условий. Я продолжаю выживать, пополнять ресурсы и изучать новые места.";
             }
             builder.canBuildProject(bot);
-            project = switch (next) {
-                case "watchtower" -> "смотровой башни";
-                case "workshop" -> "мастерской";
-                case "piston_lab" -> "поршневой лаборатории";
-                default -> "следующего проекта";
-            };
+            project = builder.projectDisplayName(next);
         }
 
         Map<Material, Integer> required = builder.requiredMaterials();
@@ -1013,6 +1008,21 @@ final class SurvivalController {
     private boolean craftProjectMaterials(Player bot, Map<Material, Integer> missing,
                                           boolean pistonProject) {
         if (missing == null || missing.isEmpty()) return false;
+
+        boolean fenceRecipeNeeded = missing.keySet().stream().anyMatch(material ->
+                material.name().endsWith("_FENCE") || material.name().endsWith("_FENCE_GATE"));
+        boolean plankRecipeNeeded = missing.keySet().stream().anyMatch(material -> {
+            String name = material.name();
+            return name.endsWith("_FENCE") || name.endsWith("_FENCE_GATE")
+                    || name.endsWith("_DOOR") || name.endsWith("_TRAPDOOR")
+                    || material == Material.CHEST || material == Material.BARREL;
+        });
+        if (plankRecipeNeeded && countBySuffix(bot, "_PLANKS") < 2
+                && countBySuffix(bot, "_LOG") + countBySuffix(bot, "_WOOD")
+                    + countBySuffix(bot, "_STEM") + countBySuffix(bot, "_HYPHAE") > 0
+                && craftAnyPlanksFromLogs(bot)) return true;
+        if (fenceRecipeNeeded && count(bot, Material.STICK) < 2
+                && countBySuffix(bot, "_PLANKS") >= 2 && craftResult(bot, Material.STICK)) return true;
 
         for (Map.Entry<Material, Integer> entry : missing.entrySet()) {
             Material required = entry.getKey();
