@@ -698,20 +698,27 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         final int[] waitedTicks = {0};
         decorationSmokeTestTask = Bukkit.getScheduler().runTaskTimer(this, () -> {
             waitedTicks[0] += 10;
+            Player current = controller == null ? null : controller.bukkitPlayer();
+            if (waitedTicks[0] % 400 == 0 && houseBuilder != null) {
+                getLogger().info("[IgrokAI] DECORATION_SMOKE_TEST_PROGRESS tick="
+                        + waitedTicks[0] + " " + houseBuilder.diagnosticStatus(current));
+            }
             if (houseBuilder != null && !houseBuilder.isBuilding()) {
                 decorationSmokeTestTask.cancel();
                 decorationSmokeTestTask = null;
                 if (houseBuilder.hasCompletedProject("decor_1")) {
                     getLogger().info("[IgrokAI] DECORATION_SMOKE_TEST_OK project=decor_1");
                 } else {
-                    getLogger().severe("[IgrokAI] DECORATION_SMOKE_TEST_FAILED: builder stopped before completion.");
+                    getLogger().severe("[IgrokAI] DECORATION_SMOKE_TEST_FAILED: builder stopped before completion; "
+                            + houseBuilder.diagnosticStatus(current));
                 }
                 return;
             }
             if (waitedTicks[0] >= 2400) {
                 decorationSmokeTestTask.cancel();
                 decorationSmokeTestTask = null;
-                getLogger().severe("[IgrokAI] DECORATION_SMOKE_TEST_FAILED: build did not finish within 120 seconds.");
+                getLogger().severe("[IgrokAI] DECORATION_SMOKE_TEST_FAILED: build did not finish within 120 seconds; "
+                        + (houseBuilder == null ? "builder=null" : houseBuilder.diagnosticStatus(current)));
             }
         }, 10L, 10L);
     }
