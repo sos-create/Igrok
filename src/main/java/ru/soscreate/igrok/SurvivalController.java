@@ -377,11 +377,65 @@ final class SurvivalController {
             cachedAutonomyDecision = null;
             return null;
         }
-        cachedAutonomyDecision = new AutonomyDecision(decision.goal(), decision.utility(),
-                "[" + decision.phase() + "] " + decision.reason(), decision.miningMode());
+
+        // A chosen settlement project has an exact material bill. When immediate
+        // survival is safe, direct the miner toward that bill instead of generic
+        // resource hoarding. Recipe-able items are handled by craftProjectMaterials.
+        AutonomyDecision constructionNeed = constructionPreparationDecision(
+                bot, builder, projectReady, bot.getFoodLevel(), bot.getHealth() / Math.max(1.0, bot.getMaxHealth()),
+                nearbyMonsters, tick);
+        if (constructionNeed != null && decision.utility() < constructionNeed.confidence()) {
+            cachedAutonomyDecision = constructionNeed;
+        } else {
+            cachedAutonomyDecision = new AutonomyDecision(decision.goal(), decision.utility(),
+                    "[" + decision.phase() + "] " + decision.reason(), decision.miningMode());
+        }
         cachedAutonomyCurrent = current;
         cachedAutonomyTick = tick;
         return cachedAutonomyDecision;
+    }
+
+    private AutonomyDecision constructionPreparationDecision(Player bot, HouseBuilder builder,
+                                                                  boolean projectReady, int food,
+                                                                  double healthRatio, int nearbyMonsters,
+                                                                  int tick) {
+        if (bot == null || !bot.isOnline() || !builder.hasCompleted() || builder.isBuilding()
+                || projectReady || food <= 10 || healthRatio < 0.55 || nearbyMonsters > 0
+                || bot.isInWater() || bot.isSleeping()) return null;
+
+        Map<Material, Integer> missing = builder.missingMaterials(bot);
+        if (missing.isEmpty()) return null;
+        int missingWood = 0;
+        int missingStone = 0;
+        for (Map.Entry<Material, Integer> entry : missing.entrySet()) {
+            String name = entry.getKey().name();
+            if (name.endsWith("_PLANKS") || name.endsWith("_FENCE")
+                    || name.endsWith("_FENCE_GATE") || name.endsWith("_DOOR")
+                    || name.endsWith("_TRAPDOOR") || name.endsWith("_STAIRS")
+                    || name.endsWith("_SLAB")) {
+                missingWood += entry.getValue();
+            } else if (entry.getKey() == Material.COBBLESTONE
+                    || entry.getKey() == Material.STONE
+                    || entry.getKey() == Material.STONE_BRICKS) {
+                missingStone += entry.getValue();
+            }
+        }
+
+        if (missingWood > 0 && isMiningSearchReady("wood", tick)) {
+            return new AutonomyDecision(GoalPlanner.Goal.MINE, 0.82,
+                    "[SETTLEMENT_BUILD] Для проекта " + builder.currentProjectType()
+                            + " не хватает " + missingWood
+                            + " деревянных деталей. Собираю подходящую древесину для точного рецепта.",
+                    "wood");
+        }
+        if (missingStone > 0 && isMiningSearchReady("stone", tick)) {
+            return new AutonomyDecision(GoalPlanner.Goal.MINE, 0.81,
+                    "[SETTLEMENT_BUILD] Для проекта " + builder.currentProjectType()
+                            + " не хватает " + missingStone
+                            + " каменных блоков. Добываю камень, нужный именно этому чертежу.",
+                    "stone");
+        }
+        return null;
     }
 
     boolean hasFood(Player bot) {
@@ -971,6 +1025,17 @@ final class SurvivalController {
         if (pistonProject && missing.getOrDefault(Material.PISTON, 0) == 0
                 && missing.getOrDefault(Material.REDSTONE_BLOCK, 0) > 0
                 && craftResult(bot, Material.REDSTONE_BLOCK)) return true;
+
+        // All other project items use Paper's real recipe registry too:
+        // fences, gates, chests, furnaces, doors and slabs are not special cases.
+        // Craft at most one recipe batch per pass, then recalculate the exact bill.
+        for (Map.Entry<Material, Integer> entry : missing.entrySet()) {
+            Material required = entry.getKey();
+            if (entry.getValue() <= 0 || required.name().endsWith("_PLANKS")) continue;
+            if (required == Material.COBBLESTONE || required == Material.STONE
+                    || required == Material.DIRT || required == Material.GRASS_BLOCK) continue;
+            if (recipeKnowledge.knowsRecipeFor(required) && craftResult(bot, required)) return true;
+        }
         return false;
     }
 
