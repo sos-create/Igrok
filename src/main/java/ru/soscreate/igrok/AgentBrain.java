@@ -1609,14 +1609,18 @@ final class AgentBrain {
             try {
                 Bukkit.getScheduler().runTask(plugin, () -> {
                     aiDecisionPending = false;
-                    if (error != null || decision == null) return;
+                    if (error != null || decision == null) {
+                        plugin.getLogger().warning("[IgrokAI] STRATEGIC_MODEL_DECISION_FAILED: "
+                                + (error == null ? "invalid model response" : error.getClass().getSimpleName()));
+                        return;
+                    }
                     try {
                         aiSuggestedGoal = GoalPlanner.Goal.valueOf(decision.goal());
                         aiSuggestedResource = decision.resource();
                         aiSuggestedReason = decision.reason();
                         aiSuggestionExpiresTick = tickCounter + 400;
-                        plugin.getLogger().fine("[IgrokAI] Локальная модель предложила "
-                                + aiSuggestedGoal + " / " + aiSuggestedResource + ": " + aiSuggestedReason);
+                        plugin.getLogger().info("[IgrokAI] STRATEGIC_MODEL_DECISION_OK goal="
+                                + aiSuggestedGoal + " resource=" + aiSuggestedResource);
                     } catch (IllegalArgumentException ignored) {
                         aiSuggestedGoal = GoalPlanner.Goal.IDLE;
                     }
