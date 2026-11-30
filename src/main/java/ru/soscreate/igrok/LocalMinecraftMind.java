@@ -17,8 +17,11 @@ import java.util.Locale;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.logging.Level;
 
 /**
@@ -47,6 +50,13 @@ final class LocalMinecraftMind implements AutoCloseable {
                 thread.setPriority(Thread.NORM_PRIORITY - 1);
                 return thread;
             }, new ThreadPoolExecutor.AbortPolicy());
+    private final ScheduledExecutorService retryTimer = Executors.newSingleThreadScheduledExecutor(task -> {
+        Thread thread = new Thread(task, "Igrok-AI-Retry");
+        thread.setDaemon(true);
+        thread.setPriority(Thread.MIN_PRIORITY);
+        return thread;
+    });
+    private final AtomicInteger retryAttempts = new AtomicInteger();
     private final AtomicBoolean closed = new AtomicBoolean();
     private volatile boolean ready;
     private volatile boolean loading;
@@ -92,6 +102,14 @@ final class LocalMinecraftMind implements AutoCloseable {
                     if (runtimeProbe == null || !runtimeProbe.toUpperCase(Locale.ROOT).contains("AI_RUNTIME_OK")) {
                         throw new IllegalStateException("llama.cpp returned an empty runtime self-test");
                     }
+                    GameDecision parserProbe = parseDecision(
+                            "GOAL=HUNT RESOURCE=stone REASON=Найти древесину и вернуться.");
+                    if (parserProbe == null || !"HUNT".equals(parserProbe.goal())
+                            || !"STONE".equals(parserProbe.resource())) {
+                        throw new IllegalStateException("Strategic response parser self-test failed");
+                    }
+                    plugin.getLogger().info("[IgrokAI] STRATEGIC_PARSER_SELF_TEST_OK");
+                    retryAttempts.set(0);
                     ready = true;
                     plugin.getLogger().info("[IgrokAI] AI_RUNTIME_SELF_TEST_OK output="
                             + safe(runtimeProbe, 48));
@@ -114,6 +132,7 @@ final class LocalMinecraftMind implements AutoCloseable {
                             "[IgrokAI] Не удалось загрузить локальную нейросеть. "
                                     + "Детерминированные игровые контроллеры продолжат работу.", error);
                     closeModel();
+                    scheduleRetry();
                 } finally {
                     loading = false;
                 }
@@ -121,6 +140,24 @@ final class LocalMinecraftMind implements AutoCloseable {
         } catch (RuntimeException rejected) {
             loading = false;
             plugin.getLogger().warning("[IgrokAI] Очередь загрузки нейросети занята.");
+        }
+    }
+
+    private void scheduleRetry() {
+        if (closed.get() || !plugin.getConfig().getBoolean("ai.enabled", true)) return;
+        int attempt = retryAttempts.getAndIncrement();
+        long delayMinutes = switch (Math.min(attempt, 3)) {
+            case 0 -> 1L;
+            case 1 -> 5L;
+            case 2 -> 15L;
+            default -> 60L;
+        };
+        plugin.getLogger().warning("[IgrokAI] Модель пока недоступна; повторная попытка загрузки через "
+                + delayMinutes + " мин. Сервер и игровые контроллеры продолжают работать.");
+        try {
+            retryTimer.schedule(this::start, delayMinutes, TimeUnit.MINUTES);
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {
+            // Plugin is shutting down.
         }
     }
 
@@ -134,7 +171,7 @@ final class LocalMinecraftMind implements AutoCloseable {
         }
         String prompt = buildChatPrompt(playerName, message, context);
         return submit(() -> {
-            String answer = complete(prompt, 120);
+            String answer = complete(prompt);
             answer = cleanAnswer(answer);
             return answer.isBlank() ? null : new Answer(answer);
         });
@@ -166,7 +203,15 @@ final class LocalMinecraftMind implements AutoCloseable {
                 <|im_end|>
                 <|im_start|>assistant
                 """;
-        return submit(() -> parseDecision(complete(prompt, 100)));
+        return submit(() -> {
+            String raw = complete(prompt);
+            GameDecision decision = parseDecision(raw);
+            if (decision == null) {
+                plugin.getLogger().warning("[IgrokAI] Нераспознанный стратегический ответ модели: "
+                        + safe(raw, 320).replaceAll("\\s+", " "));
+            }
+            return decision;
+        });
     }
 
     private <T> CompletableFuture<T> submit(java.util.concurrent.Callable<T> action) {
@@ -190,13 +235,64 @@ final class LocalMinecraftMind implements AutoCloseable {
         return future;
     }
 
-    private String complete(String prompt, int tokens) {
+    private String complete(String prompt) {
         if (model == null || closed.get()) return "";
-        return model.complete(new InferenceParameters(prompt)
-                .setNPredict(tokens)
+        int contextSize = Math.max(1024, plugin.getConfig().getInt("ai.context-size", 3072));
+        // Reserve room for a useful answer. The reserved size is not a reply cap:
+        // generation is allowed to consume every remaining token in the model context.
+        String fittedPrompt = fitPromptToContext(prompt, Math.min(512, contextSize / 4));
+        int promptTokens = model.encode(fittedPrompt).length;
+        int outputTokenBudget = contextSize - promptTokens - 8;
+        if (outputTokenBudget < 32) {
+            plugin.getLogger().warning("[IgrokAI] Промпт слишком велик для контекста: "
+                    + promptTokens + "/" + contextSize + " токенов; запрос пропущен.");
+            return "";
+        }
+        plugin.getLogger().fine("[IgrokAI] Контекст запроса: вход=" + promptTokens
+                + ", доступно для ответа=" + outputTokenBudget + ", окно=" + contextSize);
+        return model.complete(new InferenceParameters(fittedPrompt)
+                // Dynamic budget = all remaining context, not an arbitrary 100/120-token cap.
+                .setNPredict(outputTokenBudget)
+                .setStopStrings("<|im_end|>", "<|endoftext|>")
                 .setTemperature(0.38f)
                 .setTopP(0.86f)
                 .setRepeatPenalty(1.08f));
+    }
+
+    private String fitPromptToContext(String prompt, int reservedOutputTokens) {
+        int contextSize = Math.max(1024, plugin.getConfig().getInt("ai.context-size", 3072));
+        int maximumPromptTokens = Math.max(256, contextSize - reservedOutputTokens);
+        int originalTokens = model.encode(prompt).length;
+        if (originalTokens <= maximumPromptTokens) return prompt;
+
+        // Keep system instructions and the full state label; compact only the
+        // snapshot between its heading and the following ChatML end marker.
+        int heading = prompt.indexOf("Текущее состояние:");
+        if (heading < 0) heading = prompt.indexOf("Состояние Minecraft:");
+        if (heading < 0) return prompt;
+        int contextStart = prompt.indexOf('\n', heading);
+        if (contextStart < 0) return prompt;
+        contextStart++;
+        int contextEnd = prompt.indexOf("<|im_end|>", contextStart);
+        if (contextEnd < contextStart) return prompt;
+
+        String prefix = prompt.substring(0, contextStart);
+        String snapshot = prompt.substring(contextStart, contextEnd);
+        String suffix = prompt.substring(contextEnd);
+        int low = 0;
+        int high = snapshot.length();
+        while (low < high) {
+            int middle = low + (high - low + 1) / 2;
+            String candidate = prefix + snapshot.substring(0, middle) + suffix;
+            if (model.encode(candidate).length <= maximumPromptTokens) low = middle;
+            else high = middle - 1;
+        }
+        String fitted = prefix + snapshot.substring(0, low) + suffix;
+        int fittedTokens = model.encode(fitted).length;
+        if (fittedTokens > maximumPromptTokens) return prompt;
+        plugin.getLogger().info("[IgrokAI] Контекст запроса уплотнён: "
+                + originalTokens + "→" + fittedTokens + " токенов; состояние и цель сохранены.");
+        return fitted;
     }
 
     private Path resolveModelPath() throws Exception {
@@ -310,28 +406,28 @@ final class LocalMinecraftMind implements AutoCloseable {
     }
 
     private static GameDecision parseDecision(String output) {
-        if (output == null) return null;
-        String goal = null, resource = "NONE", reason = "";
-        for (String line : output.split("\\R")) {
-            int split = line.indexOf('=');
-            if (split < 0) continue;
-            String key = line.substring(0, split).trim().toUpperCase(Locale.ROOT);
-            String value = line.substring(split + 1).trim();
-            switch (key) {
-                case "GOAL" -> goal = value.toUpperCase(Locale.ROOT);
-                case "RESOURCE" -> resource = value.toUpperCase(Locale.ROOT);
-                case "REASON" -> reason = safe(value, 180);
-            }
-        }
-        if (!List.of("IDLE", "EXPLORE", "MINE", "HUNT", "SLEEP").contains(goal)) return null;
-        if (!List.of("WOOD", "STONE", "COAL", "IRON", "FOOD", "NONE").contains(resource)) resource = "NONE";
+        if (output == null || output.isBlank()) return null;
+        java.util.regex.Matcher goalMatcher = java.util.regex.Pattern.compile(
+                "(?i)\\bGOAL\\s*(?:=|:)\\s*(IDLE|EXPLORE|MINE|HUNT|SLEEP)\\b")
+                .matcher(output);
+        if (!goalMatcher.find()) return null;
+        String goal = goalMatcher.group(1).toUpperCase(Locale.ROOT);
+
+        java.util.regex.Matcher resourceMatcher = java.util.regex.Pattern.compile(
+                "(?i)\\bRESOURCE\\s*(?:=|:)\\s*(WOOD|STONE|COAL|IRON|FOOD|NONE)\\b")
+                .matcher(output);
+        String resource = resourceMatcher.find()
+                ? resourceMatcher.group(1).toUpperCase(Locale.ROOT) : "NONE";
+
+        java.util.regex.Matcher reasonMatcher = java.util.regex.Pattern.compile(
+                "(?is)\\bREASON\\s*(?:=|:)\\s*(.*)$").matcher(output);
+        String reason = reasonMatcher.find() ? safe(reasonMatcher.group(1), 180) : "";
         return new GameDecision(goal, resource, reason);
     }
 
     private static String cleanAnswer(String value) {
         if (value == null) return "";
         String answer = value.replace("<|im_end|>", "").replace("<|endoftext|>", "").trim();
-        if (answer.length() > 700) answer = answer.substring(0, 700);
         return answer;
     }
 
@@ -352,6 +448,7 @@ final class LocalMinecraftMind implements AutoCloseable {
     @Override
     public void close() {
         if (!closed.compareAndSet(false, true)) return;
+        retryTimer.shutdownNow();
         // JNI inference must never be interrupted: llama.cpp may crash the JVM
         // if its native context is closed while generation is still running.
         // Clear pending work, enqueue native destruction behind the active call,

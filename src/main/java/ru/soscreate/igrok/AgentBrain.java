@@ -1640,10 +1640,9 @@ final class AgentBrain {
      */
     String localMindStrategicContext() {
         Player bot = plugin.controller().bukkitPlayer();
-        StringBuilder context = new StringBuilder(4200);
-        appendMindContext(context, "ПРАВИЛА ВЫЖИВАНИЯ И ПРОГРЕССИИ: ",
-                MinecraftKnowledgeBase.contextFor("выживание ресурсы инструменты добыча еда опасности"), 1050);
-        appendMindContext(context, "ЧТО Я ВИЖУ В МИРЕ: ", worldObservation(), 650);
+        StringBuilder context = new StringBuilder(3600);
+
+        // Highest-value state comes first so prompt compaction never loses the goal.
         if (bot != null && bot.isOnline()) {
             context.append("ЗДОРОВЬЕ ").append(String.format(Locale.ROOT, "%.0f", bot.getHealth()))
                     .append("/").append(String.format(Locale.ROOT, "%.0f", bot.getMaxHealth()))
@@ -1664,20 +1663,23 @@ final class AgentBrain {
         appendMindContext(context, "ТЕКУЩАЯ ЦЕЛЬ И ПРОГРЕСС: ",
                 goal.name() + "; " + state + "; " + decisionReason
                         + "; добыто=" + minedThisTask + "; ресурс=" + miningMode, 340);
-        appendMindContext(context, "ЧЕРТЁЖ И НЕДОСТАЮЩИЕ МАТЕРИАЛЫ: ", craftingPlanSummary(), 300);
+        appendMindContext(context, "ЧТО Я ВИЖУ В МИРЕ: ", worldObservation(), 500);
+        appendMindContext(context, "ПРАВИЛА ВЫЖИВАНИЯ И ПРОГРЕССИИ: ",
+                MinecraftKnowledgeBase.contextFor("выживание ресурсы инструменты добыча еда опасности"), 700);
+        appendMindContext(context, "ЧЕРТЁЖ И НЕДОСТАЮЩИЕ МАТЕРИАЛЫ: ", craftingPlanSummary(), 240);
         appendMindContext(context, "РЕЦЕПТЫ, ПОДТВЕРЖДЁННЫЕ СЕРВЕРОМ: ",
-                survival.recipeKnowledgeContext("полезные рецепты для текущего выживания", 600), 600);
+                survival.recipeKnowledgeContext("полезные рецепты для текущего выживания", 400), 400);
         String lessons = lastLesson;
         if (!learnedFailedRoutes.isEmpty()) {
             lessons += " Не возвращаться по неудачным маршрутам: "
                     + String.join("; ", learnedFailedRoutes.subList(
                             Math.max(0, learnedFailedRoutes.size() - 2), learnedFailedRoutes.size()));
         }
-        appendMindContext(context, "УРОКИ ПОСЛЕ ОШИБОК: ", lessons, 300);
+        appendMindContext(context, "УРОКИ ПОСЛЕ ОШИБОК: ", lessons, 240);
         appendMindContext(context, "НАВЫКИ И ХАРАКТЕР: ",
-                personalityDescription() + "; " + skillSummary(), 300);
+                personalityDescription() + "; " + skillSummary(), 200);
         String result = context.toString();
-        return result.length() <= 4200 ? result : result.substring(0, 4200);
+        return result.length() <= 3600 ? result : result.substring(0, 3600);
     }
 
     private GoalPlanner.Goal applyAiStrategicAdvice(GoalPlanner.Goal chosen,
