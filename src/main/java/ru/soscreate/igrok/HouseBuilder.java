@@ -438,13 +438,44 @@ final class HouseBuilder {
 
     /** CI-only end-to-end path; only called when the explicit test JVM property is set. */
     boolean startDecorationSmokeTest(Player bot, Location anchor) {
-        if (bot == null || !bot.isOnline() || anchor == null || anchor.getWorld() == null) return false;
+        if (bot == null || !bot.isOnline() || anchor == null || anchor.getWorld() == null) {
+            plugin.getLogger().severe("[IgrokAI] DECORATION_SMOKE_TEST_PREP_FAILED: fake player or anchor is unavailable.");
+            return false;
+        }
+        // A previous autonomous shelter task must not make this isolated CI test
+        // depend on whatever the agent happened to be doing before the test began.
+        if (isBuilding()) cancel(false);
         completed = true;
         completedProjects.add("watchtower");
         completedProjects.add("workshop");
         plugin.skills().gain("building", 1000);
-        if (!canBuildProject(bot) || !"decor_1".equals(projectType)) return false;
-        return startPreparedProject(anchor);
+
+        String next = nextProjectType();
+        if (!"decor_1".equals(next)) {
+            plugin.getLogger().severe("[IgrokAI] DECORATION_SMOKE_TEST_PREP_FAILED: expected decor_1, selected="
+                    + next + ", buildingLevel=" + plugin.skills().level("building")
+                    + ", maxDecor=" + plugin.getConfig().getInt("building.max-decorative-projects", 6));
+            return false;
+        }
+        if (!canBuildProject(bot)) {
+            Map<Material, Integer> missing = missingMaterials(bot);
+            plugin.getLogger().severe("[IgrokAI] DECORATION_SMOKE_TEST_PREP_FAILED: blueprint material bill not satisfied; "
+                    + "missing=" + missing + ", cobblestone=" + count(bot, Material.COBBLESTONE)
+                    + ", oakPlanks=" + count(bot, Material.OAK_PLANKS)
+                    + ", torches=" + count(bot, Material.TORCH)
+                    + ", completed=" + completed + ", active=" + isBuilding()
+                    + ", enabled=" + plugin.getConfig().getBoolean("building.enabled", true));
+            return false;
+        }
+        if (!"decor_1".equals(projectType)) {
+            plugin.getLogger().severe("[IgrokAI] DECORATION_SMOKE_TEST_PREP_FAILED: prepared wrong project=" + projectType);
+            return false;
+        }
+        if (!startPreparedProject(anchor)) {
+            plugin.getLogger().severe("[IgrokAI] DECORATION_SMOKE_TEST_SITE_FAILED: no safe, flat, loaded site was found.");
+            return false;
+        }
+        return true;
     }
 
     private boolean startPreparedProject(Location anchor) {
