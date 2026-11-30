@@ -31,11 +31,11 @@ jobs:
           gradle-version: "8.14.3"
       - name: Build plugin
         run: gradle clean build
-      - name: Verify uncapped bounded AI generation
+      - name: Verify dynamically sized AI generation
         shell: bash
         run: |
-          grep -Fq '.setNPredict(-2)' src/main/java/ru/soscreate/igrok/LocalMinecraftMind.java
-          grep -Fq '.setStopStrings("<|im_end|>", "<|endoftext|>")' src/main/java/ru/soscreate/igrok/LocalMinecraftMind.java
+          grep -Fq '.setNPredict(outputTokenBudget)' src/main/java/ru/soscreate/igrok/LocalMinecraftMind.java
+          grep -Fq 'model.encode(fittedPrompt).length' src/main/java/ru/soscreate/igrok/LocalMinecraftMind.java
           if grep -E 'complete\\(prompt, (100|120)\\)|setNPredict\\((100|120)\\)' src/main/java/ru/soscreate/igrok/LocalMinecraftMind.java; then
             echo "An arbitrary fixed AI output-token limit was reintroduced."
             exit 1
