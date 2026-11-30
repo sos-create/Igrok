@@ -821,15 +821,22 @@ final class HouseBuilder {
     static boolean decorationBlueprintSelfTest() {
         HouseBuilder test = new HouseBuilder(null);
         test.wallMaterial = Material.OAK_PLANKS;
-        for (int number = 1; number <= 4; number++) {
-            test.plan.clear();
-            test.createDecorationPlan(number);
-            if (test.plan.size() < 8 || test.plan.size() > 48) return false;
-            Set<String> coordinates = new HashSet<>();
-            for (BlockStep step : test.plan) {
-                String key = step.x() + ":" + step.y() + ":" + step.z();
-                if (!coordinates.add(key) || step.material() == null
-                        || test.isForbiddenMaterial(step.material())) return false;
+        for (Material lighting : new Material[]{null, Material.TORCH}) {
+            test.decorationLightMaterial = lighting;
+            for (int number = 1; number <= 4; number++) {
+                test.plan.clear();
+                test.createDecorationPlan(number);
+                if (test.plan.size() < 8 || test.plan.size() > 48) return false;
+                Set<String> coordinates = new HashSet<>();
+                for (BlockStep step : test.plan) {
+                    String key = step.x() + ":" + step.y() + ":" + step.z();
+                    if (!coordinates.add(key) || step.material() == null
+                            || test.isForbiddenMaterial(step.material())) return false;
+                    if (step.material() == Material.TORCH) {
+                        String support = step.x() + ":" + (step.y() - 1) + ":" + step.z();
+                        if (!coordinates.contains(support)) return false;
+                    }
+                }
             }
         }
         return true;
