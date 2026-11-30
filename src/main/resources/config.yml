@@ -1,4 +1,4 @@
-# Igrok 1.0.0 configuration
+# Igrok 1.3.0 configuration
 # Restore the original NewCart/CustomWorldHeight Overworld bounds before
 # Paper reads saved chunk data. Keep these values for this existing world.
 world-height:
@@ -56,6 +56,9 @@ building:
   enabled: true
   block-interval-ticks: 4
   search-radius: 16
+  # The bot may complete up to this many resource-paid decorative projects
+  # after its shelter and workshop. Hard-capped by code at 16 to prevent clutter.
+  max-decorative-projects: 6
   chat-trigger: true
 
 brain:
@@ -98,15 +101,16 @@ chunks:
   scout-cache: 24
   max-async-loads: 2
 
-# Local neural model. The GGUF file is downloaded once into plugins/Igrok/models/.
-# Native CPU inference libraries are bundled in the plugin JAR for Windows/Linux x64.
+# The AI runtime is part of the plugin JAR. Its verified Qwen GGUF weights are
+# installed once in plugins/Igrok/models/; no external AI server is required.
 ai:
   enabled: true
   download-model: true
   model-file: models/qwen2.5-1.5b-instruct-q3_k_m.gguf
+  # CPU-only inference keeps hardware use predictable on a shared Paper server.
   cpu-threads: 1
+  # 2048-token context gives the 1.5B Q3 model a modest, predictable memory budget.
   context-size: 2048
-  # Inference is event-driven; no neural generation is performed every tick.
+  # Slow strategic inference: 120 seconds between completed planning requests.
   strategic-planning-interval-ticks: 2400
-  # Chat generation ends at the model end-of-turn marker; it has no fixed reply-token cap.
-  # The context window is still finite and bounds worst-case memory and inference time.
+  # Answers use the remaining model context, not an arbitrary fixed reply-token count.
