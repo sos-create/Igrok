@@ -102,6 +102,9 @@ final class HouseBuilder {
                 decorationLightMaterial == null ? "" : decorationLightMaterial.name());
         data.set("builder.glass-material", glassMaterial == null ? "" : glassMaterial.name());
         data.set("builder.door-material", doorMaterial == null ? "" : doorMaterial.name());
+        data.set("builder.fence-material", fenceMaterial == null ? "" : fenceMaterial.name());
+        data.set("builder.gate-material", gateMaterial == null ? "" : gateMaterial.name());
+        data.set("builder.flower-material", flowerMaterial == null ? "" : flowerMaterial.name());
     }
 
     void resumeSavedState(YamlConfiguration data) {
@@ -457,12 +460,40 @@ final class HouseBuilder {
     }
 
     String nextProjectType() {
+        return nextProjectType(actor);
+    }
+
+    /**
+     * Chooses the next settlement project from real conditions around the bot.
+     * This is intentionally a short, bounded check; it never scans distant chunks.
+     */
+    String nextProjectType(Player bot) {
         int skill = plugin.skills().level("building");
         boolean workshopReady = skill >= 4 && !completedProjects.contains("workshop")
                 && (completedProjects.contains("watchtower") || plugin.skills().level("crafting") >= 2);
         if (workshopReady) return "workshop";
         if (skill >= 2 && !completedProjects.contains("watchtower")) return "watchtower";
         if (skill >= 4 && !completedProjects.contains("workshop")) return "workshop";
+
+        if (skill >= 3 && !completedProjects.contains("smeltery")) return "smeltery";
+
+        if (skill >= 3 && !completedProjects.contains("storage_hut") && bot != null
+                && (emptySlots(bot) <= 12 || count(bot, Material.CHEST) > 0)) {
+            return "storage_hut";
+        }
+
+        if (skill >= 3 && !completedProjects.contains("animal_pen") && hasNearbyAnimals(bot)) {
+            return "animal_pen";
+        }
+
+        if (skill >= 2 && !completedProjects.contains("flower_garden")
+                && flowerMaterial != null && count(bot, flowerMaterial) >= 4) {
+            return "flower_garden";
+        }
+
+        if (skill >= 5 && completedProjects.contains("workshop")
+                && !completedProjects.contains("piston_lab")) return "piston_lab";
+
         if (skill >= 4 && completedProjects.contains("workshop")) {
             int maximumDecorations = Math.max(0, Math.min(MAX_DECORATIVE_PROJECTS,
                     plugin.getConfig().getInt("building.max-decorative-projects", 6)));
@@ -471,15 +502,28 @@ final class HouseBuilder {
                 if (!completedProjects.contains(project)) return project;
             }
         }
-        if (skill >= 5 && completedProjects.contains("workshop")
-                && !completedProjects.contains("piston_lab")) return "piston_lab";
         return "";
+    }
+
+    private int emptySlots(Player bot) {
+        int empty = 0;
+        for (ItemStack item : bot.getInventory().getStorageContents()) {
+            if (item == null || item.getType().isAir()) empty++;
+        }
+        return empty;
+    }
+
+    private boolean hasNearbyAnimals(Player bot) {
+        if (bot == null || !bot.isOnline()) return false;
+        return bot.getNearbyEntities(24.0, 8.0, 24.0).stream()
+                .anyMatch(entity -> entity instanceof org.bukkit.entity.Animals
+                        && entity.isValid() && !entity.isDead());
     }
 
     boolean canBuildProject(Player bot) {
         if (bot == null || !bot.isOnline() || isBuilding() || !completed
                 || !plugin.getConfig().getBoolean("building.enabled", true)) return false;
-        String next = nextProjectType();
+        String next = nextProjectType(bot);
         if (next.isBlank()) return false;
         actor = bot;
         projectType = next;
@@ -490,9 +534,11 @@ final class HouseBuilder {
     }
 
     boolean startProject(Location anchor) {
-        if (anchor == null || anchor.getWorld() == null || !canBuildProject(
-                plugin.controller().bukkitPlayer())) return false;
-        return startPreparedProject(anchor);
+        Player bot = plugin.controller().bukkitPlayer();
+        if (anchor == null || anchor.getWorld() == null || !canBuildProject(bot)) return false;
+        Location settlementAnchor = homeAnchor != null && homeAnchor.getWorld() == anchor.getWorld()
+                ? homeAnchor : anchor;
+        return startPreparedProject(settlementAnchor);
     }
 
     /** CI-only end-to-end path; only called when the explicit test JVM property is set. */
@@ -618,6 +664,29 @@ final class HouseBuilder {
         glassMaterial = count(actor, Material.GLASS_PANE) >= 3 ? Material.GLASS_PANE
                 : count(actor, Material.GLASS) >= 3 ? Material.GLASS : null;
         doorMaterial = firstAvailableDoor();
+        fenceMaterial = woodFamilyMaterial("_FENCE", Material.OAK_FENCE);
+        gateMaterial = woodFamilyMaterial("_FENCE_GATE", Material.OAK_FENCE_GATE);
+        flowerMaterial = firstAvailableFlower();
+    }
+
+    private Material woodFamilyMaterial(String suffix, Material fallback) {
+        String name = wallMaterial == null ? "" : wallMaterial.name();
+        if (name.endsWith("_PLANKS")) {
+            Material matching = Material.matchMaterial(name.substring(0, name.length() - "_PLANKS".length()) + suffix);
+            if (matching != null && matching.isBlock()) return matching;
+        }
+        return fallback;
+    }
+
+    private Material firstAvailableFlower() {
+        Material[] flowers = {
+                Material.POPPY, Material.DANDELION, Material.BLUE_ORCHID, Material.ALLIUM,
+                Material.AZURE_BLUET, Material.RED_TULIP, Material.ORANGE_TULIP,
+                Material.WHITE_TULIP, Material.PINK_TULIP, Material.OXEYE_DAISY,
+                Material.CORNFLOWER, Material.LILY_OF_THE_VALLEY
+        };
+        for (Material flower : flowers) if (count(actor, flower) >= 4) return flower;
+        return null;
     }
 
     private Material mostCommonSuffix(String suffix, Material fallback) {
@@ -1066,6 +1135,10 @@ final class HouseBuilder {
             case "watchtower" -> createWatchtowerPlan();
             case "workshop" -> createWorkshopPlan();
             case "piston_lab" -> createPistonLabPlan();
+            case "storage_hut" -> createStorageHutPlan();
+            case "animal_pen" -> createAnimalPenPlan();
+            case "smeltery" -> createSmelteryPlan();
+            case "flower_garden" -> createFlowerGardenPlan();
             default -> createCabinPlan();
         }
     }
