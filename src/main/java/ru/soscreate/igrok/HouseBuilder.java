@@ -438,6 +438,25 @@ final class HouseBuilder {
         return result.toString();
     }
 
+    String settlementPortfolioSummary() {
+        return "убежище=" + (completed ? "готово" : "нет")
+                + "; башня=" + done("watchtower")
+                + "; мастерская=" + done("workshop")
+                + "; плавильня=" + done("smeltery")
+                + "; хранилище=" + done("storage_hut")
+                + "; загон=" + done("animal_pen")
+                + "; цветник=" + done("flower_garden")
+                + "; поршневой стенд=" + done("piston_lab")
+                + "; декорации=" + completedProjects.stream().filter(HouseBuilder::isDecorationProject).count()
+                + "; домашняя точка=" + (homeAnchor == null ? "не сохранена"
+                    : homeAnchor.getWorld().getName() + " "
+                        + homeAnchor.getBlockX() + "," + homeAnchor.getBlockY() + "," + homeAnchor.getBlockZ());
+    }
+
+    private String done(String project) {
+        return completedProjects.contains(project) ? "готово" : "не построено";
+    }
+
     /** Exact number of a material still needed by the currently prepared project. */
     int requiredCount(Material material) {
         if (material == null) return 0;
