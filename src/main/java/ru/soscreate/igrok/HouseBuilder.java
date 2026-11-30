@@ -1070,7 +1070,10 @@ final class HouseBuilder {
             for (int dx = -radius; dx <= radius; dx++) {
                 for (int dz = -radius; dz <= radius; dz++) {
                     if (Math.max(Math.abs(dx), Math.abs(dz)) != radius) continue;
-                    for (int dy = -1; dy <= 3; dy++) {
+                    // Include ground-level footholds for roof and upper-wall blocks.
+                    // Restricting this to targetY-1..targetY+3 made elevated blocks
+                    // impossible to reach once the bot had finished the lower walls.
+                    for (int dy = -5; dy <= 4; dy++) {
                         Location candidate = new Location(world, target.getX() + dx + 0.5,
                                 target.getY() + dy, target.getZ() + dz + 0.5,
                                 current.getYaw(), 0.0F);
