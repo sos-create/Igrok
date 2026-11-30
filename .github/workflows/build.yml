@@ -57,7 +57,8 @@ jobs:
               names = set(archive.namelist())
               bad = archive.testzip()
               assert bad is None, f"Corrupt JAR entry: {bad}"
-              assert any(name.startswith("de/kherud/llama/") for name in names), "llama.cpp Java/native runtime missing from plugin JAR"\n              assert not any(name.endswith(".gguf") for name in names), "Large model must be downloaded to plugin data, not embedded in JAR"
+              assert any(name.startswith("de/kherud/llama/") for name in names), "llama.cpp Java/native runtime missing from plugin JAR"
+              assert not any(name.endswith(".gguf") for name in names), "Large model must be downloaded to plugin data, not embedded in JAR"
               corpus_name = "ai-data/dialogue-seed-ru.jsonl"
               assert corpus_name in names, "Dialogue corpus missing from JAR resources"
               import json
@@ -84,7 +85,8 @@ jobs:
           mkdir -p runtime/plugins
           cp paper-1.21.4-232.jar runtime/paper.jar
           cp build/libs/Igrok-*.jar runtime/plugins/Igrok.jar
-          printf 'eula=true\n' > runtime/eula.txt
+          printf 'eula=true
+' > runtime/eula.txt
           cat > runtime/server.properties <<'EOF'
           server-port=25565
           server-ip=127.0.0.1
@@ -96,7 +98,7 @@ jobs:
           view-distance=6
           simulation-distance=6
           max-players=4
-          motd=Igrok model-free smoke test
+          motd=Igrok local Qwen AI smoke test
           EOF
           mkdir -p runtime/plugins/Igrok/models
           curl -fL --retry 3 --connect-timeout 30 --max-time 900 \
@@ -114,7 +116,9 @@ jobs:
             exit "$result"
           fi
           grep -Fq "Igrok spawned successfully on the world-spawn surface" server.log
-          grep -Fq "[IgrokAI] AI_RUNTIME_SELF_TEST_OK" server.log\n          grep -Fq "[IgrokAI] Qwen2.5-1.5B-Instruct Q3_K_M загружена" server.log\n          grep -Fq "[IgrokAI] SPAWN_SURFACE_OK" server.log
+          grep -Fq "[IgrokAI] AI_RUNTIME_SELF_TEST_OK" server.log
+          grep -Fq "[IgrokAI] Qwen2.5-1.5B-Instruct Q3_K_M загружена" server.log
+          grep -Fq "[IgrokAI] SPAWN_SURFACE_OK" server.log
           grep -Fq "[IgrokAI] AUTONOMY_ARBITRATION_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] RAIN_SHELTER_WATCHDOG_SELF_TEST_OK timeout-ticks=160" server.log
           grep -Fq "[IgrokAI] FOOD_NUTRITION_SELF_TEST_OK" server.log
@@ -172,7 +176,8 @@ jobs:
               names = set(archive.namelist())
               corrupt = archive.testzip()
               assert corrupt is None, f"Corrupt JAR entry: {corrupt}"
-              assert any(name.startswith("de/kherud/llama/") for name in names), "llama.cpp Java/native runtime missing from plugin JAR"\n    assert not any(name.endswith(".gguf") for name in names), "Large model must not be embedded in JAR"
+              assert any(name.startswith("de/kherud/llama/") for name in names), "llama.cpp Java/native runtime missing from plugin JAR"
+    assert not any(name.endswith(".gguf") for name in names), "Large model must not be embedded in JAR"
               corpus_name = "ai-data/dialogue-seed-ru.jsonl"
               assert corpus_name in names, "Dialogue corpus missing from JAR resources"
               import json
@@ -202,9 +207,9 @@ jobs:
           target_commitish: main
           name: Igrok 1.1.0 — local Qwen AI for Paper 1.21.4
           body: |
-            Igrok 1.0.1 для Paper 1.21.4.
-            Удалены встроенная языковая модель и нативные llama.cpp runtime.
-            Стратегические решения принимает внутренняя Minecraft-aware система планирования.
+            Igrok 1.1.0 для Paper 1.21.4.
+            В JAR включён CPU llama.cpp runtime. Qwen2.5-1.5B-Instruct Q3_K_M (924 МБ) загружается в plugins/Igrok/models с проверкой SHA-256.
+            Модель отвечает игрокам и предлагает стратегические цели; выполнение остаётся за проверенными Paper-контроллерами.
             Linux и Windows: сборка; Linux дополнительно проверяет запуск Paper, добычу, исследование, смерть и возрождение.
           files: dist/Igrok-1.1.0.jar
           fail_on_unmatched_files: true
