@@ -106,8 +106,9 @@ jobs:
           echo "58cb5c05ecef48e82961f1a2be6544145ea26136f69dddda4bbbd092f0e4b993  runtime/plugins/Igrok/models/qwen2.5-1.5b-instruct-q3_k_m.gguf" | sha256sum -c -
           cd runtime
           set +e
-          timeout --signal=TERM --kill-after=15s 300s java -Digrok.test.respawn=true -Digrok.test.mining=true -Digrok.test.exploration=true -Xms512M -Xmx2G -jar paper.jar --nogui > server.log 2>&1
+          /usr/bin/time -v timeout --signal=TERM --kill-after=15s 300s java -Digrok.test.respawn=true -Digrok.test.mining=true -Digrok.test.exploration=true -Xms512M -Xmx2G -jar paper.jar --nogui > server.log 2> resource-usage.txt
           result=$?
+          cat resource-usage.txt
           set -e
           cat server.log
           if [ "$result" -ne 124 ] && [ "$result" -ne 143 ] && [ "$result" -ne 0 ]; then
@@ -116,6 +117,7 @@ jobs:
           fi
           grep -Fq "Igrok spawned successfully on the world-spawn surface" server.log
           grep -Fq "[IgrokAI] AI_RUNTIME_SELF_TEST_OK" server.log
+          grep -Fq "[IgrokAI] STRATEGIC_MODEL_DECISION_OK" server.log
           grep -Fq "[IgrokAI] Qwen2.5-1.5B-Instruct Q3_K_M загружена" server.log
           grep -Fq "[IgrokAI] SPAWN_SURFACE_OK" server.log
           grep -Fq "[IgrokAI] AUTONOMY_ARBITRATION_SELF_TEST_OK" server.log
@@ -145,6 +147,7 @@ jobs:
             exit 1
           fi
           echo "Linux Paper + local Qwen model survival smoke test passed."
+          grep -E "Maximum resident set size|Percent of CPU this job got|Elapsed \(wall clock\) time" resource-usage.txt
 
   build-windows:
     runs-on: windows-latest
