@@ -122,7 +122,7 @@ jobs:
           echo "Verified Qwen GGUF file size: $MODEL_BYTES bytes"
           cd runtime
           set +e
-          /usr/bin/time -v timeout --signal=TERM --kill-after=190s 300s java -Digrok.test.ai=true -Digrok.test.respawn=true -Digrok.test.mining=true -Digrok.test.exploration=true -Xms512M -Xmx2G -jar paper.jar --nogui > server.log 2> resource-usage.txt
+          /usr/bin/time -v timeout --signal=TERM --kill-after=190s 300s java -Digrok.test.ai=true -Digrok.test.respawn=true -Digrok.test.mining=true -Digrok.test.exploration=true -Digrok.test.decoration=true -Xms512M -Xmx2G -jar paper.jar --nogui > server.log 2> resource-usage.txt
           result=$?
           cat resource-usage.txt
           set -e
@@ -156,12 +156,13 @@ jobs:
           grep -Fq "[IgrokAI] RESPAWN_SMOKE_TEST_OK" server.log
           grep -Fq "[IgrokAI] MINING_SMOKE_TEST_OK" server.log
           grep -Fq "[IgrokAI] EXPLORATION_SMOKE_TEST_OK" server.log
+          grep -Fq "[IgrokAI] DECORATION_SMOKE_TEST_OK project=decor_1" server.log
           POLICY="plugins/Igrok/neural/brain.bin"
           test -f "$POLICY"
           POLICY_SIZE="$(stat -c%s "$POLICY")"
           test "$POLICY_SIZE" -lt 1048576
           echo "Compact learned policy size: $POLICY_SIZE bytes"
-          if grep -E "MINING_SMOKE_TEST_FAILED|EXPLORATION_SMOKE_TEST_FAILED" server.log; then
+          if grep -E "MINING_SMOKE_TEST_FAILED|EXPLORATION_SMOKE_TEST_FAILED|DECORATION_SMOKE_TEST_FAILED" server.log; then
             echo "Igrok failed a real mining or exploration movement smoke test."
             exit 1
           fi
