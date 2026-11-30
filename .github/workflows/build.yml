@@ -85,7 +85,7 @@ jobs:
           mkdir -p runtime/plugins
           cp paper-1.21.4-232.jar runtime/paper.jar
           cp build/libs/Igrok-1.1.0.jar runtime/plugins/Igrok.jar
-          printf 'eula=true\\n' > runtime/eula.txt
+          printf 'eula=true\n' > runtime/eula.txt
           cat > runtime/server.properties <<'EOF'
           server-port=25565
           server-ip=127.0.0.1
