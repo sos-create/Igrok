@@ -96,9 +96,9 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         getConfig().addDefault("ai.enabled", true);
         getConfig().addDefault("ai.download-model", true);
         getConfig().addDefault("ai.model-file", "models/qwen2.5-1.5b-instruct-q3_k_m.gguf");
-        getConfig().addDefault("ai.cpu-threads", 2);
-        getConfig().addDefault("ai.context-size", 3072);
-        getConfig().addDefault("ai.strategic-planning-interval-ticks", 1200);
+        getConfig().addDefault("ai.cpu-threads", 1);
+        getConfig().addDefault("ai.context-size", 2048);
+        getConfig().addDefault("ai.strategic-planning-interval-ticks", 2400);
         getConfig().options().copyDefaults(true);
         // Migrate only the previous stock defaults; preserve explicit owner tuning.
         if (getConfig().getInt("brain.mining.blocks-per-order", 4) == 4)
