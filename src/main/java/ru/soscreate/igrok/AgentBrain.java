@@ -113,6 +113,12 @@ final class AgentBrain {
     // Mining perception is limited to blocks the bot can actually see.
     private boolean manualWoodWideSearchRequired;
     private boolean manualWoodLastSearchWasWide;
+    private GoalPlanner.Goal aiSuggestedGoal = GoalPlanner.Goal.IDLE;
+    private String aiSuggestedResource = "NONE";
+    private String aiSuggestedReason = "";
+    private int aiSuggestionExpiresTick;
+    private int nextAiDecisionTick;
+    private boolean aiDecisionPending;
 
     AgentBrain(IgrokPlugin plugin, AgentMemory memory) {
         this.plugin = plugin;
@@ -585,6 +591,7 @@ final class AgentBrain {
             return;
         }
         survival.tick(bot, tickCounter);
+        requestAiStrategicAdvice();
 
         // A recent player attack temporarily overrides every voluntary activity.
         // This keeps an attack from behind from being overwritten by IDLE/MINE/FOLLOW.
@@ -1559,6 +1566,7 @@ final class AgentBrain {
             }
         }
 
+        chosen = applyAiStrategicAdvice(chosen, followed, threatDistance);
         if (chosen != goal) {
             plugin.getLogger().fine("[Igrok AI] " + goal + " -> " + chosen
                     + " | " + decisionReason);
@@ -1580,6 +1588,77 @@ final class AgentBrain {
             explorationRequested = true;
             nextExploreTick = tickCounter + 20 * (18 + (int) (personality.patience() * 25));
         }
+    }
+
+
+    /**
+     * Ask the local language model for a strategic proposal at a low frequency.
+     * The observation is assembled on the Paper thread; inference runs on the
+     * dedicated bounded worker. The model cannot override threats or player orders.
+     */
+    private void requestAiStrategicAdvice() {
+        LocalMinecraftMind mind = plugin.localMind();
+        if (mind == null || !mind.enabled() || aiDecisionPending || tickCounter < nextAiDecisionTick) return;
+        aiDecisionPending = true;
+        nextAiDecisionTick = tickCounter + Math.max(200,
+                plugin.getConfig().getInt("ai.strategic-planning-interval-ticks", 200));
+        String observation = localMindContext(null,
+                "Выбери следующую стратегическую цель выживания и объясни почему.");
+        mind.chooseGameAction(observation).whenComplete((decision, error) -> {
+            if (!plugin.isEnabled()) return;
+            try {
+                Bukkit.getScheduler().runTask(plugin, () -> {
+                    aiDecisionPending = false;
+                    if (error != null || decision == null) return;
+                    try {
+                        aiSuggestedGoal = GoalPlanner.Goal.valueOf(decision.goal());
+                        aiSuggestedResource = decision.resource();
+                        aiSuggestedReason = decision.reason();
+                        aiSuggestionExpiresTick = tickCounter + 400;
+                        plugin.getLogger().fine("[IgrokAI] Локальная модель предложила "
+                                + aiSuggestedGoal + " / " + aiSuggestedResource + ": " + aiSuggestedReason);
+                    } catch (IllegalArgumentException ignored) {
+                        aiSuggestedGoal = GoalPlanner.Goal.IDLE;
+                    }
+                });
+            } catch (org.bukkit.plugin.IllegalPluginAccessException ignored) {
+                // Server is stopping.
+            }
+        });
+    }
+
+    private GoalPlanner.Goal applyAiStrategicAdvice(GoalPlanner.Goal chosen,
+                                                     Player followed,
+                                                     double threatDistance) {
+        if (chosen != GoalPlanner.Goal.IDLE || manualOrderActive || followed != null
+                || threat != null || tickCounter > aiSuggestionExpiresTick
+                || aiSuggestedGoal == null || aiSuggestedGoal == GoalPlanner.Goal.IDLE
+                || aiSuggestedGoal == GoalPlanner.Goal.FLEE
+                || aiSuggestedGoal == GoalPlanner.Goal.DEFEND
+                || aiSuggestedGoal == GoalPlanner.Goal.FOLLOW) return chosen;
+        if (threatDistance < 7.0) return chosen;
+        GoalPlanner.Goal proposal = aiSuggestedGoal;
+        if (proposal == GoalPlanner.Goal.MINE) {
+            miningMode = switch (aiSuggestedResource) {
+                case "STONE" -> "stone";
+                case "COAL" -> "coal";
+                case "IRON" -> "iron";
+                case "FOOD" -> "food";
+                default -> "wood";
+            };
+            miningRequested = true;
+            miningTarget = null;
+            miningTicks = 0;
+            resetProspectingForNewOrder();
+        } else if (proposal == GoalPlanner.Goal.EXPLORE) {
+            explorationRequested = true;
+            exploreTarget = null;
+        }
+        decisionReason = "Локальная нейросеть выбрала цель " + proposal + ": "
+                + (aiSuggestedReason.isBlank() ? "оценка текущего состояния мира" : aiSuggestedReason);
+        decisionConfidence = 0.72;
+        aiSuggestedGoal = GoalPlanner.Goal.IDLE;
+        return proposal;
     }
 
     private Monster findThreat(Player bot) {
