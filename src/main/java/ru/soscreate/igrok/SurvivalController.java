@@ -165,7 +165,7 @@ final class SurvivalController {
             builder.canBuild(bot);
             project = "убежища";
         } else {
-            String next = builder.nextProjectType();
+            String next = builder.nextProjectType(bot);
             if (next.isBlank()) {
                 return "Сейчас у меня нет незавершённого чертежа. Я крафчу только то, что нужно для выживания: подходящие инструменты, еду при голоде, свет в темноте или рабочую станцию под конкретное сырьё.";
             }
@@ -305,7 +305,7 @@ final class SurvivalController {
         boolean shelterReady = !shelterComplete && builder.canBuild(bot);
         int shelterMissingPlanks = shelterComplete ? 0 : builder.missingRequiredSuffix("_PLANKS");
         int shelterMissingCobblestone = shelterComplete ? 0 : builder.missingRequired(Material.COBBLESTONE);
-        boolean projectUnlocked = !builder.nextProjectType().isBlank();
+        boolean projectUnlocked = !builder.nextProjectType(bot).isBlank();
         boolean projectReady = projectUnlocked && builder.canBuildProject(bot);
         int projectMissingCobblestone = projectUnlocked ? builder.missingRequired(Material.COBBLESTONE) : 0;
         int projectMissingPiston = projectUnlocked ? builder.missingRequired(Material.PISTON) : 0;
@@ -357,7 +357,7 @@ final class SurvivalController {
                 isMiningSearchReady("redstone", tick),
                 count(bot, Material.PISTON),
                 count(bot, Material.REDSTONE_BLOCK),
-                "piston_lab".equals(builder.nextProjectType()),
+                "piston_lab".equals(builder.nextProjectType(bot)),
                 builder.hasCompletedProject("piston_lab"),
                 shelterMissingPlanks,
                 shelterMissingCobblestone,
@@ -768,7 +768,7 @@ final class SurvivalController {
             requestedWoodCollectionFinished = false;
         }
 
-        String nextProject = builder.hasCompleted() ? builder.nextProjectType() : "shelter";
+        String nextProject = builder.hasCompleted() ? builder.nextProjectType(bot) : "shelter";
         if (!builder.isBuilding()) {
             if (!builder.hasCompleted()) {
                 builder.canBuild(bot); // prepares the exact shelter blueprint, even when materials are missing
@@ -1445,7 +1445,7 @@ final class SurvivalController {
         HouseBuilder builder = plugin.houseBuilder();
         if (builder.isBuilding()) return true;
         if (builder.missingRequiredSuffix("_PLANKS") > 0) return true;
-        return "piston_lab".equals(builder.nextProjectType())
+        return "piston_lab".equals(builder.nextProjectType(bot))
                 && builder.missingRequired(Material.PISTON) > 0;
     }
 
