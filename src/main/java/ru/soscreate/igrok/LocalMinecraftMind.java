@@ -196,7 +196,15 @@ final class LocalMinecraftMind implements AutoCloseable {
                 <|im_end|>
                 <|im_start|>assistant
                 """;
-        return submit(() -> parseDecision(complete(prompt)));
+        return submit(() -> {
+            String raw = complete(prompt);
+            GameDecision decision = parseDecision(raw);
+            if (decision == null) {
+                plugin.getLogger().warning("[IgrokAI] Нераспознанный стратегический ответ модели: "
+                        + safe(raw, 320).replaceAll("\\s+", " "));
+            }
+            return decision;
+        });
     }
 
     private <T> CompletableFuture<T> submit(java.util.concurrent.Callable<T> action) {
@@ -343,20 +351,37 @@ final class LocalMinecraftMind implements AutoCloseable {
     }
 
     private static GameDecision parseDecision(String output) {
-        if (output == null) return null;
+        if (output == null || output.isBlank()) return null;
         String goal = null, resource = "NONE", reason = "";
-        for (String line : output.split("\\R")) {
+        java.util.regex.Pattern goalPattern = java.util.regex.Pattern.compile(
+                "(?i)\\\\bGOAL\\\\b\\\\s*(?:=|:|-)\\\\s*(IDLE|EXPLORE|MINE|HUNT|SLEEP)\\\\b");
+        java.util.regex.Matcher goalMatcher = goalPattern.matcher(output);
+        if (goalMatcher.find()) goal = goalMatcher.group(1).toUpperCase(Locale.ROOT);
+
+        for (String line : output.split("\\\\R")) {
             int split = line.indexOf('=');
+            if (split < 0) split = line.indexOf(':');
             if (split < 0) continue;
-            String key = line.substring(0, split).trim().toUpperCase(Locale.ROOT);
-            String value = line.substring(split + 1).trim();
+            String key = line.substring(0, split).replaceAll("[^A-Za-z_]", "")
+                    .trim().toUpperCase(Locale.ROOT);
+            String value = line.substring(split + 1).trim().toUpperCase(Locale.ROOT);
             switch (key) {
-                case "GOAL" -> goal = value.toUpperCase(Locale.ROOT);
-                case "RESOURCE" -> resource = value.toUpperCase(Locale.ROOT);
-                case "REASON" -> reason = safe(value, 180);
+                case "GOAL" -> {
+                    java.util.regex.Matcher valueMatcher = java.util.regex.Pattern
+                            .compile("^(IDLE|EXPLORE|MINE|HUNT|SLEEP)\\\\b").matcher(value);
+                    if (valueMatcher.find()) goal = valueMatcher.group(1);
+                }
+                case "RESOURCE" -> {
+                    java.util.regex.Matcher valueMatcher = java.util.regex.Pattern
+                            .compile("^(WOOD|STONE|COAL|IRON|FOOD|NONE)\\\\b").matcher(value);
+                    if (valueMatcher.find()) resource = valueMatcher.group(1);
+                }
+                case "REASON" -> reason = safe(line.substring(split + 1).trim(), 180);
             }
         }
-        if (!List.of("IDLE", "EXPLORE", "MINE", "HUNT", "SLEEP").contains(goal)) return null;
+        // Validate null separately: ImmutableCollections.List.of(...).contains(null)
+        // throws NullPointerException on Java 21 instead of returning false.
+        if (goal == null || !List.of("IDLE", "EXPLORE", "MINE", "HUNT", "SLEEP").contains(goal)) return null;
         if (!List.of("WOOD", "STONE", "COAL", "IRON", "FOOD", "NONE").contains(resource)) resource = "NONE";
         return new GameDecision(goal, resource, reason);
     }
