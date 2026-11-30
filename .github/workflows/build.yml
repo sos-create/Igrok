@@ -106,7 +106,7 @@ jobs:
           echo "58cb5c05ecef48e82961f1a2be6544145ea26136f69dddda4bbbd092f0e4b993  runtime/plugins/Igrok/models/qwen2.5-1.5b-instruct-q3_k_m.gguf" | sha256sum -c -
           cd runtime
           set +e
-          /usr/bin/time -v timeout --signal=TERM --kill-after=15s 300s java -Digrok.test.respawn=true -Digrok.test.mining=true -Digrok.test.exploration=true -Xms512M -Xmx2G -jar paper.jar --nogui > server.log 2> resource-usage.txt
+          /usr/bin/time -v timeout --signal=TERM --kill-after=190s 300s java -Digrok.test.respawn=true -Digrok.test.mining=true -Digrok.test.exploration=true -Xms512M -Xmx2G -jar paper.jar --nogui > server.log 2> resource-usage.txt
           result=$?
           cat resource-usage.txt
           set -e
