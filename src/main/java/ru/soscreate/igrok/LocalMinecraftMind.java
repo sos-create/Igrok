@@ -85,9 +85,9 @@ final class LocalMinecraftMind implements AutoCloseable {
                             .skipWarmup();
                     model = new LlamaModel(parameters);
                     String runtimeProbe = model.complete(new InferenceParameters(
-                            "<|im_start|>system\\nОтветь строго AI_RUNTIME_OK.<|im_end|>\\n"
-                                    + "<|im_start|>user\\nПроверка локального вывода.<|im_end|>\\n"
-                                    + "<|im_start|>assistant\\n")
+                            "<|im_start|>system\nОтветь строго AI_RUNTIME_OK.<|im_end|>\n"
+                                    + "<|im_start|>user\nПроверка локального вывода.<|im_end|>\n"
+                                    + "<|im_start|>assistant\n")
                             .setNPredict(12).setTemperature(0.0f));
                     if (runtimeProbe == null || runtimeProbe.isBlank()) {
                         throw new IllegalStateException("llama.cpp returned an empty runtime self-test");
@@ -292,7 +292,7 @@ final class LocalMinecraftMind implements AutoCloseable {
         ranked.sort((a, b) -> Integer.compare(Integer.parseInt(b[0]), Integer.parseInt(a[0])));
         StringBuilder result = new StringBuilder();
         for (int i = 0; i < Math.min(3, ranked.size()); i++) {
-            if (result.length() > 0) result.append('\\n');
+            if (result.length() > 0) result.append('\n');
             result.append(ranked.get(i)[1]);
         }
         return result.toString();
@@ -326,7 +326,7 @@ final class LocalMinecraftMind implements AutoCloseable {
 
     private static String safe(String value, int max) {
         if (value == null) return "";
-        String clean = value.replaceAll("[\\p{Cntrl}&&[^\\n\\t]]", " ").trim();
+        String clean = value.replaceAll("[\\p{Cntrl}&&[^\n\\t]]", " ").trim();
         return clean.length() <= max ? clean : clean.substring(0, max);
     }
 
