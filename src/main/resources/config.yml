@@ -101,11 +101,10 @@ chunks:
   scout-cache: 24
   max-async-loads: 2
 
-# The AI runtime is part of the plugin JAR. Its verified Qwen GGUF weights are
-# installed once in plugins/Igrok/models/; no external AI server is required.
+# The AI runtime and verified Qwen GGUF weights are bundled inside Igrok JAR.
+# On first start the model is extracted to plugins/Igrok/models/ for llama.cpp.
 ai:
   enabled: true
-  download-model: true
   model-file: models/qwen2.5-1.5b-instruct-q3_k_m.gguf
   # CPU-only inference keeps hardware use predictable on a shared Paper server.
   cpu-threads: 1
