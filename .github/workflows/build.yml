@@ -118,7 +118,7 @@ jobs:
           grep -Fq "Igrok spawned successfully on the world-spawn surface" server.log
           grep -Fq "[IgrokAI] AI_RUNTIME_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] STRATEGIC_MODEL_DECISION_OK" server.log
-          DECISIONS="$(grep -c "[IgrokAI] STRATEGIC_MODEL_DECISION_OK" server.log)"
+          DECISIONS="$(grep -Fc "[IgrokAI] STRATEGIC_MODEL_DECISION_OK" server.log)"
           test "$DECISIONS" -le 2
           echo "Neural strategic decisions in smoke test: $DECISIONS"
           grep -Fq "[IgrokAI] Qwen2.5-1.5B-Instruct Q3_K_M загружена" server.log
