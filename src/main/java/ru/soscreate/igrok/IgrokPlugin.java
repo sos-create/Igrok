@@ -183,6 +183,10 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
             throw new IllegalStateException("Igrok route/risk A* policy self-test failed");
         }
         getLogger().info("[IgrokAI] ROUTE_RISK_ASTAR_SELF_TEST_OK");
+        if (!AgentNavigator.jumpStepArcSelfTest()) {
+            throw new IllegalStateException("Igrok one-block jump arc self-test failed");
+        }
+        getLogger().info("[IgrokAI] JUMP_STEP_ARC_SELF_TEST_OK samples=5 clearance=1.0");
         dialogue = new ChatDialogue(this);
         socialLife = new SocialLife(this);
         Bukkit.getPluginManager().registerEvents(this, this);
