@@ -84,9 +84,8 @@ jobs:
         run: |
           mkdir -p runtime/plugins
           cp paper-1.21.4-232.jar runtime/paper.jar
-          cp build/libs/Igrok-*.jar runtime/plugins/Igrok.jar
-          printf 'eula=true
-' > runtime/eula.txt
+          cp build/libs/Igrok-1.1.0.jar runtime/plugins/Igrok.jar
+          printf 'eula=true\\n' > runtime/eula.txt
           cat > runtime/server.properties <<'EOF'
           server-port=25565
           server-ip=127.0.0.1
@@ -177,7 +176,7 @@ jobs:
               corrupt = archive.testzip()
               assert corrupt is None, f"Corrupt JAR entry: {corrupt}"
               assert any(name.startswith("de/kherud/llama/") for name in names), "llama.cpp Java/native runtime missing from plugin JAR"
-    assert not any(name.endswith(".gguf") for name in names), "Large model must not be embedded in JAR"
+              assert not any(name.endswith(".gguf") for name in names), "Large model must not be embedded in JAR"
               corpus_name = "ai-data/dialogue-seed-ru.jsonl"
               assert corpus_name in names, "Dialogue corpus missing from JAR resources"
               import json
