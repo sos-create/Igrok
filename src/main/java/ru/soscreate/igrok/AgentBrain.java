@@ -1695,10 +1695,40 @@ final class AgentBrain {
 
         // Highest-value state comes first so prompt compaction never loses the goal.
         if (bot != null && bot.isOnline()) {
+            org.bukkit.World world = bot.getWorld();
+            long worldTime = world.getTime();
             context.append("ЗДОРОВЬЕ ").append(String.format(Locale.ROOT, "%.0f", bot.getHealth()))
                     .append("/").append(String.format(Locale.ROOT, "%.0f", bot.getMaxHealth()))
                     .append("; ГОЛОД ").append(bot.getFoodLevel()).append("/20; ОПЫТ ")
-                    .append(bot.getLevel()).append(". ИНВЕНТАРЬ: ");
+                    .append(bot.getLevel()).append(". ");
+            context.append("ОКРУЖЕНИЕ: измерение=").append(world.getEnvironment().name())
+                    .append("; время мира=").append(worldTime)
+                    .append("; ночь=").append(worldTime >= 13000L && worldTime < 23000L)
+                    .append("; дождь=").append(world.hasStorm())
+                    .append("; гроза=").append(world.isThundering())
+                    .append("; в воде=").append(bot.isInWater())
+                    .append("; освещение=").append(bot.getLocation().getBlock().getLightLevel())
+                    .append(". ");
+            int edible = 0, logs = 0, planks = 0, iron = 0, torches = 0, emptySlots = 0;
+            for (ItemStack stack : bot.getInventory().getStorageContents()) {
+                if (stack == null || stack.getType().isAir()) {
+                    emptySlots++;
+                    continue;
+                }
+                String material = stack.getType().name();
+                if (stack.getType().isEdible()) edible += stack.getAmount();
+                if (material.endsWith("_LOG") || material.endsWith("_WOOD")
+                        || material.endsWith("_STEM") || material.endsWith("_HYPHAE")) logs += stack.getAmount();
+                if (material.endsWith("_PLANKS")) planks += stack.getAmount();
+                if (material.equals("IRON_INGOT") || material.equals("RAW_IRON")) iron += stack.getAmount();
+                if (material.equals("TORCH") || material.equals("SOUL_TORCH")) torches += stack.getAmount();
+            }
+            context.append("ЗАПАСЫ: еда=").append(edible)
+                    .append("; древесина=").append(logs)
+                    .append("; доски=").append(planks)
+                    .append("; железо/руда=").append(iron)
+                    .append("; факелы=").append(torches)
+                    .append("; свободных слотов=").append(emptySlots).append("/36. ИНВЕНТАРЬ: ");
             boolean first = true;
             int shown = 0;
             for (ItemStack stack : bot.getInventory().getStorageContents()) {
@@ -1706,7 +1736,7 @@ final class AgentBrain {
                 if (!first) context.append(", ");
                 first = false;
                 context.append(BlockPerception.russianName(stack.getType())).append(" x").append(stack.getAmount());
-                if (++shown >= 12) break;
+                if (++shown >= 14) break;
             }
             if (first) context.append("пуст");
             context.append(".\n");
