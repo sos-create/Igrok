@@ -468,6 +468,12 @@ final class HouseBuilder {
      * This is intentionally a short, bounded check; it never scans distant chunks.
      */
     String nextProjectType(Player bot) {
+        if (bot != null && bot.isOnline()) {
+            actor = bot;
+            if (flowerMaterial == null || count(bot, flowerMaterial) < 4) {
+                flowerMaterial = firstAvailableFlower();
+            }
+        }
         int skill = plugin.skills().level("building");
         boolean workshopReady = skill >= 4 && !completedProjects.contains("workshop")
                 && (completedProjects.contains("watchtower") || plugin.skills().level("crafting") >= 2);
