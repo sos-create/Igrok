@@ -44,6 +44,9 @@ final class AgentMemory {
     private static final int MAX_PHRASE_WORDS = 48;
     private static final int MAX_MATRIX_CELLS = 32768;
     private static final int MAX_MINED_TYPES = 128;
+    private static final int COMPACT_WORDS_TARGET = MAX_WORDS * 3 / 4;
+    private static final int COMPACT_PHRASES_TARGET = MAX_PHRASES * 3 / 4;
+    private static final int COMPACT_MATRIX_TARGET = MAX_MATRIX_CELLS * 3 / 4;
     private static final int TOPIC_COUNT = 6;
     private static final String[] TOPICS = {
             "общение", "строительство", "добыча", "бой", "исследование", "прочее"
@@ -461,7 +464,226 @@ final class AgentMemory {
         }
     }
 
+
+    /**
+     * Rebuilds the compact vocabulary without losing current player histories.
+     * Every phrase referenced by a player's last 24 messages is retained.
+     * Remaining phrase slots go to frequently used transition endpoints.
+     * Rare words inside retained phrases become the shared unknown token when
+     * the vocabulary itself is saturated; player/topic/action statistics are
+     * stored separately and are never discarded by this operation.
+     */
+    private void compactDictionaries() {
+        int oldWordCount = idToWord.size() - 1;
+        int oldPhraseCount = idToPhrase.size() - 1;
+        if (oldPhraseCount <= 1 && oldWordCount <= 1 && phraseMatrix.isEmpty()) return;
+
+        String[] oldWords = idToWord.toArray(String[]::new);
+        int[][] oldPhrases = idToPhrase.toArray(int[][]::new);
+        long[] importance = new long[oldPhraseCount + 1];
+        boolean[] required = new boolean[oldPhraseCount + 1];
+        required[1] = true;
+
+        for (PlayerRecord record : players.values()) {
+            if (record.lastPhraseId > 0 && record.lastPhraseId <= oldPhraseCount) {
+                required[record.lastPhraseId] = true;
+                importance[record.lastPhraseId] += 1_000_000L;
+            }
+            for (Entry entry : record.history) {
+                if (entry.phraseId > 0 && entry.phraseId <= oldPhraseCount) {
+                    required[entry.phraseId] = true;
+                    importance[entry.phraseId] += 1_000_000L;
+                }
+            }
+        }
+        for (Map.Entry<Long, Integer> entry : phraseMatrix.entrySet()) {
+            int first = firstCoordinate(entry.getKey());
+            int second = secondCoordinate(entry.getKey());
+            long weight = Math.max(1, entry.getValue());
+            if (first > 0 && first <= oldPhraseCount) importance[first] += weight;
+            if (second > 0 && second <= oldPhraseCount) importance[second] += weight;
+        }
+
+        List<Integer> selectedPhrases = new ArrayList<>();
+        selectedPhrases.add(1); // Keep the permanent <UNK> phrase at ID 1.
+        boolean[] selected = new boolean[oldPhraseCount + 1];
+        selected[1] = true;
+        for (int id = 2; id <= oldPhraseCount; id++) {
+            if (required[id] && selectedPhrases.size() < COMPACT_PHRASES_TARGET) {
+                selectedPhrases.add(id);
+                selected[id] = true;
+            }
+        }
+        List<Integer> candidates = new ArrayList<>();
+        for (int id = 2; id <= oldPhraseCount; id++) {
+            if (!selected[id] && importance[id] > 0) candidates.add(id);
+        }
+        candidates.sort((left, right) -> Long.compare(importance[right], importance[left]));
+        for (int id : candidates) {
+            if (selectedPhrases.size() >= COMPACT_PHRASES_TARGET) break;
+            selectedPhrases.add(id);
+            selected[id] = true;
+        }
+
+        // Rank individual words by their contribution to retained phrases.
+        long[] wordImportance = new long[oldWordCount + 1];
+        for (int phraseId : selectedPhrases) {
+            if (phraseId <= 0 || phraseId >= oldPhrases.length) continue;
+            long weight = Math.max(1L, importance[phraseId]);
+            for (int wordId : oldPhrases[phraseId]) {
+                if (wordId > 0 && wordId <= oldWordCount) {
+                    wordImportance[wordId] = Math.min(Long.MAX_VALUE / 2, wordImportance[wordId] + weight);
+                }
+            }
+        }
+        List<Integer> selectedWords = new ArrayList<>();
+        for (int id = 2; id <= oldWordCount; id++) {
+            if (wordImportance[id] > 0) selectedWords.add(id);
+        }
+        selectedWords.sort((left, right) -> Long.compare(wordImportance[right], wordImportance[left]));
+        if (selectedWords.size() > COMPACT_WORDS_TARGET - 1) {
+            selectedWords = new ArrayList<>(selectedWords.subList(0, COMPACT_WORDS_TARGET - 1));
+        }
+
+        int[] wordRemap = new int[oldWordCount + 1];
+        List<String> newWords = new ArrayList<>();
+        Map<String, Integer> newWordToId = new HashMap<>();
+        newWords.add("");
+        newWords.add("<UNK>");
+        newWordToId.put("<unk>", 1);
+        for (int oldId : selectedWords) {
+            if (oldId >= oldWords.length) continue;
+            String word = oldWords[oldId];
+            if (word == null || word.isBlank() || newWordToId.containsKey(word)) continue;
+            int newId = newWords.size();
+            newWords.add(word);
+            newWordToId.put(word, newId);
+            wordRemap[oldId] = newId;
+        }
+
+        int[] phraseRemap = new int[oldPhraseCount + 1];
+        List<int[]> newPhrases = new ArrayList<>();
+        Map<String, Integer> newPhraseToId = new HashMap<>();
+        newPhrases.add(new int[0]);
+        int[] unknown = new int[]{1};
+        newPhrases.add(unknown);
+        newPhraseToId.put(phraseKey(unknown), 1);
+        phraseRemap[1] = 1;
+
+        for (int oldId : selectedPhrases) {
+            if (oldId <= 1 || oldId >= oldPhrases.length) continue;
+            int[] oldTokens = oldPhrases[oldId];
+            int[] tokens = new int[oldTokens.length];
+            for (int i = 0; i < oldTokens.length; i++) {
+                int oldWord = oldTokens[i];
+                tokens[i] = oldWord > 0 && oldWord < wordRemap.length && wordRemap[oldWord] > 0
+                        ? wordRemap[oldWord] : 1;
+            }
+            String key = phraseKey(tokens);
+            Integer existing = newPhraseToId.get(key);
+            if (existing != null) {
+                phraseRemap[oldId] = existing;
+            } else if (newPhrases.size() - 1 < COMPACT_PHRASES_TARGET) {
+                int newId = newPhrases.size();
+                newPhrases.add(tokens);
+                newPhraseToId.put(key, newId);
+                phraseRemap[oldId] = newId;
+            }
+        }
+
+        // Repoint retained player history before replacing the phrase table.
+        for (PlayerRecord record : players.values()) {
+            record.lastPhraseId = remapPhraseId(record.lastPhraseId, phraseRemap);
+            ArrayDeque<Entry> remappedHistory = new ArrayDeque<>();
+            for (Entry entry : record.history) {
+                remappedHistory.addLast(new Entry(entry.fromBot, entry.timeMinutes,
+                        remapPhraseId(entry.phraseId, phraseRemap)));
+            }
+            record.history.clear();
+            record.history.addAll(remappedHistory);
+        }
+
+        Map<Long, Integer> rebuiltMatrix = new LinkedHashMap<>();
+        for (Map.Entry<Long, Integer> entry : phraseMatrix.entrySet()) {
+            int oldFirst = firstCoordinate(entry.getKey());
+            int oldSecond = secondCoordinate(entry.getKey());
+            int first = oldFirst > 0 && oldFirst < phraseRemap.length ? phraseRemap[oldFirst] : 0;
+            int second = oldSecond > 0 && oldSecond < phraseRemap.length ? phraseRemap[oldSecond] : 0;
+            if (first <= 0 || second <= 0) continue;
+            long key = pairKey(first, second);
+            rebuiltMatrix.merge(key, Math.max(0, entry.getValue()),
+                    (left, right) -> (int) Math.min(1_000_000L, (long) left + right));
+        }
+        if (rebuiltMatrix.size() > COMPACT_MATRIX_TARGET) {
+            List<Map.Entry<Long, Integer>> ranked = new ArrayList<>(rebuiltMatrix.entrySet());
+            ranked.sort((left, right) -> Integer.compare(right.getValue(), left.getValue()));
+            rebuiltMatrix.clear();
+            for (int i = 0; i < COMPACT_MATRIX_TARGET; i++) {
+                Map.Entry<Long, Integer> entry = ranked.get(i);
+                rebuiltMatrix.put(entry.getKey(), entry.getValue());
+            }
+        }
+
+        wordToId.clear();
+        wordToId.putAll(newWordToId);
+        idToWord.clear();
+        idToWord.addAll(newWords);
+        phraseToId.clear();
+        phraseToId.putAll(newPhraseToId);
+        idToPhrase.clear();
+        idToPhrase.addAll(newPhrases);
+        phraseMatrix.clear();
+        phraseMatrix.putAll(rebuiltMatrix);
+        dirty = true;
+
+        Bukkit.getLogger().info("[Igrok] Уплотнена долговременная память: слов "
+                + oldWordCount + "→" + (idToWord.size() - 1) + ", фраз "
+                + oldPhraseCount + "→" + (idToPhrase.size() - 1) + ", связей "
+                + "сохранено " + phraseMatrix.size() + ". Недавние диалоги и профили сохранены.");
+    }
+
+    private static int remapPhraseId(int oldId, int[] remap) {
+        return oldId > 0 && oldId < remap.length && remap[oldId] > 0 ? remap[oldId] : 1;
+    }
+
+    static boolean compactionSelfTest() {
+        java.nio.file.Path temporary = null;
+        try {
+            temporary = Files.createTempDirectory("igrok-memory-self-test-");
+            AgentMemory test = new AgentMemory(temporary.toFile());
+            test.loaded = true;
+            UUID player = UUID.fromString("00000000-0000-0000-0000-000000000042");
+            test.recordConversation(player, "важная договоренность должна остаться в памяти", false);
+            for (int i = 0; i < 20_000; i++) {
+                test.internPhrase("архивная фраза номер " + i);
+            }
+            test.recordConversation(player, "я помню важную договоренность и продолжаю учиться", false);
+            int newest = test.internPhrase("совершенно новая фраза после очистки");
+            String recent = test.conversationSummary(player, 2);
+            return newest > 1
+                    && recent.contains("договоренность")
+                    && test.idToPhrase.size() - 1 < MAX_PHRASES
+                    && test.idToWord.size() - 1 < MAX_WORDS
+                    && test.phraseMatrix.size() <= MAX_MATRIX_CELLS;
+        } catch (Throwable error) {
+            Bukkit.getLogger().warning("[Igrok] Проверка уплотнения памяти не пройдена: " + error.getMessage());
+            return false;
+        } finally {
+            if (temporary != null) {
+                try { Files.deleteIfExists(temporary); } catch (IOException ignored) { }
+            }
+        }
+    }
+
     private int internPhrase(String text) {
+        // Compact before the hard limits are reached. Recent conversations and
+        // frequently used transitions survive; abandoned one-off phrases are
+        // released so the vocabulary can keep learning during long uptime.
+        if (idToWord.size() - 1 >= MAX_WORDS - 1024
+                || idToPhrase.size() - 1 >= MAX_PHRASES - 1024
+                || phraseMatrix.size() >= MAX_MATRIX_CELLS - 4096) {
+            compactDictionaries();
+        }
         String[] words = tokenize(text);
         if (words.length == 0) return 1;
         int length = Math.min(words.length, MAX_PHRASE_WORDS);
