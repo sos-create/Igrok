@@ -17,10 +17,10 @@ The model is downloaded once to `plugins/Igrok/models/`. The plugin JAR includes
 
 - One dedicated daemon inference worker.
 - Bounded queue: 8 requests; rejected excess requests fall back to deterministic chat.
-- CPU threads: 2 by default, configurable from 1 to 4.
+- CPU threads: 1 by default, configurable from 1 to 2.
 - Context: 2048 tokens by default, configurable from 1024 to 4096.
 - Strategic planning interval: 2400 ticks (120 seconds after the previous inference completes) by default, with event-driven chat requests.
-- Generation cap: 100 tokens for strategic proposals, 180 for chat.
+- Generation cap: 100 tokens for strategic proposals, 120 for chat.
 - GPU offload disabled by default for predictable CPU compatibility.
 - Downloaded model is validated by size and SHA-256 before native load.
 - Startup runs a real generation self-test before reporting the model ready.
