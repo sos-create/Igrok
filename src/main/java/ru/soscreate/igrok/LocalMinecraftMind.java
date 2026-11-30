@@ -230,14 +230,61 @@ final class LocalMinecraftMind implements AutoCloseable {
 
     private String complete(String prompt) {
         if (model == null || closed.get()) return "";
-        return model.complete(new InferenceParameters(prompt)
-                // -2 removes the arbitrary per-reply token cut-off. Qwen ends at its
-                // normal end-of-turn marker or when the configured model context is full.
-                .setNPredict(-2)
+        int contextSize = Math.max(1024, plugin.getConfig().getInt("ai.context-size", 3072));
+        // Reserve room for a useful answer. The reserved size is not a reply cap:
+        // generation is allowed to consume every remaining token in the model context.
+        String fittedPrompt = fitPromptToContext(prompt, Math.min(512, contextSize / 4));
+        int promptTokens = model.encode(fittedPrompt).length;
+        int outputTokenBudget = contextSize - promptTokens - 8;
+        if (outputTokenBudget < 32) {
+            plugin.getLogger().warning("[IgrokAI] Промпт слишком велик для контекста: "
+                    + promptTokens + "/" + contextSize + " токенов; запрос пропущен.");
+            return "";
+        }
+        plugin.getLogger().fine("[IgrokAI] Контекст запроса: вход=" + promptTokens
+                + ", доступно для ответа=" + outputTokenBudget + ", окно=" + contextSize);
+        return model.complete(new InferenceParameters(fittedPrompt)
+                // Dynamic budget = all remaining context, not an arbitrary 100/120-token cap.
+                .setNPredict(outputTokenBudget)
                 .setStopStrings("<|im_end|>", "<|endoftext|>")
                 .setTemperature(0.38f)
                 .setTopP(0.86f)
                 .setRepeatPenalty(1.08f));
+    }
+
+    private String fitPromptToContext(String prompt, int reservedOutputTokens) {
+        int contextSize = Math.max(1024, plugin.getConfig().getInt("ai.context-size", 3072));
+        int maximumPromptTokens = Math.max(256, contextSize - reservedOutputTokens);
+        int originalTokens = model.encode(prompt).length;
+        if (originalTokens <= maximumPromptTokens) return prompt;
+
+        // Only compact the observed world snapshot. System rules, the current goal,
+        // user message and assistant prefix stay intact.
+        String marker = prompt.contains("Текущее состояние:\\n")
+                ? "Текущее состояние:\\n" : "Состояние Minecraft:\\n";
+        int contextStart = prompt.indexOf(marker);
+        if (contextStart < 0) return prompt;
+        contextStart += marker.length();
+        int contextEnd = prompt.indexOf("\\n<|im_end|>", contextStart);
+        if (contextEnd < contextStart) return prompt;
+
+        String prefix = prompt.substring(0, contextStart);
+        String snapshot = prompt.substring(contextStart, contextEnd);
+        String suffix = prompt.substring(contextEnd);
+        int low = 0;
+        int high = snapshot.length();
+        while (low < high) {
+            int middle = low + (high - low + 1) / 2;
+            String candidate = prefix + snapshot.substring(0, middle) + suffix;
+            if (model.encode(candidate).length <= maximumPromptTokens) low = middle;
+            else high = middle - 1;
+        }
+        String fitted = prefix + snapshot.substring(0, low) + suffix;
+        int fittedTokens = model.encode(fitted).length;
+        if (fittedTokens > maximumPromptTokens) return prompt;
+        plugin.getLogger().info("[IgrokAI] Контекст запроса уплотнён: "
+                + originalTokens + "→" + fittedTokens + " токенов; состояние и цель сохранены.");
+        return fitted;
     }
 
     private Path resolveModelPath() throws Exception {
