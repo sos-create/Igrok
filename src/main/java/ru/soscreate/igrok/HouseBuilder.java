@@ -404,6 +404,40 @@ final class HouseBuilder {
         return completedProjects.contains(type);
     }
 
+    String currentProjectType() {
+        return projectType;
+    }
+
+    String projectDisplayName(String type) {
+        return switch (type == null ? "" : type) {
+            case "shelter" -> "убежище";
+            case "watchtower" -> "смотровая башня";
+            case "workshop" -> "мастерская";
+            case "storage_hut" -> "сарай-хранилище";
+            case "animal_pen" -> "загон для животных";
+            case "smeltery" -> "плавильная станция";
+            case "flower_garden" -> "цветник";
+            case "piston_lab" -> "поршневая мастерская";
+            default -> isDecorationProject(type) ? "декоративный проект" : "новая постройка";
+        };
+    }
+
+    String currentProjectSummary(Player bot) {
+        if (bot == null || !bot.isOnline()) return "Инвентарь пока недоступен.";
+        Map<Material, Integer> missing = missingMaterials(bot);
+        if (missing.isEmpty()) return projectDisplayName(projectType) + ": материалы собраны.";
+        StringBuilder result = new StringBuilder(projectDisplayName(projectType))
+                .append(": не хватает ");
+        boolean first = true;
+        for (Map.Entry<Material, Integer> entry : missing.entrySet()) {
+            if (!first) result.append(", ");
+            first = false;
+            result.append(entry.getValue()).append(" × ")
+                    .append(BlockPerception.russianName(entry.getKey()));
+        }
+        return result.toString();
+    }
+
     /** Exact number of a material still needed by the currently prepared project. */
     int requiredCount(Material material) {
         if (material == null) return 0;
@@ -1062,6 +1096,31 @@ final class HouseBuilder {
                         if (!coordinates.contains(support)) return false;
                     }
                 }
+            }
+        }
+        return true;
+    }
+
+    static boolean settlementBlueprintSelfTest() {
+        HouseBuilder test = new HouseBuilder(null);
+        test.wallMaterial = Material.OAK_PLANKS;
+        test.glassMaterial = Material.GLASS_PANE;
+        test.doorMaterial = Material.OAK_DOOR;
+        test.fenceMaterial = Material.OAK_FENCE;
+        test.gateMaterial = Material.OAK_FENCE_GATE;
+        test.flowerMaterial = Material.POPPY;
+        for (String type : List.of("shelter", "watchtower", "workshop", "storage_hut",
+                "animal_pen", "smeltery", "flower_garden", "piston_lab",
+                "decor_1", "decor_2", "decor_3", "decor_4")) {
+            test.plan.clear();
+            test.createProjectPlan(type);
+            if (test.plan.isEmpty() || test.plan.size() > 120) return false;
+            Set<String> coordinates = new HashSet<>();
+            for (BlockStep step : test.plan) {
+                String key = step.x() + ":" + step.y() + ":" + step.z();
+                if (!coordinates.add(key) || step.material() == null
+                        || test.isForbiddenMaterial(step.material())) return false;
+                if (step.consumeItem() && !step.material().isItem()) return false;
             }
         }
         return true;
