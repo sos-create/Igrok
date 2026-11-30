@@ -165,6 +165,7 @@ jobs:
           grep -Fq "[IgrokAI] LEARNING_REPLAY_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] BEHAVIOR_512_SELF_TEST_OK variants=512 policy=8x8x8" server.log
           grep -Fq "[IgrokAI] ROUTE_RISK_ASTAR_SELF_TEST_OK" server.log
+          grep -Fq "[IgrokAI] JUMP_STEP_ARC_SELF_TEST_OK samples=5 clearance=1.0" server.log
           grep -Fq "[IgrokAI] SPAWN_SURFACE_POLICY_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] MINECRAFT_POLICY_SELF_TEST_OK inputs=72 hidden=128x64 heads=26+8+5" server.log
           grep -Fq "[IgrokAI] DECORATION_BLUEPRINT_SELF_TEST_OK variants=4 maxProjects=16" server.log
