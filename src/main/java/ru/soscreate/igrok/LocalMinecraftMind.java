@@ -151,7 +151,7 @@ final class LocalMinecraftMind implements AutoCloseable {
                 <|im_end|>
                 <|im_start|>user
                 Текущее состояние:
-                """ + safe(context, 6500) + """
+                """ + safe(context, 3500) + """
                 <|im_end|>
                 <|im_start|>assistant
                 """;
