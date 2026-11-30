@@ -84,7 +84,17 @@ final class LocalMinecraftMind implements AutoCloseable {
                             .setGpuLayers(0)
                             .skipWarmup();
                     model = new LlamaModel(parameters);
+                    String runtimeProbe = model.complete(new InferenceParameters(
+                            "<|im_start|>system\\nОтветь строго AI_RUNTIME_OK.<|im_end|>\\n"
+                                    + "<|im_start|>user\\nПроверка локального вывода.<|im_end|>\\n"
+                                    + "<|im_start|>assistant\\n")
+                            .setNPredict(12).setTemperature(0.0f));
+                    if (runtimeProbe == null || runtimeProbe.isBlank()) {
+                        throw new IllegalStateException("llama.cpp returned an empty runtime self-test");
+                    }
                     ready = true;
+                    plugin.getLogger().info("[IgrokAI] AI_RUNTIME_SELF_TEST_OK output="
+                            + safe(runtimeProbe.replaceAll("[\\\\p{Cntrl}]", " "), 48));
                     plugin.getLogger().info("[IgrokAI] Qwen2.5-1.5B-Instruct Q3_K_M загружена; "
                             + "локальный вывод включён, CPU threads=" + threads
                             + ", context=" + context + ".");
