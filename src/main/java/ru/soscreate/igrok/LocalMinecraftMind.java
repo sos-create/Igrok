@@ -223,9 +223,9 @@ final class LocalMinecraftMind implements AutoCloseable {
     private String complete(String prompt) {
         if (model == null || closed.get()) return "";
         return model.complete(new InferenceParameters(prompt)
-                // -1 removes the arbitrary per-reply token cut-off. Qwen ends at its
+                // -2 removes the arbitrary per-reply token cut-off. Qwen ends at its
                 // normal end-of-turn marker or when the configured model context is full.
-                .setNPredict(-1)
+                .setNPredict(-2)
                 .setStopStrings("<|im_end|>", "<|endoftext|>")
                 .setTemperature(0.38f)
                 .setTopP(0.86f)
