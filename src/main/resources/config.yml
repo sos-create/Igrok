@@ -98,5 +98,13 @@ chunks:
   scout-cache: 24
   max-async-loads: 2
 
-# Model-free operation: no external language model or native runtime is downloaded.
-# Strategic choices are made by bounded Java planners using real Paper world state.
+# Local neural model. The GGUF file is downloaded once into plugins/Igrok/models/.
+# Native CPU inference libraries are bundled in the plugin JAR for Windows/Linux x64.
+ai:
+  enabled: true
+  download-model: true
+  model-file: models/qwen2.5-1.5b-instruct-q3_k_m.gguf
+  cpu-threads: 2
+  context-size: 3072
+  # Inference is event-driven; no neural generation is performed every tick.
+  strategic-planning-interval-ticks: 200
