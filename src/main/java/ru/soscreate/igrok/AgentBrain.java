@@ -1666,6 +1666,17 @@ final class AgentBrain {
         appendMindContext(context, "ЧТО Я ВИЖУ В МИРЕ: ", worldObservation(), 500);
         appendMindContext(context, "ПРАВИЛА ВЫЖИВАНИЯ И ПРОГРЕССИИ: ",
                 MinecraftKnowledgeBase.contextFor("выживание ресурсы инструменты добыча еда опасности"), 700);
+        HouseBuilder builder = plugin.houseBuilder();
+        if (builder != null) {
+            String nextProject = builder.nextProjectType();
+            appendMindContext(context, "ПЛАНЫ СТРОИТЕЛЬСТВА И ДЕКОРА: ",
+                    "убежище завершено=" + builder.hasCompleted()
+                            + "; следующий проект=" + (nextProject.isBlank() ? "пока не открыт" : nextProject)
+                            + "; строительство активно=" + builder.isBuilding()
+                            + "; уровень строительства=" + plugin.skills().level("building")
+                            + "; уровень декора=" + plugin.skills().level("decoration"),
+                    260);
+        }
         appendMindContext(context, "ЧЕРТЁЖ И НЕДОСТАЮЩИЕ МАТЕРИАЛЫ: ", craftingPlanSummary(), 240);
         appendMindContext(context, "РЕЦЕПТЫ, ПОДТВЕРЖДЁННЫЕ СЕРВЕРОМ: ",
                 survival.recipeKnowledgeContext("полезные рецепты для текущего выживания", 400), 400);
