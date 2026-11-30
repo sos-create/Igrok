@@ -1,35 +1,51 @@
-# Igrok cognitive pack — draft manifest
+# Igrok local neural model pack
 
-## Selected base model
+## Active model
 
 - Model: Qwen2.5-1.5B-Instruct
-- Format: GGUF, Q4_K_M
-- Target file size: approximately 0.986 GB (varies by quantizer/repository)
-- Preferred source: https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF
-- Runtime target: llama.cpp, CPU-first, one inference worker, bounded context and token budget.
-- Model license: Apache-2.0 for the original Qwen2.5-1.5B-Instruct model; verify the exact GGUF mirror's provenance before distributing its binary.
+- Quantization: GGUF Q3_K_M
+- File: `qwen2.5-1.5b-instruct-q3_k_m.gguf`
+- Published size: approximately 924 MB
+- Source: https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF
+- SHA-256: `58cb5c05ecef48e82961f1a2be6544145ea26136f69dddda4bbbd092f0e4b993`
+- License: Apache-2.0 (upstream model)
+- Runtime: `de.kherud:llama:4.2.0`, based on llama.cpp, CPU inference.
 
-## Why this model
+The model is downloaded once to `plugins/Igrok/models/`. The plugin JAR includes the Java/JNI CPU runtime for upstream-supported platforms, but does not contain the 924 MB model weights.
 
-It is a small instruction-following model with multilingual support including Russian, and GGUF quantization is suitable for llama.cpp. It is intended for dialogue, intent clarification, summarizing experience and proposing plans. It is NOT the authority for block breaking, crafting, movement, inventory mutation, combat safety or permissions.
+## Inference limits
 
-## Runtime policy
+- One dedicated daemon inference worker.
+- Bounded queue: 8 requests; rejected excess requests fall back to deterministic chat.
+- CPU threads: 2 by default, configurable from 1 to 4.
+- Context: 3072 tokens by default, configurable from 1024 to 4096.
+- Strategic planning interval: 200 ticks by default, with event-driven chat requests.
+- Generation cap: 100 tokens for strategic proposals, 180 for chat.
+- GPU offload disabled by default for predictable CPU compatibility.
+- Downloaded model is validated by size and SHA-256 before native load.
+- Startup runs a real generation self-test before reporting the model ready.
 
-1. The Java/Paper controllers remain authoritative and execute only validated actions.
-2. The model receives a compact observation snapshot; it never reads Bukkit objects off the main thread.
-3. Inference is event-driven (chat, task failure, major state change), never every tick.
-4. One request at a time; queue is bounded; duplicate requests are coalesced.
-5. Suggested generation defaults: context 2048 tokens, max output 128 tokens, temperature 0.35, top-p 0.85, CPU threads capped to 2 by default. Server owner can tune these.
-6. If the model is missing, fails to start, times out, or returns invalid output, deterministic Java planners continue unchanged.
-7. No model output can bypass region protection, inventory checks, recipe registry, movement validation, TNT restrictions or survival priorities.
+## What the model knows and sees
 
-## Knowledge/data layout
+The pretrained instruct model supplies general language and reasoning. Each request is grounded with relevant live server context:
+- Curated Minecraft progression and survival knowledge.
+- Actual Paper recipe registry and datapack recipes.
+- Block interaction affordances and hazards.
+- Visible terrain and nearby entities from server-side perception.
+- Current health, hunger, experience, inventory and equipment.
+- Current goal, task progress, skills and construction materials.
+- Personality, player relationship/conversation summaries and learned lessons.
+- Failed route and death-related cautions.
 
-- The Paper recipe registry is the authoritative source for recipes and datapack additions.
-- Block and item facts come from the live Material registry plus curated Minecraft 1.21.4 knowledge.
-- `dialogue-seed-ru.jsonl` contains 1,000 Russian dialogue examples for retrieval/evaluation and future fine-tuning.
-- Training is not claimed complete: this repository contains a curated seed corpus, not a trained checkpoint. Fine-tuning requires a reproducible training job and evaluation set.
+The dialogue seed corpus contains 1,000 Russian examples (100 intents × 10 phrasings). It is retrieved as prompt-time examples; it is not a fine-tuned checkpoint. No claim of model-weight training is made.
 
-## Integration status
+## Decision safety
 
-This manifest describes the intended model package. The GGUF binary and native llama.cpp runtime are not embedded in this source-only commit. The runtime bridge, model downloader/checksum verification, training pipeline and in-game evaluation must be implemented and CI-tested before describing the neural model as active.
+The model returns a bounded goal proposal. Java/Paper remains authoritative for actual movement, mining, crafting, combat, inventory, permissions, world edits and safety. Flee/defense, water rescue, survival and explicit player pause cannot be overridden by the model. Model inference never runs on the Bukkit main thread and never runs every tick.
+
+## Limitations to validate in CI and on a real server
+
+- The model is small (1.5B parameters, 3-bit quantization); reasoning quality is limited compared with larger models.
+- Native CPU inference performance depends on server CPU and memory bandwidth.
+- A 924 MB file size is not the same as peak RAM use; model weights, context/KV cache, native buffers and JVM memory add together.
+- The plugin does not fine-tune model weights. Fine-tuning would require a separate reproducible training pipeline and evaluation dataset.
