@@ -1,51 +1,49 @@
-# Igrok local neural model pack
+# Igrok 1.3.0 — локальная модель и параметры
 
-## Active model
+## Активная модель
 
-- Model: Qwen2.5-1.5B-Instruct
-- Quantization: GGUF Q3_K_M
-- File: `qwen2.5-1.5b-instruct-q3_k_m.gguf`
-- Published size: approximately 924 MB
-- Source: https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF
+- Модель: Qwen2.5-1.5B-Instruct
+- Квантование: GGUF Q3_K_M
+- Файл: `qwen2.5-1.5b-instruct-q3_k_m.gguf`
+- Размер: около 924 МБ
+- Источник: https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF
+- Прямая загрузка: https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q3_k_m.gguf
 - SHA-256: `58cb5c05ecef48e82961f1a2be6544145ea26136f69dddda4bbbd092f0e4b993`
-- License: Apache-2.0 (upstream model)
-- Runtime: `de.kherud:llama:4.2.0`, based on llama.cpp, CPU inference.
+- Лицензия upstream-модели: Apache-2.0
+- Runtime: `de.kherud:llama:4.2.0`, llama.cpp JNI.
 
-The model is downloaded once to `plugins/Igrok/models/`. The plugin JAR includes the Java/JNI CPU runtime for upstream-supported platforms, but does not contain the 924 MB model weights.
+Runtime и нативные библиотеки включены в JAR. Веса GGUF не находятся внутри JAR: при первом включении они скачиваются в `plugins/Igrok/models/`, проверяются по размеру и SHA-256 и затем переиспользуются. Это позволяет держать JAR меньше 50 МБ и не скачивать веса заново после каждого запуска. Внешний Ollama/LM Studio не нужен.
 
-## Inference limits
+## Профиль производительности
 
-- One dedicated daemon inference worker.
-- Bounded queue: 8 requests; rejected excess requests fall back to deterministic chat.
-- CPU threads: 1 by default, configurable from 1 to 2.
-- Context: 2048 tokens by default, configurable from 1024 to 4096.
-- Strategic planning interval: 2400 ticks (120 seconds after the previous inference completes) by default, with event-driven chat requests.
-- Generation cap: 100 tokens for strategic proposals, 120 for chat.
-- GPU offload disabled by default for predictable CPU compatibility.
-- Downloaded model is validated by size and SHA-256 before native load.
-- Startup runs a real generation self-test before reporting the model ready.
+- По умолчанию 1 CPU-поток (допускается 1–2).
+- Контекст по умолчанию 2048 токенов; код ограничивает допустимый диапазон 1024–3072.
+- Batch и micro-batch: 32.
+- Один daemon-поток инференса и очередь максимум из 8 задач.
+- Стратегическое решение — примерно раз в 2400 тиков (120 секунд), после завершения предыдущего запроса.
+- Разговоры запускаются по событию, а не каждый тик.
+- Стратегическая температура: 0.18; температура диалога: 0.52.
+- Нет произвольного фиксированного лимита длины ответа: генерация использует остаток конечного окна контекста и завершается на токене конца сообщения.
+- GPU offload отключён, используется CPU runtime.
+- Ошибки загрузки/инициализации вызывают повторную попытку с нарастающей задержкой 1/5/15/60 минут; детерминированные игровые контроллеры продолжают работать.
 
-## What the model knows and sees
+Размер файла модели не равен пиковому потреблению RAM. На итог влияют веса, KV-cache контекста, нативные буферы и память JVM. Для слабого CPU или маленького объёма RAM оставляй значения по умолчанию и тестируй нагрузку на своём сервере.
 
-The pretrained instruct model supplies general language and reasoning. Each request is grounded with relevant live server context:
-- Curated Minecraft progression and survival knowledge.
-- Actual Paper recipe registry and datapack recipes.
-- Block interaction affordances and hazards.
-- Visible terrain and nearby entities from server-side perception.
-- Current health, hunger, experience, inventory and equipment.
-- Current goal, task progress, skills and construction materials.
-- Personality, player relationship/conversation summaries and learned lessons.
-- Failed route and death-related cautions.
+## Как модель используется
 
-The dialogue seed corpus contains 1,000 Russian examples (100 intents × 10 phrasings). It is retrieved as prompt-time examples; it is not a fine-tuned checkpoint. No claim of model-weight training is made.
+Модель получает ограниченное текстовое состояние: здоровье, голод, предметы инвентаря, известные рецепты, наблюдаемый мир, текущую задачу, прогресс, навыки, следующий строительный проект и уроки после ошибок.
 
-## Decision safety
+1. Русский диалог с игроками.
+2. Предложение следующей стратегической цели: IDLE, EXPLORE, MINE, HUNT или SLEEP.
+3. Выбор направления добычи WOOD/STONE/COAL/IRON/FOOD/NONE.
+4. Стратегический prompt поощряет разумное чередование выживания, исследования и долгосрочного развития жилья/декора, а не бесконечное накопление одного ресурса.
 
-The model returns a bounded goal proposal. Java/Paper remains authoritative for actual movement, mining, crafting, combat, inventory, permissions, world edits and safety. Flee/defense, water rescue, survival and explicit player pause cannot be overridden by the model. Model inference never runs on the Bukkit main thread and never runs every tick.
+Примеры из `ai-data/dialogue-seed-ru.jsonl` кэшируются один раз, а для конкретного сообщения выбираются три наиболее подходящих. Это retrieval-подсказки, а не обучение весов модели.
 
-## Limitations to validate in CI and on a real server
+## Безопасность исполнения
 
-- The model is small (1.5B parameters, 3-bit quantization); reasoning quality is limited compared with larger models.
-- Native CPU inference performance depends on server CPU and memory bandwidth.
-- A 924 MB file size is not the same as peak RAM use; model weights, context/KV cache, native buffers and JVM memory add together.
-- The plugin does not fine-tune model weights. Fine-tuning would require a separate reproducible training pipeline and evaluation dataset.
+Модель только предлагает. Java-контроллеры проверяют ресурсы, достижимость, видимость блока, события Bukkit, режим Survival, разрешения, опасности и правила выживания. Нейросеть не имеет прямого доступа к Bukkit API и не может обходить проверку строительства. Приоритет у еды, здоровья, боя, отступления и восстановления после смерти.
+
+## Ограничения
+
+Qwen 1.5B Q3 — компактная модель; она экономнее крупной, но её рассуждения и качество диалога ограничены. Плагин не выполняет fine-tuning весов по журналу разговоров. Память событий и навыков компактна и ограничена, но это не обещание гарантированной годовой работы без обслуживания: стабильность также зависит от Paper, JVM, накопителя, ОС, сети и других плагинов.
