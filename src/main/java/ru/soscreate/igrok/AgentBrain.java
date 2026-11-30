@@ -1638,12 +1638,14 @@ final class AgentBrain {
                 || aiSuggestedGoal == GoalPlanner.Goal.FOLLOW) return chosen;
         if (threatDistance < 7.0) return chosen;
         GoalPlanner.Goal proposal = aiSuggestedGoal;
+        if (proposal == GoalPlanner.Goal.MINE && "FOOD".equals(aiSuggestedResource)) {
+            proposal = GoalPlanner.Goal.HUNT;
+        }
         if (proposal == GoalPlanner.Goal.MINE) {
             miningMode = switch (aiSuggestedResource) {
                 case "STONE" -> "stone";
                 case "COAL" -> "coal";
                 case "IRON" -> "iron";
-                case "FOOD" -> "food";
                 default -> "wood";
             };
             miningRequested = true;
