@@ -105,8 +105,8 @@ tasks {
         // GGUF is already quantized/compressed. STORE avoids spending minutes
         // recompressing ~1 GB and lets the plugin stream it straight from the JAR.
         entryCompression = ZipEntryCompression.STORED
-        isPreserveFileTimestamps = false
-        isReproducibleFileOrder = true
+        preserveFileTimestamps = false
+        reproducibleFileOrder = true
     }
     build.dependsOn shadowJar
     compileJava {
