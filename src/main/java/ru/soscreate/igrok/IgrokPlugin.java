@@ -133,6 +133,10 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
             throw new IllegalStateException("Igrok decorative blueprint self-test failed");
         }
         getLogger().info("[IgrokAI] DECORATION_BLUEPRINT_SELF_TEST_OK variants=4 maxProjects=16");
+        if (!HouseBuilder.settlementBlueprintSelfTest()) {
+            throw new IllegalStateException("Igrok settlement blueprint self-test failed");
+        }
+        getLogger().info("[IgrokAI] SETTLEMENT_BLUEPRINT_SELF_TEST_OK projects=12");
         memory = new AgentMemory(getDataFolder());
         memory.load();
         if (!AgentMemory.compactionSelfTest()) {
