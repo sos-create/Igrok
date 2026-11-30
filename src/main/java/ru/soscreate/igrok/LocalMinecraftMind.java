@@ -249,7 +249,8 @@ final class LocalMinecraftMind implements AutoCloseable {
 
     private String complete(String prompt, float temperature) {
         if (model == null || closed.get()) return "";
-        int contextSize = Math.max(1024, plugin.getConfig().getInt("ai.context-size", 3072));
+        int contextSize = Math.max(1024, Math.min(3072,
+                plugin.getConfig().getInt("ai.context-size", 2048)));
         // Reserve room for a useful answer. The reserved size is not a reply cap:
         // generation is allowed to consume every remaining token in the model context.
         String fittedPrompt = fitPromptToContext(prompt, Math.min(512, contextSize / 4));
@@ -272,7 +273,8 @@ final class LocalMinecraftMind implements AutoCloseable {
     }
 
     private String fitPromptToContext(String prompt, int reservedOutputTokens) {
-        int contextSize = Math.max(1024, plugin.getConfig().getInt("ai.context-size", 3072));
+        int contextSize = Math.max(1024, Math.min(3072,
+                plugin.getConfig().getInt("ai.context-size", 2048)));
         int maximumPromptTokens = Math.max(256, contextSize - reservedOutputTokens);
         int originalTokens = model.encode(prompt).length;
         if (originalTokens <= maximumPromptTokens) return prompt;
