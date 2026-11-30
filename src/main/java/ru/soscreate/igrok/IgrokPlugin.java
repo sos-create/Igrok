@@ -619,7 +619,10 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
                 || bot == null || !bot.isOnline() || bot.isDead() || houseBuilder == null) return;
         decorationSmokeTestStarted = true;
         World world = bot.getWorld();
-        int centerX = bot.getLocation().getBlockX() + 8;
+        // HouseBuilder tests candidates in increasing distance, with (-6, 0)
+        // as the first candidate. Center the guaranteed flat pad there so this
+        // integration test never depends on natural terrain being unusually flat.
+        int centerX = bot.getLocation().getBlockX() - 6;
         int centerZ = bot.getLocation().getBlockZ();
         int floorY = Math.max(world.getMinHeight() + 2, bot.getLocation().getBlockY() - 1);
 
@@ -648,8 +651,14 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         bot.getInventory().setItem(2, new org.bukkit.inventory.ItemStack(Material.TORCH, 64));
         bot.setGameMode(org.bukkit.GameMode.SURVIVAL);
 
+        int observedGroundY = world.getHighestBlockYAt(centerX, centerZ);
+        if (observedGroundY != floorY) {
+            getLogger().severe("[IgrokAI] DECORATION_SMOKE_TEST_FAILED: prepared pad heightmap mismatch expected="
+                    + floorY + " actual=" + observedGroundY);
+            return;
+        }
         if (!houseBuilder.startDecorationSmokeTest(bot, bot.getLocation())) {
-            getLogger().severe("[IgrokAI] DECORATION_SMOKE_TEST_FAILED: decorative blueprint did not start.");
+            getLogger().severe("[IgrokAI] DECORATION_SMOKE_TEST_FAILED: inspect DECORATION_SMOKE_TEST_PREP_FAILED or SITE_FAILED above.");
             return;
         }
         getLogger().info("[IgrokAI] DECORATION_SMOKE_TEST_ARMED project=decor_1");
