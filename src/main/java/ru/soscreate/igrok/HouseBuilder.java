@@ -46,6 +46,7 @@ final class HouseBuilder {
     private final List<BlockStep> plan = new ArrayList<>();
     private BukkitTask task;
     private Location base;
+    private Location homeAnchor;
     private Player actor;
     private int cursor;
     private int placed;
@@ -56,6 +57,9 @@ final class HouseBuilder {
     private Material decorationLightMaterial;
     private Material glassMaterial;
     private Material doorMaterial;
+    private Material fenceMaterial;
+    private Material gateMaterial;
+    private Material flowerMaterial;
     private AgentNavigator navigator;
     private Location workStandPosition;
     private int navigationFailures;
@@ -80,6 +84,12 @@ final class HouseBuilder {
         data.set("builder.completed", completed);
         data.set("builder.project-type", projectType);
         data.set("builder.completed-projects", new ArrayList<>(completedProjects));
+        if (homeAnchor != null && homeAnchor.getWorld() != null) {
+            data.set("builder.home-world", homeAnchor.getWorld().getName());
+            data.set("builder.home-x", homeAnchor.getX());
+            data.set("builder.home-y", homeAnchor.getY());
+            data.set("builder.home-z", homeAnchor.getZ());
+        }
         if (!isBuilding() || base == null || base.getWorld() == null) return;
         data.set("builder.world", base.getWorld().getName());
         data.set("builder.x", base.getX());
@@ -103,8 +113,19 @@ final class HouseBuilder {
         }
         completedProjects.clear();
         completedProjects.addAll(data.getStringList("builder.completed-projects"));
+        World homeWorld = Bukkit.getWorld(data.getString("builder.home-world", ""));
+        if (homeWorld != null) {
+            Location savedHome = new Location(homeWorld, data.getDouble("builder.home-x"),
+                    data.getDouble("builder.home-y"), data.getDouble("builder.home-z"));
+            if (savedHome.getBlockY() > homeWorld.getMinHeight()
+                    && savedHome.getBlockY() + 6 < homeWorld.getMaxHeight()
+                    && homeWorld.getWorldBorder().isInside(savedHome)) {
+                homeAnchor = savedHome;
+            }
+        }
         projectType = data.getString("builder.project-type", "shelter");
-        if (!Set.of("shelter", "watchtower", "workshop", "piston_lab").contains(projectType)
+        if (!Set.of("shelter", "watchtower", "workshop", "piston_lab",
+                "storage_hut", "animal_pen", "smeltery", "flower_garden").contains(projectType)
                 && !isDecorationProject(projectType)) {
             projectType = "shelter";
         }
@@ -131,6 +152,9 @@ final class HouseBuilder {
         decorationLightMaterial = optionalMaterial(data.getString("builder.decoration-light-material", ""));
         glassMaterial = optionalMaterial(data.getString("builder.glass-material", ""));
         doorMaterial = optionalMaterial(data.getString("builder.door-material", ""));
+        fenceMaterial = optionalMaterial(data.getString("builder.fence-material", ""));
+        gateMaterial = optionalMaterial(data.getString("builder.gate-material", ""));
+        flowerMaterial = optionalMaterial(data.getString("builder.flower-material", ""));
         plan.clear();
         createProjectPlan(projectType);
         cursor = Math.max(0, Math.min(plan.size(), data.getInt("builder.cursor", 0)));
@@ -929,8 +953,10 @@ final class HouseBuilder {
         pausedForCombat = false;
         resumeAttempts = 0;
         actorUnavailableSinceMillis = 0L;
-        if ("shelter".equals(projectType)) completed = true;
-        else completedProjects.add(projectType);
+        if ("shelter".equals(projectType)) {
+            completed = true;
+            homeAnchor = base == null ? homeAnchor : base.clone();
+        } else completedProjects.add(projectType);
         plan.clear();
         workStandPosition = null;
         if (navigator != null) navigator.stop();
