@@ -341,14 +341,17 @@ final class LocalMinecraftMind implements AutoCloseable {
     @Override
     public void close() {
         if (!closed.compareAndSet(false, true)) return;
+        // JNI inference must never be interrupted: llama.cpp may crash the JVM
+        // if its native context is closed while generation is still running.
+        // Clear pending work, enqueue native destruction behind the active call,
+        // and let the daemon worker finish naturally during server shutdown.
         worker.getQueue().clear();
-        try { worker.execute(this::closeModel); } catch (RuntimeException ignored) { }
-        worker.shutdown();
         try {
-            if (!worker.awaitTermination(5, TimeUnit.SECONDS)) worker.shutdownNow();
-        } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
-            worker.shutdownNow();
+            worker.execute(this::closeModel);
+        } catch (RuntimeException ignored) {
+            // The worker has already terminated; the OS reclaims native memory
+            // when the server JVM exits.
         }
+        worker.shutdown();
     }
 }
