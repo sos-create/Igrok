@@ -436,6 +436,17 @@ final class HouseBuilder {
         return startPreparedProject(anchor);
     }
 
+    /** CI-only end-to-end path; only called when the explicit test JVM property is set. */
+    boolean startDecorationSmokeTest(Player bot, Location anchor) {
+        if (bot == null || !bot.isOnline() || anchor == null || anchor.getWorld() == null) return false;
+        completed = true;
+        completedProjects.add("watchtower");
+        completedProjects.add("workshop");
+        plugin.skills().gain("building", 1000);
+        if (!canBuildProject(bot) || !"decor_1".equals(projectType)) return false;
+        return startPreparedProject(anchor);
+    }
+
     private boolean startPreparedProject(Location anchor) {
         if (actor == null || !actor.isOnline()) return false;
         navigator = new AgentNavigator(actor, plugin.skills());
