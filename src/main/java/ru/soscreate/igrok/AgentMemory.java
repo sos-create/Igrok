@@ -659,18 +659,28 @@ final class AgentMemory {
             }
             test.recordConversation(player, "я помню важную договоренность и продолжаю учиться", false);
             int newest = test.internPhrase("совершенно новая фраза после очистки");
-            String recent = test.conversationSummary(player, 2);
+            test.save();
+
+            AgentMemory restored = new AgentMemory(temporary.toFile());
+            restored.load();
+            String recent = restored.conversationSummary(player, 2);
+            int afterRestart = restored.internPhrase("новая фраза после перезапуска");
             return newest > 1
+                    && afterRestart > 1
                     && recent.contains("договоренность")
-                    && test.idToPhrase.size() - 1 < MAX_PHRASES
-                    && test.idToWord.size() - 1 < MAX_WORDS
-                    && test.phraseMatrix.size() <= MAX_MATRIX_CELLS;
+                    && restored.idToPhrase.size() - 1 < MAX_PHRASES
+                    && restored.idToWord.size() - 1 < MAX_WORDS
+                    && restored.phraseMatrix.size() <= MAX_MATRIX_CELLS;
         } catch (Throwable error) {
             Bukkit.getLogger().warning("[Igrok] Проверка уплотнения памяти не пройдена: " + error.getMessage());
             return false;
         } finally {
             if (temporary != null) {
-                try { Files.deleteIfExists(temporary); } catch (IOException ignored) { }
+                try (var paths = Files.walk(temporary)) {
+                    paths.sorted(java.util.Comparator.reverseOrder()).forEach(path -> {
+                        try { Files.deleteIfExists(path); } catch (IOException ignored) { }
+                    });
+                } catch (IOException ignored) { }
             }
         }
     }
