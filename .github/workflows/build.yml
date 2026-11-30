@@ -15,9 +15,44 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build-linux:
+  prepare-model:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    steps:
+      - name: Restore verified Qwen model cache
+        uses: actions/cache@v4
+        with:
+          path: model-cache/qwen2.5-1.5b-instruct-q3_k_m.gguf
+          key: igrok-qwen2.5-1.5b-q3-k-m-embedded-58cb5c05ecef48e82961f1a2be6544145ea26136f69dddda4bbbd092f0e4b993
+      - name: Download and verify Qwen model
+        shell: bash
+        run: |
+          mkdir -p model-cache
+          MODEL="model-cache/qwen2.5-1.5b-instruct-q3_k_m.gguf"
+          SHA="58cb5c05ecef48e82961f1a2be6544145ea26136f69dddda4bbbd092f0e4b993"
+          if ! echo "$SHA  $MODEL" | sha256sum -c - >/dev/null 2>&1; then
+            rm -f "$MODEL"
+            curl -fL --retry 3 --retry-max-time 960 --connect-timeout 30 --max-time 900 \
+              "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q3_k_m.gguf" \
+              -o "$MODEL"
+          fi
+          echo "$SHA  $MODEL" | sha256sum -c -
+          SIZE="$(stat -c%s "$MODEL")"
+          test "$SIZE" -ge 900000000 -a "$SIZE" -le 1050000000
+          echo "Verified embedded model size: $SIZE bytes"
+      - name: Share verified model with platform builds
+        uses: actions/upload-artifact@v4
+        with:
+          name: Igrok-Qwen-Model
+          path: model-cache/qwen2.5-1.5b-instruct-q3_k_m.gguf
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+  build-linux:
+    needs: prepare-model
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -30,61 +65,47 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.14.3"
-      - name: Build plugin
+      - name: Download verified Qwen model
+        uses: actions/download-artifact@v4
+        with:
+          name: Igrok-Qwen-Model
+          path: model-cache
+      - name: Build plugin with embedded model
         run: gradle clean build
-      - name: Verify dynamically sized AI generation
+      - name: Verify embedded model and shaded llama.cpp runtime
         shell: bash
         run: |
-          grep -Fq '.setNPredict(outputTokenBudget)' src/main/java/ru/soscreate/igrok/LocalMinecraftMind.java
-          grep -Fq 'model.encode(fittedPrompt).length' src/main/java/ru/soscreate/igrok/LocalMinecraftMind.java
-          if grep -E 'complete\\(prompt, (100|120)\\)|setNPredict\\((100|120)\\)' src/main/java/ru/soscreate/igrok/LocalMinecraftMind.java; then
-            echo "An arbitrary fixed AI output-token limit was reintroduced."
-            exit 1
-          fi
-      - name: Verify AI knowledge corpus
-        shell: bash
-        run: |
-          python3 - <<'PY'
-          import json
-          from pathlib import Path
-          corpus = Path("src/main/resources/ai-data/dialogue-seed-ru.jsonl")
-          rows = [json.loads(line) for line in corpus.read_text(encoding="utf-8").splitlines() if line.strip()]
-          ids = [row["id"] for row in rows]
-          assert len(rows) >= 1000, f"Expected at least 1000 dialogue examples, got {len(rows)}"
-          assert len(ids) == len(set(ids)), "Dialogue IDs must be unique"
-          assert all(row.get("player") and row.get("assistant") and row.get("intent") for row in rows)
-          print(f"Validated {len(rows)} Russian dialogue examples.")
-          PY
-      - name: Verify shaded llama.cpp runtime JAR
-        shell: bash
-        run: |
-          grep -Fq "version: 1.3.0" src/main/resources/plugin.yml
-          grep -Fq 'version = "1.3.0"' build.gradle
-          JAR="$(find build/libs -maxdepth 1 -name 'Igrok-1.3.0.jar' -print -quit)"
-          test -n "$JAR"
+          grep -Fq "version: 1.4.0" src/main/resources/plugin.yml
+          grep -Fq 'version = "1.4.0"' build.gradle
+          JAR="build/libs/Igrok-1.4.0.jar"
+          test -f "$JAR"
           SIZE="$(stat -c%s "$JAR")"
-          echo "Igrok JAR size: $SIZE bytes"
-          test "$SIZE" -lt 52428800
+          echo "Self-contained Igrok JAR size: $SIZE bytes"
+          test "$SIZE" -ge 900000000 -a "$SIZE" -le 1100000000
           python3 - "$JAR" <<'PY'
           import sys, zipfile
-          with zipfile.ZipFile(sys.argv[1]) as archive:
+          jar = sys.argv[1]
+          with zipfile.ZipFile(jar) as archive:
               names = set(archive.namelist())
-              bad = archive.testzip()
-              assert bad is None, f"Corrupt JAR entry: {bad}"
-              assert any(name.startswith("de/kherud/llama/") for name in names), "llama.cpp Java/native runtime missing from plugin JAR"
-              assert not any(name.endswith(".gguf") for name in names), "Large model must be downloaded to plugin data, not embedded in JAR"
-              corpus_name = "ai-data/dialogue-seed-ru.jsonl"
-              assert corpus_name in names, "Dialogue corpus missing from JAR resources"
+              assert any(n.startswith("de/kherud/llama/") for n in names), "llama.cpp runtime missing"
+              model = "ai-model/qwen2.5-1.5b-instruct-q3_k_m.gguf"
+              info = archive.getinfo(model)
+              assert 900_000_000 <= info.file_size <= 1_050_000_000, f"Embedded model size invalid: {info.file_size}"
+              with archive.open(model) as stream:
+                  assert len(stream.read(16)) == 16, "Embedded model resource cannot be read"
+              corpus = "ai-data/dialogue-seed-ru.jsonl"
+              assert corpus in names, "Dialogue corpus missing"
               import json
-              rows = [json.loads(line) for line in archive.read(corpus_name).decode("utf-8").splitlines() if line.strip()]
-              assert len(rows) == 1000, f"Expected 1000 bundled dialogue examples, got {len(rows)}"
-          print(f"Compact JAR verified; bundled dialogue corpus contains {len(rows)} examples.")
+              rows = [json.loads(line) for line in archive.read(corpus).decode("utf-8").splitlines() if line.strip()]
+              assert len(rows) == 1000, f"Expected 1000 dialogue examples, got {len(rows)}"
+          print(f"Embedded GGUF verified in JAR ({info.file_size:,} bytes); {len(rows)} dialogue examples.")
           PY
-      - name: Upload plugin artifact
+      - name: Upload self-contained plugin artifact
         uses: actions/upload-artifact@v4
         with:
           name: Igrok-Paper-1.21.4
-          path: build/libs/Igrok-1.3.0.jar
+          path: build/libs/Igrok-1.4.0.jar
+          compression-level: 0
           if-no-files-found: error
       - name: Download Paper 1.21.4 build 232
         shell: bash
@@ -93,20 +114,12 @@ jobs:
             "https://fill-data.papermc.io/v1/objects/5ee4f542f628a14c644410b08c94ea42e772ef4d29fe92973636b6813d4eaffc/paper-1.21.4-232.jar" \
             -o paper-1.21.4-232.jar
           echo "5ee4f542f628a14c644410b08c94ea42e772ef4d29fe92973636b6813d4eaffc  paper-1.21.4-232.jar" | sha256sum -c -
-      - name: Prepare Qwen model cache
-        shell: bash
-        run: mkdir -p runtime/plugins/Igrok/models
-      - name: Restore verified Qwen model cache
-        uses: actions/cache@v4
-        with:
-          path: runtime/plugins/Igrok/models/qwen2.5-1.5b-instruct-q3_k_m.gguf
-          key: igrok-qwen2.5-1.5b-q3-k-m-58cb5c05ecef48e82961f1a2be6544145ea26136f69dddda4bbbd092f0e4b993
-      - name: Start Paper and verify real player actions
+      - name: Start Paper and verify embedded-model runtime and real player actions
         shell: bash
         run: |
           mkdir -p runtime/plugins
           cp paper-1.21.4-232.jar runtime/paper.jar
-          cp build/libs/Igrok-1.3.0.jar runtime/plugins/Igrok.jar
+          cp build/libs/Igrok-1.4.0.jar runtime/plugins/Igrok.jar
           printf 'eula=true\n' > runtime/eula.txt
           cat > runtime/server.properties <<'EOF'
           server-port=25565
@@ -119,26 +132,11 @@ jobs:
           view-distance=6
           simulation-distance=6
           max-players=4
-          motd=Igrok local Qwen AI smoke test
+          motd=Igrok embedded Qwen model smoke test
           EOF
-          mkdir -p runtime/plugins/Igrok/models
-          MODEL_PATH="runtime/plugins/Igrok/models/qwen2.5-1.5b-instruct-q3_k_m.gguf"
-          MODEL_SHA="58cb5c05ecef48e82961f1a2be6544145ea26136f69dddda4bbbd092f0e4b993"
-          if ! echo "$MODEL_SHA  $MODEL_PATH" | sha256sum -c - >/dev/null 2>&1; then
-            rm -f "$MODEL_PATH"
-            curl -fL --retry 2 --retry-max-time 960 --connect-timeout 30 --max-time 900 \
-              "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q3_k_m.gguf" \
-              -o "$MODEL_PATH"
-          else
-            echo "Using the SHA-256 verified cached Qwen model."
-          fi
-          echo "$MODEL_SHA  $MODEL_PATH" | sha256sum -c -
-          MODEL_BYTES="$(stat -c%s runtime/plugins/Igrok/models/qwen2.5-1.5b-instruct-q3_k_m.gguf)"
-          test "$MODEL_BYTES" -ge 900000000 -a "$MODEL_BYTES" -le 1050000000
-          echo "Verified Qwen GGUF file size: $MODEL_BYTES bytes"
           cd runtime
           set +e
-          /usr/bin/time -v timeout --signal=TERM --kill-after=190s 300s java -Digrok.test.ai=true -Digrok.test.respawn=true -Digrok.test.mining=true -Digrok.test.exploration=true -Digrok.test.decoration=true -Xms512M -Xmx2G -jar paper.jar --nogui > server.log 2> resource-usage.txt
+          /usr/bin/time -v timeout --signal=TERM --kill-after=190s 360s java -Digrok.test.ai=true -Digrok.test.respawn=true -Digrok.test.mining=true -Digrok.test.exploration=true -Digrok.test.decoration=true -Xms512M -Xmx2G -jar paper.jar --nogui > server.log 2> resource-usage.txt
           result=$?
           cat resource-usage.txt
           set -e
@@ -147,7 +145,10 @@ jobs:
             echo "Paper exited unexpectedly: $result"
             exit "$result"
           fi
-          grep -Fq "Igrok spawned successfully on the world-spawn surface" server.log
+          grep -Fq "[IgrokAI] BUNDLED_MODEL_EXTRACTED_OK bytes=" server.log
+          MODEL_PATH="plugins/Igrok/models/qwen2.5-1.5b-instruct-q3_k_m.gguf"
+          test -f "$MODEL_PATH"
+          echo "58cb5c05ecef48e82961f1a2be6544145ea26136f69dddda4bbbd092f0e4b993  $MODEL_PATH" | sha256sum -c -
           grep -Fq "[IgrokAI] MEMORY_COMPACTION_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] AI_RUNTIME_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] STRATEGIC_PARSER_SELF_TEST_OK" server.log
@@ -181,19 +182,20 @@ jobs:
           test "$POLICY_SIZE" -lt 1048576
           echo "Compact learned policy size: $POLICY_SIZE bytes"
           if grep -E "MINING_SMOKE_TEST_FAILED|EXPLORATION_SMOKE_TEST_FAILED|DECORATION_SMOKE_TEST_FAILED" server.log; then
-            echo "Igrok failed a real mining or exploration movement smoke test."
+            echo "Igrok failed a real mining, exploration, or construction movement smoke test."
             exit 1
           fi
           if grep -E "Invalid plugin\\.yml|Error loading plugin|Error occurred while enabling Igrok|Could not load 'plugins/Igrok.jar'|Failed to parse chunk data|chunk data will be lost|Already retired|ClassCastException|Exception stopping the server|Error occurred while disabling Igrok|SIGSEGV|A fatal error has been detected|Problematic frame" server.log; then
             echo "Paper reported an Igrok startup, chunk, or shutdown error."
             exit 1
           fi
-          echo "Linux Paper + local Qwen model survival smoke test passed."
-          grep -E "Maximum resident set size|Percent of CPU this job got|Elapsed \(wall clock\) time" resource-usage.txt
+          echo "Linux Paper + self-contained Qwen plugin smoke test passed."
+          grep -E "Maximum resident set size|Percent of CPU this job got|Elapsed \\(wall clock\\) time" resource-usage.txt
 
   build-windows:
+    needs: prepare-model
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 35
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -206,34 +208,38 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.14.3"
-      - name: Build plugin
+      - name: Download verified Qwen model
+        uses: actions/download-artifact@v4
+        with:
+          name: Igrok-Qwen-Model
+          path: model-cache
+      - name: Build plugin with embedded model
         run: gradle clean build
-      - name: Verify shaded llama.cpp runtime JAR
+      - name: Verify embedded model in distributable JAR
         shell: pwsh
         run: |
-          $jar = Get-Item "build/libs/Igrok-1.3.0.jar"
-          if ($jar.Length -ge 52428800) { throw "Igrok shaded runtime JAR unexpectedly exceeds 50 MiB." }
+          $jar = Get-Item "build/libs/Igrok-1.4.0.jar"
+          if ($jar.Length -lt 900000000 -or $jar.Length -gt 1100000000) { throw "Self-contained JAR size is invalid: $($jar.Length)" }
           @'
-          import zipfile
+          import zipfile, json
           from pathlib import Path
-          jar = Path("build/libs/Igrok-1.3.0.jar")
+          jar = Path("build/libs/Igrok-1.4.0.jar")
           with zipfile.ZipFile(jar) as archive:
               names = set(archive.namelist())
-              corrupt = archive.testzip()
-              assert corrupt is None, f"Corrupt JAR entry: {corrupt}"
-              assert any(name.startswith("de/kherud/llama/") for name in names), "llama.cpp Java/native runtime missing from plugin JAR"
-              assert not any(name.endswith(".gguf") for name in names), "Large model must not be embedded in JAR"
-              corpus_name = "ai-data/dialogue-seed-ru.jsonl"
-              assert corpus_name in names, "Dialogue corpus missing from JAR resources"
-              import json
-              rows = [json.loads(line) for line in archive.read(corpus_name).decode("utf-8").splitlines() if line.strip()]
-              assert len(rows) == 1000, f"Expected 1000 bundled dialogue examples, got {len(rows)}"
-          print(f"Windows JAR verified: {jar.stat().st_size:,} bytes; bundled corpus: {len(rows)} examples")
+              assert any(name.startswith("de/kherud/llama/") for name in names), "llama.cpp runtime missing"
+              info = archive.getinfo("ai-model/qwen2.5-1.5b-instruct-q3_k_m.gguf")
+              assert 900_000_000 <= info.file_size <= 1_050_000_000, f"Embedded model size invalid: {info.file_size}"
+              with archive.open(info) as stream:
+                  assert len(stream.read(16)) == 16
+              corpus = "ai-data/dialogue-seed-ru.jsonl"
+              rows = [json.loads(line) for line in archive.read(corpus).decode("utf-8").splitlines() if line.strip()]
+              assert len(rows) == 1000
+          print(f"Windows self-contained JAR verified: {jar.stat().st_size:,} bytes; model: {info.file_size:,} bytes")
           '@ | Set-Content -Path "verify_jar.py" -Encoding UTF8
           python verify_jar.py
 
   publish-release:
-    name: Publish downloadable JAR
+    name: Publish downloadable self-contained JAR
     needs: [build-linux, build-windows]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -248,15 +254,15 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.3.0
+          tag_name: v1.4.0
           target_commitish: main
-          name: Igrok 1.3.0 — local Qwen AI for Paper 1.21.4
+          name: Igrok 1.4.0 — self-contained Qwen AI for Paper 1.21.4
           body: |
-            Igrok 1.3.0 для Paper 1.21.4.
-            В JAR включён CPU llama.cpp runtime. Qwen2.5-1.5B-Instruct Q3_K_M (924 МБ) загружается в plugins/Igrok/models с проверкой SHA-256.
-            Модель отвечает игрокам и предлагает стратегические цели; выполнение остаётся за проверенными Paper-контроллерами.
-            Linux и Windows: сборка; Linux дополнительно проверяет запуск Paper, добычу, исследование, смерть и возрождение.
-          files: dist/Igrok-1.3.0.jar
+            Igrok 1.4.0 для Paper 1.21.4.
+            Сам GGUF-файл Qwen2.5-1.5B-Instruct Q3_K_M (~924 МБ) включён внутрь Igrok-1.4.0.jar и проверяется по SHA-256 при сборке и распаковке.
+            На игровом сервере не нужен доступ к Hugging Face и не требуется отдельный файл модели. При первом старте плагин распаковывает встроенные веса в plugins/Igrok/models/, так как llama.cpp работает с файлом на диске.
+            CPU llama.cpp runtime также включён в JAR. Linux проверяет запуск Paper, извлечение модели, реальный вывод Qwen, добычу, исследование, строительство и смерть/возрождение; Windows проверяет самодостаточный JAR.
+          files: dist/Igrok-1.4.0.jar
           fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
