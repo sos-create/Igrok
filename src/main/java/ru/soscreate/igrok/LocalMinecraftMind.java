@@ -70,17 +70,17 @@ final class LocalMinecraftMind implements AutoCloseable {
                         }
                         downloadModel(modelPath);
                     }
-                    int threads = Math.max(1, Math.min(4,
-                            plugin.getConfig().getInt("ai.cpu-threads", 2)));
-                    int context = Math.max(1024, Math.min(4096,
-                            plugin.getConfig().getInt("ai.context-size", 3072)));
+                    int threads = Math.max(1, Math.min(2,
+                            plugin.getConfig().getInt("ai.cpu-threads", 1)));
+                    int context = Math.max(1024, Math.min(3072,
+                            plugin.getConfig().getInt("ai.context-size", 2048)));
                     ModelParameters parameters = new ModelParameters()
                             .setModel(modelPath.toAbsolutePath().toString())
                             .setThreads(threads)
                             .setThreadsBatch(threads)
                             .setCtxSize(context)
-                            .setBatchSize(128)
-                            .setUbatchSize(128)
+                            .setBatchSize(64)
+                            .setUbatchSize(64)
                             .setGpuLayers(0)
                             .skipWarmup();
                     model = new LlamaModel(parameters);
@@ -123,7 +123,7 @@ final class LocalMinecraftMind implements AutoCloseable {
         }
         String prompt = buildChatPrompt(playerName, message, context);
         return submit(() -> {
-            String answer = complete(prompt, 180);
+            String answer = complete(prompt, 120);
             answer = cleanAnswer(answer);
             return answer.isBlank() ? null : new Answer(answer);
         });
