@@ -1670,12 +1670,15 @@ final class AgentBrain {
         if (builder != null) {
             String nextProject = builder.nextProjectType(bot);
             appendMindContext(context, "ПЛАНЫ СТРОИТЕЛЬСТВА И ДЕКОРА: ",
-                    "убежище завершено=" + builder.hasCompleted()
-                            + "; следующий проект=" + (nextProject.isBlank() ? "пока не открыт" : nextProject)
+                    "следующий проект=" + (nextProject.isBlank() ? "пока не открыт" : nextProject)
                             + "; строительство активно=" + builder.isBuilding()
                             + "; уровень строительства=" + plugin.skills().level("building")
                             + "; уровень декора=" + plugin.skills().level("decoration"),
                     260);
+            appendMindContext(context, "МОЁ ПОСЕЛЕНИЕ И ГОТОВЫЕ ОБЪЕКТЫ: ",
+                    builder.settlementPortfolioSummary(), 300);
+            appendMindContext(context, "СЛЕДУЮЩИЙ ЧЕРТЁЖ И ДЕФИЦИТ: ",
+                    builder.currentProjectSummary(bot), 280);
         }
         appendMindContext(context, "ЧЕРТЁЖ И НЕДОСТАЮЩИЕ МАТЕРИАЛЫ: ", craftingPlanSummary(), 240);
         appendMindContext(context, "РЕЦЕПТЫ, ПОДТВЕРЖДЁННЫЕ СЕРВЕРОМ: ",
