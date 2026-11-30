@@ -48,9 +48,9 @@ jobs:
       - name: Verify shaded llama.cpp runtime JAR
         shell: bash
         run: |
-          grep -Fq "version: 1.1.0" src/main/resources/plugin.yml
-          grep -Fq 'version = "1.1.0"' build.gradle
-          JAR="$(find build/libs -maxdepth 1 -name 'Igrok-1.1.0.jar' -print -quit)"
+          grep -Fq "version: 1.2.0" src/main/resources/plugin.yml
+          grep -Fq 'version = "1.2.0"' build.gradle
+          JAR="$(find build/libs -maxdepth 1 -name 'Igrok-1.2.0.jar' -print -quit)"
           test -n "$JAR"
           SIZE="$(stat -c%s "$JAR")"
           echo "Igrok JAR size: $SIZE bytes"
@@ -74,7 +74,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Igrok-Paper-1.21.4
-          path: build/libs/Igrok-1.1.0.jar
+          path: build/libs/Igrok-1.2.0.jar
           if-no-files-found: error
       - name: Download Paper 1.21.4 build 232
         shell: bash
@@ -88,7 +88,7 @@ jobs:
         run: |
           mkdir -p runtime/plugins
           cp paper-1.21.4-232.jar runtime/paper.jar
-          cp build/libs/Igrok-1.1.0.jar runtime/plugins/Igrok.jar
+          cp build/libs/Igrok-1.2.0.jar runtime/plugins/Igrok.jar
           printf 'eula=true\n' > runtime/eula.txt
           cat > runtime/server.properties <<'EOF'
           server-port=25565
@@ -123,6 +123,7 @@ jobs:
             exit "$result"
           fi
           grep -Fq "Igrok spawned successfully on the world-spawn surface" server.log
+          grep -Fq "[IgrokAI] MEMORY_COMPACTION_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] AI_RUNTIME_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] CHAT_MODEL_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] STRATEGIC_MODEL_DECISION_OK" server.log
@@ -179,12 +180,12 @@ jobs:
       - name: Verify shaded llama.cpp runtime JAR
         shell: pwsh
         run: |
-          $jar = Get-Item "build/libs/Igrok-1.1.0.jar"
+          $jar = Get-Item "build/libs/Igrok-1.2.0.jar"
           if ($jar.Length -ge 52428800) { throw "Igrok shaded runtime JAR unexpectedly exceeds 50 MiB." }
           @'
           import zipfile
           from pathlib import Path
-          jar = Path("build/libs/Igrok-1.1.0.jar")
+          jar = Path("build/libs/Igrok-1.2.0.jar")
           with zipfile.ZipFile(jar) as archive:
               names = set(archive.namelist())
               corrupt = archive.testzip()
@@ -216,15 +217,15 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.1.0
+          tag_name: v1.2.0
           target_commitish: main
-          name: Igrok 1.1.0 — local Qwen AI for Paper 1.21.4
+          name: Igrok 1.2.0 — local Qwen AI for Paper 1.21.4
           body: |
-            Igrok 1.1.0 для Paper 1.21.4.
+            Igrok 1.2.0 для Paper 1.21.4.
             В JAR включён CPU llama.cpp runtime. Qwen2.5-1.5B-Instruct Q3_K_M (924 МБ) загружается в plugins/Igrok/models с проверкой SHA-256.
             Модель отвечает игрокам и предлагает стратегические цели; выполнение остаётся за проверенными Paper-контроллерами.
             Linux и Windows: сборка; Linux дополнительно проверяет запуск Paper, добычу, исследование, смерть и возрождение.
-          files: dist/Igrok-1.1.0.jar
+          files: dist/Igrok-1.2.0.jar
           fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
