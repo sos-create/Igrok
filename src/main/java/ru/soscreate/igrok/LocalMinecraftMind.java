@@ -33,6 +33,7 @@ import java.util.logging.Level;
 final class LocalMinecraftMind implements AutoCloseable {
     record Answer(String reply) { }
     record GameDecision(String goal, String resource, String reason) { }
+    private record DialogueExample(String normalized, String original) { }
 
     private static final String MODEL_FILE = "qwen2.5-1.5b-instruct-q3_k_m.gguf";
     private static final String MODEL_URL =
@@ -58,6 +59,9 @@ final class LocalMinecraftMind implements AutoCloseable {
     });
     private final AtomicInteger retryAttempts = new AtomicInteger();
     private final AtomicBoolean closed = new AtomicBoolean();
+    // Cache the bundled corpus once; chat requests must not repeatedly read the
+    // resource file from the plugin JAR.
+    private volatile List<DialogueExample> dialogueExamples;
     private volatile boolean ready;
     private volatile boolean loading;
     private LlamaModel model; // accessed only by worker thread
@@ -89,8 +93,8 @@ final class LocalMinecraftMind implements AutoCloseable {
                             .setThreads(threads)
                             .setThreadsBatch(threads)
                             .setCtxSize(context)
-                            .setBatchSize(64)
-                            .setUbatchSize(64)
+                            .setBatchSize(32)
+                            .setUbatchSize(32)
                             .setGpuLayers(0)
                             .skipWarmup();
                     model = new LlamaModel(parameters);
@@ -171,7 +175,7 @@ final class LocalMinecraftMind implements AutoCloseable {
         }
         String prompt = buildChatPrompt(playerName, message, context);
         return submit(() -> {
-            String answer = complete(prompt);
+            String answer = complete(prompt, 0.52f);
             answer = cleanAnswer(answer);
             return answer.isBlank() ? null : new Answer(answer);
         });
@@ -189,6 +193,14 @@ final class LocalMinecraftMind implements AutoCloseable {
                 При низком здоровье/голоде предпочитай HUNT или SLEEP только если контекст
                 подтверждает возможность безопасно выполнить задачу; непосредственная опасность
                 всегда обрабатывается отдельным контроллером и имеет приоритет.
+                Планируй жизнь на длительный срок, а не бесконечную добычу одного ресурса:
+                чередуй безопасное исследование, полезную добычу, отдых и развитие жилья.
+                Если в контексте указан следующий строительный или декоративный проект,
+                оцени недостающие материалы и выбирай MINE с подходящим WOOD или STONE,
+                когда это действительно нужно. Если запас уже достаточен, не отправляйся
+                за лишними ресурсами: выбери IDLE, чтобы игровые контроллеры могли крафтить
+                и начинать подготовленное строительство/декорирование.
+                Не предлагай EXPLORE без причины, если рядом есть готовый полезный проект.
                 Допустимые GOAL: IDLE, EXPLORE, MINE, HUNT, SLEEP.
                 RESOURCE может быть WOOD, STONE, COAL, IRON, FOOD, NONE.
                 Ответ строго в трёх строках:
@@ -204,7 +216,7 @@ final class LocalMinecraftMind implements AutoCloseable {
                 <|im_start|>assistant
                 """;
         return submit(() -> {
-            String raw = complete(prompt);
+            String raw = complete(prompt, 0.18f);
             GameDecision decision = parseDecision(raw);
             if (decision == null) {
                 plugin.getLogger().warning("[IgrokAI] Нераспознанный стратегический ответ модели: "
@@ -235,7 +247,7 @@ final class LocalMinecraftMind implements AutoCloseable {
         return future;
     }
 
-    private String complete(String prompt) {
+    private String complete(String prompt, float temperature) {
         if (model == null || closed.get()) return "";
         int contextSize = Math.max(1024, plugin.getConfig().getInt("ai.context-size", 3072));
         // Reserve room for a useful answer. The reserved size is not a reply cap:
@@ -254,7 +266,7 @@ final class LocalMinecraftMind implements AutoCloseable {
                 // Dynamic budget = all remaining context, not an arbitrary 100/120-token cap.
                 .setNPredict(outputTokenBudget)
                 .setStopStrings("<|im_end|>", "<|endoftext|>")
-                .setTemperature(0.38f)
+                .setTemperature(Math.max(0.0f, Math.min(0.8f, temperature)))
                 .setTopP(0.86f)
                 .setRepeatPenalty(1.08f));
     }
@@ -376,31 +388,58 @@ final class LocalMinecraftMind implements AutoCloseable {
                 + safe(message, 500) + "\n<|im_end|>\n<|im_start|>assistant\n";
     }
 
+    private List<DialogueExample> dialogueExamples() {
+        List<DialogueExample> cached = dialogueExamples;
+        if (cached != null) return cached;
+        synchronized (this) {
+            if (dialogueExamples != null) return dialogueExamples;
+            List<DialogueExample> loaded = new ArrayList<>(1000);
+            try (InputStream stream = getClass().getResourceAsStream("/ai-data/dialogue-seed-ru.jsonl")) {
+                if (stream != null) {
+                    try (java.io.BufferedReader reader = new java.io.BufferedReader(
+                            new java.io.InputStreamReader(stream, java.nio.charset.StandardCharsets.UTF_8))) {
+                        String line;
+                        while ((line = reader.readLine()) != null) {
+                            if (!line.isBlank()) loaded.add(new DialogueExample(
+                                    line.toLowerCase(Locale.ROOT).replace('ё', 'е'), line));
+                        }
+                    }
+                }
+            } catch (Exception error) {
+                plugin.getLogger().warning("[IgrokAI] Не удалось прочитать примеры диалога: "
+                        + error.getClass().getSimpleName());
+            }
+            dialogueExamples = List.copyOf(loaded);
+            return dialogueExamples;
+        }
+    }
+
     private String retrieveDialogueExamples(String query) {
         if (query == null || query.isBlank()) return "";
         String[] terms = query.toLowerCase(Locale.ROOT).replace('ё', 'е')
                 .split("[^\\p{L}\\p{N}]+");
-        List<String[]> ranked = new ArrayList<>();
-        try (InputStream stream = getClass().getResourceAsStream("/ai-data/dialogue-seed-ru.jsonl")) {
-            if (stream == null) return "";
-            try (java.io.BufferedReader reader = new java.io.BufferedReader(
-                    new java.io.InputStreamReader(stream, java.nio.charset.StandardCharsets.UTF_8))) {
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    String lower = line.toLowerCase(Locale.ROOT).replace('ё', 'е');
-                    int score = 0;
-                    for (String term : terms) {
-                        if (term.length() >= 4 && lower.contains(term)) score++;
-                    }
-                    if (score > 0) ranked.add(new String[]{Integer.toString(score), line});
-                }
+        DialogueExample[] best = new DialogueExample[3];
+        int[] scores = new int[3];
+        for (DialogueExample example : dialogueExamples()) {
+            int score = 0;
+            for (String term : terms) {
+                if (term.length() >= 4 && example.normalized().contains(term)) score++;
             }
-        } catch (Exception ignored) { }
-        ranked.sort((a, b) -> Integer.compare(Integer.parseInt(b[0]), Integer.parseInt(a[0])));
+            if (score == 0 || score <= scores[2]) continue;
+            int slot = 2;
+            while (slot > 0 && score > scores[slot - 1]) {
+                scores[slot] = scores[slot - 1];
+                best[slot] = best[slot - 1];
+                slot--;
+            }
+            scores[slot] = score;
+            best[slot] = example;
+        }
         StringBuilder result = new StringBuilder();
-        for (int i = 0; i < Math.min(3, ranked.size()); i++) {
-            if (result.length() > 0) result.append('\n');
-            result.append(ranked.get(i)[1]);
+        for (DialogueExample example : best) {
+            if (example == null) continue;
+            if (result.length() > 0) result.append('\\n');
+            result.append(example.original());
         }
         return result.toString();
     }
