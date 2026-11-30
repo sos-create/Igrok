@@ -66,6 +66,8 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
     private boolean miningSmokeTestStarted;
     private BukkitTask explorationSmokeTestTask;
     private boolean explorationSmokeTestStarted;
+    private BukkitTask decorationSmokeTestTask;
+    private boolean decorationSmokeTestStarted;
     private BukkitTask brainTask;
     private BukkitTask memorySaveTask;
     private BukkitTask stateSaveTask;
@@ -207,6 +209,7 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         if (respawnSmokeTestTask != null) respawnSmokeTestTask.cancel();
         if (miningSmokeTestTask != null) miningSmokeTestTask.cancel();
         if (explorationSmokeTestTask != null) explorationSmokeTestTask.cancel();
+        if (decorationSmokeTestTask != null) decorationSmokeTestTask.cancel();
         if (chunkAreaManager != null) chunkAreaManager.stop();
         if (skinFallbackTask != null) skinFallbackTask.cancel();
         if (dialogue != null) dialogue.shutdown();
@@ -593,6 +596,7 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
                 getLogger().info("[IgrokAI] EXPLORATION_SMOKE_TEST_OK movedDistance="
                         + String.format(java.util.Locale.ROOT, "%.2f", Math.sqrt(moved))
                         + " state=" + brain.state());
+                startDecorationSmokeTestIfRequested(current);
                 return;
             }
             if (waitedTicks[0] >= 1200) {
@@ -601,6 +605,71 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
                 getLogger().severe("[IgrokAI] EXPLORATION_SMOKE_TEST_FAILED: no movement after empty wood search. "
                         + "moved=" + String.format(java.util.Locale.ROOT, "%.2f", Math.sqrt(moved))
                         + " state=" + brain.state());
+            }
+        }, 10L, 10L);
+    }
+
+    /**
+     * CI-only real-world builder test. It creates a temporary flat pad in the
+     * disposable test world, gives the fake player paid materials, and requires
+     * the normal navigator/BlockPlaceEvent/build executor to finish decor_1.
+     */
+    private void startDecorationSmokeTestIfRequested(Player bot) {
+        if (!Boolean.getBoolean("igrok.test.decoration") || decorationSmokeTestStarted
+                || bot == null || !bot.isOnline() || bot.isDead() || houseBuilder == null) return;
+        decorationSmokeTestStarted = true;
+        World world = bot.getWorld();
+        int centerX = bot.getLocation().getBlockX() + 8;
+        int centerZ = bot.getLocation().getBlockZ();
+        int floorY = Math.max(world.getMinHeight() + 2, bot.getLocation().getBlockY() - 1);
+
+        for (int x = centerX - 4; x <= centerX + 4; x++) {
+            for (int z = centerZ - 4; z <= centerZ + 4; z++) {
+                if (!world.isChunkLoaded(x >> 4, z >> 4)
+                        || !world.getWorldBorder().isInside(new Location(world, x + 0.5, floorY, z + 0.5))) {
+                    getLogger().severe("[IgrokAI] DECORATION_SMOKE_TEST_FAILED: test pad is not in loaded chunks or world border.");
+                    return;
+                }
+            }
+        }
+
+        for (int x = centerX - 4; x <= centerX + 4; x++) {
+            for (int z = centerZ - 4; z <= centerZ + 4; z++) {
+                world.getBlockAt(x, floorY, z).setType(Material.DIRT, false);
+                for (int y = floorY + 1; y <= floorY + 5; y++) {
+                    world.getBlockAt(x, y, z).setType(Material.AIR, false);
+                }
+            }
+        }
+
+        bot.getInventory().clear();
+        bot.getInventory().setItem(0, new org.bukkit.inventory.ItemStack(Material.COBBLESTONE, 64));
+        bot.getInventory().setItem(1, new org.bukkit.inventory.ItemStack(Material.OAK_PLANKS, 64));
+        bot.getInventory().setItem(2, new org.bukkit.inventory.ItemStack(Material.TORCH, 64));
+        bot.setGameMode(org.bukkit.GameMode.SURVIVAL);
+
+        if (!houseBuilder.startDecorationSmokeTest(bot, bot.getLocation())) {
+            getLogger().severe("[IgrokAI] DECORATION_SMOKE_TEST_FAILED: decorative blueprint did not start.");
+            return;
+        }
+        getLogger().info("[IgrokAI] DECORATION_SMOKE_TEST_ARMED project=decor_1");
+        final int[] waitedTicks = {0};
+        decorationSmokeTestTask = Bukkit.getScheduler().runTaskTimer(this, () -> {
+            waitedTicks[0] += 10;
+            if (houseBuilder != null && !houseBuilder.isBuilding()) {
+                decorationSmokeTestTask.cancel();
+                decorationSmokeTestTask = null;
+                if (houseBuilder.hasCompletedProject("decor_1")) {
+                    getLogger().info("[IgrokAI] DECORATION_SMOKE_TEST_OK project=decor_1");
+                } else {
+                    getLogger().severe("[IgrokAI] DECORATION_SMOKE_TEST_FAILED: builder stopped before completion.");
+                }
+                return;
+            }
+            if (waitedTicks[0] >= 2400) {
+                decorationSmokeTestTask.cancel();
+                decorationSmokeTestTask = null;
+                getLogger().severe("[IgrokAI] DECORATION_SMOKE_TEST_FAILED: build did not finish within 120 seconds.");
             }
         }, 10L, 10L);
     }
