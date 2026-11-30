@@ -534,9 +534,11 @@ final class HouseBuilder {
         if (skill >= 2 && !completedProjects.contains("watchtower")) return "watchtower";
         if (skill >= 4 && !completedProjects.contains("workshop")) return "workshop";
 
-        if (skill >= 3 && !completedProjects.contains("smeltery")) return "smeltery";
+        if (skill >= 3 && !completedProjects.contains("smeltery")
+                && !hasSettlementBlock(Material.FURNACE)) return "smeltery";
 
         if (skill >= 3 && !completedProjects.contains("storage_hut") && bot != null
+                && !hasSettlementBlock(Material.CHEST)
                 && (emptySlots(bot) <= 12 || count(bot, Material.CHEST) > 0)) {
             return "storage_hut";
         }
@@ -562,6 +564,28 @@ final class HouseBuilder {
             }
         }
         return "";
+    }
+
+    /**
+     * Checks only the already-loaded, compact homestead footprint. No chunk is
+     * requested or generated; completed utility blocks suppress duplicate projects.
+     */
+    private boolean hasSettlementBlock(Material material) {
+        if (material == null || homeAnchor == null || homeAnchor.getWorld() == null) return false;
+        World world = homeAnchor.getWorld();
+        int cx = homeAnchor.getBlockX();
+        int cy = homeAnchor.getBlockY();
+        int cz = homeAnchor.getBlockZ();
+        for (int x = cx - 8; x <= cx + 8; x++) {
+            for (int z = cz - 8; z <= cz + 8; z++) {
+                if (!world.isChunkLoaded(x >> 4, z >> 4)) continue;
+                for (int y = Math.max(world.getMinHeight(), cy - 1);
+                     y <= Math.min(world.getMaxHeight() - 1, cy + 6); y++) {
+                    if (world.getBlockAt(x, y, z).getType() == material) return true;
+                }
+            }
+        }
+        return false;
     }
 
     private int emptySlots(Player bot) {
