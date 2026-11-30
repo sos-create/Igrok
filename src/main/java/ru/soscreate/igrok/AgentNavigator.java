@@ -536,6 +536,20 @@ final class AgentNavigator {
         return !path.isEmpty() && pathIndex >= path.size();
     }
 
+    /** Small bounded diagnostic snapshot; never scans the world. */
+    String diagnosticStatus() {
+        Node next = pathIndex >= 0 && pathIndex < path.size() ? path.get(pathIndex) : null;
+        Vector velocity = bot.getVelocity();
+        return "path=" + pathIndex + "/" + path.size()
+                + ",goal=" + (cachedGoal == null ? "none"
+                    : cachedGoal.x() + "," + cachedGoal.y() + "," + cachedGoal.z())
+                + ",next=" + (next == null ? "none"
+                    : next.x() + "," + next.y() + "," + next.z())
+                + ",stuck=" + stuckTicks + ",retry=" + retryCooldown
+                + ",velocity=" + String.format(java.util.Locale.ROOT, "%.3f,%.3f",
+                    velocity.getX(), velocity.getZ());
+    }
+
     boolean canStandAt(Location location) {
         if (location == null || location.getWorld() == null || location.getWorld() != bot.getWorld()) return false;
         return findStandable(location.getWorld(), location.getBlockX(),
