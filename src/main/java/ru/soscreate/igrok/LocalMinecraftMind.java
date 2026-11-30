@@ -317,7 +317,7 @@ final class LocalMinecraftMind implements AutoCloseable {
         int tailLength = Math.min(snapshot.length(), Math.min(1000, Math.max(420, snapshot.length() / 3)));
         int headLimit = Math.max(0, snapshot.length() - tailLength);
         String tail = snapshot.substring(headLimit);
-        String omission = "\\n[Промежуточные подробности сокращены; текущая задача и накопленные уроки сохранены]\\n";
+        String omission = "\n[Промежуточные подробности сокращены; текущая задача и накопленные уроки сохранены]\n";
         int low = 0;
         int high = headLimit;
         while (low < high) {
