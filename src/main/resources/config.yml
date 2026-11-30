@@ -107,4 +107,4 @@ ai:
   cpu-threads: 2
   context-size: 3072
   # Inference is event-driven; no neural generation is performed every tick.
-  strategic-planning-interval-ticks: 200
+  strategic-planning-interval-ticks: 1200
