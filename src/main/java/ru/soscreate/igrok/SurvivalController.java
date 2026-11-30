@@ -403,17 +403,36 @@ final class SurvivalController {
         int missingWood = 0;
         int missingStone = 0;
         for (Map.Entry<Material, Integer> entry : missing.entrySet()) {
-            String name = entry.getKey().name();
+            Material material = entry.getKey();
+            String name = material.name();
             if (name.endsWith("_PLANKS") || name.endsWith("_FENCE")
                     || name.endsWith("_FENCE_GATE") || name.endsWith("_DOOR")
                     || name.endsWith("_TRAPDOOR") || name.endsWith("_STAIRS")
-                    || name.endsWith("_SLAB")) {
+                    || name.endsWith("_SLAB") || name.endsWith("_BUTTON")
+                    || material == Material.CHEST || material == Material.BARREL
+                    || material == Material.STICK) {
                 missingWood += entry.getValue();
-            } else if (entry.getKey() == Material.COBBLESTONE
-                    || entry.getKey() == Material.STONE
-                    || entry.getKey() == Material.STONE_BRICKS) {
+            } else if (material == Material.COBBLESTONE
+                    || material == Material.STONE
+                    || material == Material.STONE_BRICKS) {
                 missingStone += entry.getValue();
+            } else if (material == Material.FURNACE) {
+                // A furnace is a functional project component, not a mined block.
+                // Feed the real recipe dependencies back into the resource planner.
+                missingStone += Math.max(0, 8 - count(bot, Material.COBBLESTONE));
+                if (!hasNearbyCraftingTable(bot) && count(bot, Material.CRAFTING_TABLE) == 0) {
+                    missingWood += Math.max(0, 4 - countBySuffix(bot, "_PLANKS"));
+                }
+            } else if (material == Material.CRAFTING_TABLE) {
+                missingWood += Math.max(0, 4 - countBySuffix(bot, "_PLANKS"));
             }
+        }
+        if (missingWood == 0 && missingStone == 0
+                && !hasNearbyCraftingTable(bot)
+                && count(bot, Material.CRAFTING_TABLE) == 0) {
+            // Several settlement components need a real crafting table. Build
+            // one from planks rather than leaving the project on an IDLE loop.
+            missingWood = Math.max(0, 4 - countBySuffix(bot, "_PLANKS"));
         }
 
         if (missingWood > 0 && isMiningSearchReady("wood", tick)) {
