@@ -102,6 +102,13 @@ final class LocalMinecraftMind implements AutoCloseable {
                     if (runtimeProbe == null || !runtimeProbe.toUpperCase(Locale.ROOT).contains("AI_RUNTIME_OK")) {
                         throw new IllegalStateException("llama.cpp returned an empty runtime self-test");
                     }
+                    GameDecision parserProbe = parseDecision(
+                            "GOAL=HUNT RESOURCE=stone REASON=Найти древесину и вернуться.");
+                    if (parserProbe == null || !"HUNT".equals(parserProbe.goal())
+                            || !"STONE".equals(parserProbe.resource())) {
+                        throw new IllegalStateException("Strategic response parser self-test failed");
+                    }
+                    plugin.getLogger().info("[IgrokAI] STRATEGIC_PARSER_SELF_TEST_OK");
                     retryAttempts.set(0);
                     ready = true;
                     plugin.getLogger().info("[IgrokAI] AI_RUNTIME_SELF_TEST_OK output="
@@ -258,14 +265,15 @@ final class LocalMinecraftMind implements AutoCloseable {
         int originalTokens = model.encode(prompt).length;
         if (originalTokens <= maximumPromptTokens) return prompt;
 
-        // Only compact the observed world snapshot. System rules, the current goal,
-        // user message and assistant prefix stay intact.
-        String marker = prompt.contains("Текущее состояние:\\n")
-                ? "Текущее состояние:\\n" : "Состояние Minecraft:\\n";
-        int contextStart = prompt.indexOf(marker);
+        // Keep system instructions and the full state label; compact only the
+        // snapshot between its heading and the following ChatML end marker.
+        int heading = prompt.indexOf("Текущее состояние:");
+        if (heading < 0) heading = prompt.indexOf("Состояние Minecraft:");
+        if (heading < 0) return prompt;
+        int contextStart = prompt.indexOf('\n', heading);
         if (contextStart < 0) return prompt;
-        contextStart += marker.length();
-        int contextEnd = prompt.indexOf("\\n<|im_end|>", contextStart);
+        contextStart++;
+        int contextEnd = prompt.indexOf("<|im_end|>", contextStart);
         if (contextEnd < contextStart) return prompt;
 
         String prefix = prompt.substring(0, contextStart);
@@ -399,37 +407,21 @@ final class LocalMinecraftMind implements AutoCloseable {
 
     private static GameDecision parseDecision(String output) {
         if (output == null || output.isBlank()) return null;
-        String goal = null, resource = "NONE", reason = "";
-        java.util.regex.Pattern goalPattern = java.util.regex.Pattern.compile(
-                "(?i)\\\\bGOAL\\\\b\\\\s*(?:=|:|-)\\\\s*(IDLE|EXPLORE|MINE|HUNT|SLEEP)\\\\b");
-        java.util.regex.Matcher goalMatcher = goalPattern.matcher(output);
-        if (goalMatcher.find()) goal = goalMatcher.group(1).toUpperCase(Locale.ROOT);
+        java.util.regex.Matcher goalMatcher = java.util.regex.Pattern.compile(
+                "(?i)\\bGOAL\\s*(?:=|:)\\s*(IDLE|EXPLORE|MINE|HUNT|SLEEP)\\b")
+                .matcher(output);
+        if (!goalMatcher.find()) return null;
+        String goal = goalMatcher.group(1).toUpperCase(Locale.ROOT);
 
-        for (String line : output.split("\\\\R")) {
-            int split = line.indexOf('=');
-            if (split < 0) split = line.indexOf(':');
-            if (split < 0) continue;
-            String key = line.substring(0, split).replaceAll("[^A-Za-z_]", "")
-                    .trim().toUpperCase(Locale.ROOT);
-            String value = line.substring(split + 1).trim().toUpperCase(Locale.ROOT);
-            switch (key) {
-                case "GOAL" -> {
-                    java.util.regex.Matcher valueMatcher = java.util.regex.Pattern
-                            .compile("^(IDLE|EXPLORE|MINE|HUNT|SLEEP)\\\\b").matcher(value);
-                    if (valueMatcher.find()) goal = valueMatcher.group(1);
-                }
-                case "RESOURCE" -> {
-                    java.util.regex.Matcher valueMatcher = java.util.regex.Pattern
-                            .compile("^(WOOD|STONE|COAL|IRON|FOOD|NONE)\\\\b").matcher(value);
-                    if (valueMatcher.find()) resource = valueMatcher.group(1);
-                }
-                case "REASON" -> reason = safe(line.substring(split + 1).trim(), 180);
-            }
-        }
-        // Validate null separately: ImmutableCollections.List.of(...).contains(null)
-        // throws NullPointerException on Java 21 instead of returning false.
-        if (goal == null || !List.of("IDLE", "EXPLORE", "MINE", "HUNT", "SLEEP").contains(goal)) return null;
-        if (!List.of("WOOD", "STONE", "COAL", "IRON", "FOOD", "NONE").contains(resource)) resource = "NONE";
+        java.util.regex.Matcher resourceMatcher = java.util.regex.Pattern.compile(
+                "(?i)\\bRESOURCE\\s*(?:=|:)\\s*(WOOD|STONE|COAL|IRON|FOOD|NONE)\\b")
+                .matcher(output);
+        String resource = resourceMatcher.find()
+                ? resourceMatcher.group(1).toUpperCase(Locale.ROOT) : "NONE";
+
+        java.util.regex.Matcher reasonMatcher = java.util.regex.Pattern.compile(
+                "(?is)\\bREASON\\s*(?:=|:)\\s*(.*)$").matcher(output);
+        String reason = reasonMatcher.find() ? safe(reasonMatcher.group(1), 180) : "";
         return new GameDecision(goal, resource, reason);
     }
 
