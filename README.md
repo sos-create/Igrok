@@ -1,55 +1,64 @@
-# Igrok 1.0.0 — model-free Minecraft survival agent
+# Igrok 1.1.0 — Paper 1.21.4 autonomous player with local neural AI
 
-Igrok is a server-side player agent for **Paper 1.21.4 / Java 21**. It is not a chatbot wrapped in an NPC skin. It uses real Paper entities, inventory, recipes, blocks, movement physics and world state.
+Igrok is a server-side player agent for **Paper 1.21.4 / Java 21**. It uses a real Paper player entity, inventory, recipes, world state, movement physics and server-side perception.
 
-## Architecture
+## Local neural model
 
-1. **Perception:** bounded observations of health, hunger, inventory, equipment, nearby entities, weather, time, biome, light, water and loaded terrain.
-2. **Needs and safety:** health, food, hostile mobs, creepers, water rescue, shelter and sleep take priority over optional goals.
-3. **Strategic planning:** compares useful projects such as tools, food, shelter, fuel, iron, exploration and construction. It is not locked to a single linear progression.
-4. **Task execution:** survival, mining, hunting, navigation, shelter and building controllers perform actual Bukkit/Paper actions.
-5. **Tactical movement:** risk-aware path selection, failed-node memory, stuck detection, movement intent and recovery use normal server physics.
-6. **Learning and memory:** bounded policy weights, replay samples, failed routes, danger zones, mining cooldowns, player relationships and lessons persist across restarts.
+- **Model:** Qwen2.5-1.5B-Instruct, GGUF Q3_K_M.
+- **Model file:** approximately 924 MB (downloaded on first startup, not packed into the plugin JAR).
+- **Runtime:** llama.cpp JNI through `de.kherud:llama`; CPU runtime is shaded into the plugin JAR for supported x64 Windows/Linux and other upstream-supported CPU platforms.
+- **Integrity:** downloaded GGUF is checked against its expected SHA-256 before loading.
+- **Default limits:** 1 CPU thread by default (configurable up to 2), 2048-token context, 100–120 generated tokens, one inference worker and a bounded queue of 8 requests.
+- **Scheduling:** event-driven dialogue and low-frequency strategic planning (default 2400 ticks (120 seconds after the previous inference completes)); never run inference every tick.
+- **Storage:** `plugins/Igrok/models/qwen2.5-1.5b-instruct-q3_k_m.gguf`.
+- **License:** upstream Qwen2.5 model is Apache-2.0; see the model card and upstream repository before redistribution.
 
-## What changed in 1.0.0
+The model receives a bounded snapshot assembled on the Paper main thread: Minecraft knowledge, actual Paper recipe registry, visible blocks/entities, health, hunger, inventory/equipment, current goal and progress, skills, personality, player relationships and lessons from failed routes/deaths. Only the immutable text snapshot is passed to the AI worker; Bukkit objects are never accessed by the inference thread.
 
-- Removed the embedded DPP-GPT 260M model and the Linux/Windows llama.cpp native runtimes. They accounted for most of the previous ~178 MB JAR but only suggested high-level goals; they did not execute Minecraft actions.
-- Reduced the learned survival policy from 6,000/1,024 hidden units (~30.8 MB of weights) to 512/128 (~0.8 MB), cutting its weight storage and dense inference work by about 39x. The old oversized policy is reset once; replay and agent memories remain.
-- Removed model extraction, native process startup, loopback HTTP inference and the background inference queue.
-- Made the in-process Minecraft-aware planners authoritative for strategic decisions. No language-model output can cancel a verified task or bypass safety checks.
-- Chat uses the local intent, memory and personality system. It does not pretend that template-based dialogue is a general-purpose language model.
-- The build rejects oversized JARs and accidental reintroduction of embedded model/runtime assets. The Paper smoke test also verifies that the learned policy file stays below 1 MiB.
+The model can:
+1. Answer players in Russian using the current world state and compact dialogue examples.
+2. Propose the next strategic goal (explore, mine, hunt, sleep or idle) and a resource target.
+3. Explain its reasoning using known recipes, available resources and prior lessons.
 
-## Gameplay systems
+**Safety boundary:** model output is only a proposal. The deterministic Paper controllers validate resources, movement, block interactions, combat, permissions, TNT restrictions and survival priorities. The model cannot directly change the world, inventory or player state. Emergency survival and combat rules always outrank model suggestions.
+
+If the model is unavailable, download fails, the checksum is wrong or native initialization fails, the existing deterministic Java controllers continue operating and the plugin logs the reason. This fallback is not considered a successful neural-AI startup.
+
+## Minecraft behavior systems
 
 - Fake ServerPlayer registered with Paper's player list.
 - Safe world-spawn appearance and respawn.
 - Survival priorities: food, health, shelter, sleep and combat retreat.
 - Resource gathering, tool progression, crafting and mining.
 - Exploration with bounded scans and route-failure memory.
-- Navigation with route-risk scoring and stuck recovery.
+- Navigation with route-risk scoring, stuck recovery and failed-waypoint memory.
 - Hunting, farming checks, rain shelter and water rescue.
 - Construction through a checked blueprint executor.
 - Player dialogue, relationship memory, practical chat orders and permission checks.
 - Persistent inventory, compact memory, learned policy state and cooldowns.
 
-## Limitations
+## Knowledge and learning
 
-This is a model-free autonomous game agent, not human-level general intelligence. Its decisions are bounded by implemented behaviors and available Paper actions. It does not yet understand arbitrary natural language, invent unrestricted building designs, or operate every Minecraft GUI and redstone contraption.
-
-CI verifies compilation and selected Paper smoke scenarios. It does not prove that every world seed, structure, combat encounter or long-running survival session works perfectly. Real server testing remains necessary.
+- Minecraft progression, tool tiers, block affordances, hazards and common survival strategies are represented in the curated knowledge tree.
+- Recipe answers use the live Paper recipe registry, including registered server/datapack recipes.
+- `ai-data/dialogue-seed-ru.jsonl` contains 1,000 Russian dialogue seed examples (100 intents × 10 phrasings). These are retrieval/evaluation examples, not 1,000 separately trained conversations.
+- Navigation failures, dangerous areas, deaths, player preferences and policy rewards are persisted by the Java learning systems.
+- The GGUF checkpoint is a pretrained instruct model. The plugin does **not** claim to have fine-tuned its weights on the 1,000 examples; examples are supplied as prompt-time retrieval material.
 
 ## Installation
 
-1. Use Paper 1.21.4 and Java 21.
-2. Put `Igrok-1.0.0.jar` in `plugins/`.
-3. Start the server once and review `plugins/Igrok/config.yml`.
-4. Restart after changing startup/world-height settings.
+1. Use Paper 1.21.4 and Java 21 on a supported CPU platform.
+2. Put `Igrok-1.1.0.jar` in `plugins/`.
+3. Start the server with internet access for the first model download. The first startup downloads about 924 MB to `plugins/Igrok/models/`; subsequent starts reuse the verified file.
+4. Review `plugins/Igrok/config.yml`. Default AI limits are 1 CPU thread by default (configurable up to 2) and a 2048-token context.
+5. Restart after changing model or startup settings.
 
-No model download, Python installation or native runtime extraction is required.
+If the server is offline on first startup, set `ai.download-model: false` only when the verified GGUF file is already present. Without the model, chat falls back to the deterministic dialogue composer and neural strategic proposals remain unavailable.
 
 ## Build
 
 ```bash
 gradle clean build
 ```
+
+The shaded plugin JAR contains Java classes and native CPU inference runtime. The large GGUF weights are downloaded separately into the plugin data folder so the JAR stays manageable and the model can be updated independently.

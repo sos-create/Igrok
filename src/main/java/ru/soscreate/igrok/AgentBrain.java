@@ -113,6 +113,12 @@ final class AgentBrain {
     // Mining perception is limited to blocks the bot can actually see.
     private boolean manualWoodWideSearchRequired;
     private boolean manualWoodLastSearchWasWide;
+    private GoalPlanner.Goal aiSuggestedGoal = GoalPlanner.Goal.IDLE;
+    private String aiSuggestedResource = "NONE";
+    private String aiSuggestedReason = "";
+    private int aiSuggestionExpiresTick;
+    private int nextAiDecisionTick;
+    private boolean aiDecisionPending;
 
     AgentBrain(IgrokPlugin plugin, AgentMemory memory) {
         this.plugin = plugin;
@@ -585,6 +591,7 @@ final class AgentBrain {
             return;
         }
         survival.tick(bot, tickCounter);
+        requestAiStrategicAdvice();
 
         // A recent player attack temporarily overrides every voluntary activity.
         // This keeps an attack from behind from being overwritten by IDLE/MINE/FOLLOW.
@@ -1559,6 +1566,7 @@ final class AgentBrain {
             }
         }
 
+        chosen = applyAiStrategicAdvice(chosen, followed, threatDistance);
         if (chosen != goal) {
             plugin.getLogger().fine("[Igrok AI] " + goal + " -> " + chosen
                     + " | " + decisionReason);
@@ -1580,6 +1588,136 @@ final class AgentBrain {
             explorationRequested = true;
             nextExploreTick = tickCounter + 20 * (18 + (int) (personality.patience() * 25));
         }
+    }
+
+
+    /**
+     * Ask the local language model for a strategic proposal at a low frequency.
+     * The observation is assembled on the Paper thread; inference runs on the
+     * dedicated bounded worker. The model cannot override threats or player orders.
+     */
+    private void requestAiStrategicAdvice() {
+        LocalMinecraftMind mind = plugin.localMind();
+        if (mind == null || !mind.enabled() || aiDecisionPending || tickCounter < nextAiDecisionTick) return;
+        aiDecisionPending = true;
+        int planningInterval = Math.max(1200,
+                plugin.getConfig().getInt("ai.strategic-planning-interval-ticks", 1200));
+        nextAiDecisionTick = tickCounter + planningInterval;
+        String observation = localMindStrategicContext();
+        mind.chooseGameAction(observation).whenComplete((decision, error) -> {
+            if (!plugin.isEnabled()) return;
+            try {
+                Bukkit.getScheduler().runTask(plugin, () -> {
+                    aiDecisionPending = false;
+                    nextAiDecisionTick = tickCounter + planningInterval;
+                    if (error != null || decision == null) {
+                        plugin.getLogger().warning("[IgrokAI] STRATEGIC_MODEL_DECISION_FAILED: "
+                                + (error == null ? "invalid model response" : error.getClass().getSimpleName()));
+                        return;
+                    }
+                    try {
+                        aiSuggestedGoal = GoalPlanner.Goal.valueOf(decision.goal());
+                        aiSuggestedResource = decision.resource();
+                        aiSuggestedReason = decision.reason();
+                        aiSuggestionExpiresTick = tickCounter + 1200;
+                        plugin.getLogger().info("[IgrokAI] STRATEGIC_MODEL_DECISION_OK goal="
+                                + aiSuggestedGoal + " resource=" + aiSuggestedResource);
+                    } catch (IllegalArgumentException ignored) {
+                        aiSuggestedGoal = GoalPlanner.Goal.IDLE;
+                    }
+                });
+            } catch (org.bukkit.plugin.IllegalPluginAccessException ignored) {
+                // Server is stopping.
+            }
+        });
+    }
+
+
+    /**
+     * Compact observation for slow LLM planning. Keep only high-value facts so
+     * CPU inference does not repeatedly prefill thousands of low-priority tokens.
+     * This method is called on the Paper thread; only the resulting String leaves it.
+     */
+    String localMindStrategicContext() {
+        Player bot = plugin.controller().bukkitPlayer();
+        StringBuilder context = new StringBuilder(4200);
+        appendMindContext(context, "ПРАВИЛА ВЫЖИВАНИЯ И ПРОГРЕССИИ: ",
+                MinecraftKnowledgeBase.contextFor("выживание ресурсы инструменты добыча еда опасности"), 1050);
+        appendMindContext(context, "ЧТО Я ВИЖУ В МИРЕ: ", worldObservation(), 650);
+        if (bot != null && bot.isOnline()) {
+            context.append("ЗДОРОВЬЕ ").append(String.format(Locale.ROOT, "%.0f", bot.getHealth()))
+                    .append("/").append(String.format(Locale.ROOT, "%.0f", bot.getMaxHealth()))
+                    .append("; ГОЛОД ").append(bot.getFoodLevel()).append("/20; ОПЫТ ")
+                    .append(bot.getLevel()).append(". ИНВЕНТАРЬ: ");
+            boolean first = true;
+            int shown = 0;
+            for (ItemStack stack : bot.getInventory().getStorageContents()) {
+                if (stack == null || stack.getType().isAir()) continue;
+                if (!first) context.append(", ");
+                first = false;
+                context.append(BlockPerception.russianName(stack.getType())).append(" x").append(stack.getAmount());
+                if (++shown >= 12) break;
+            }
+            if (first) context.append("пуст");
+            context.append(".\n");
+        }
+        appendMindContext(context, "ТЕКУЩАЯ ЦЕЛЬ И ПРОГРЕСС: ",
+                goal.name() + "; " + state + "; " + decisionReason
+                        + "; добыто=" + minedThisTask + "; ресурс=" + miningMode, 340);
+        appendMindContext(context, "ЧЕРТЁЖ И НЕДОСТАЮЩИЕ МАТЕРИАЛЫ: ", craftingPlanSummary(), 300);
+        appendMindContext(context, "РЕЦЕПТЫ, ПОДТВЕРЖДЁННЫЕ СЕРВЕРОМ: ",
+                survival.recipeKnowledgeContext("полезные рецепты для текущего выживания", 600), 600);
+        String lessons = lastLesson;
+        if (!learnedFailedRoutes.isEmpty()) {
+            lessons += " Не возвращаться по неудачным маршрутам: "
+                    + String.join("; ", learnedFailedRoutes.subList(
+                            Math.max(0, learnedFailedRoutes.size() - 2), learnedFailedRoutes.size()));
+        }
+        appendMindContext(context, "УРОКИ ПОСЛЕ ОШИБОК: ", lessons, 300);
+        appendMindContext(context, "НАВЫКИ И ХАРАКТЕР: ",
+                personalityDescription() + "; " + skillSummary(), 300);
+        String result = context.toString();
+        return result.length() <= 4200 ? result : result.substring(0, 4200);
+    }
+
+    private GoalPlanner.Goal applyAiStrategicAdvice(GoalPlanner.Goal chosen,
+                                                     Player followed,
+                                                     double threatDistance) {
+        boolean replaceableGoal = chosen == GoalPlanner.Goal.IDLE
+                || (chosen == GoalPlanner.Goal.EXPLORE && exploreTarget == null && !explorationRequested)
+                || (chosen == GoalPlanner.Goal.MINE && miningTarget == null && minedThisTask == 0)
+                || (chosen == GoalPlanner.Goal.HUNT && foodTarget == null);
+        if (!replaceableGoal || manualOrderActive || followed != null
+                || threat != null || tickCounter > aiSuggestionExpiresTick
+                || aiSuggestedGoal == null || aiSuggestedGoal == GoalPlanner.Goal.IDLE
+                || aiSuggestedGoal == GoalPlanner.Goal.FLEE
+                || aiSuggestedGoal == GoalPlanner.Goal.DEFEND
+                || aiSuggestedGoal == GoalPlanner.Goal.FOLLOW) return chosen;
+        if (threatDistance < 7.0) return chosen;
+        GoalPlanner.Goal proposal = aiSuggestedGoal;
+        if (proposal == GoalPlanner.Goal.MINE && "FOOD".equals(aiSuggestedResource)) {
+            proposal = GoalPlanner.Goal.HUNT;
+        }
+        if (proposal == GoalPlanner.Goal.MINE) {
+            miningMode = switch (aiSuggestedResource) {
+                case "STONE" -> "stone";
+                case "COAL" -> "coal";
+                case "IRON" -> "iron";
+                default -> "wood";
+            };
+            miningRequested = true;
+            miningTarget = null;
+            miningTicks = 0;
+            resetProspectingForNewOrder();
+        } else if (proposal == GoalPlanner.Goal.EXPLORE) {
+            explorationRequested = true;
+            exploreTarget = null;
+        }
+        decisionReason = "Локальная нейросеть выбрала цель " + proposal + ": "
+                + (aiSuggestedReason.isBlank() ? "оценка текущего состояния мира" : aiSuggestedReason);
+        decisionConfidence = 0.72;
+        aiSuggestedGoal = GoalPlanner.Goal.IDLE;
+        return proposal;
     }
 
     private Monster findThreat(Player bot) {

@@ -1,10 +1,11 @@
 plugins {
     id "java"
     id "io.papermc.paperweight.userdev" version "2.0.0-beta.17"
+    id "com.github.johnrengelman.shadow" version "8.1.1"
 }
 
 group = "ru.soscreate"
-version = "1.0.1"
+version = "1.1.0"
 
 java {
     toolchain { languageVersion = JavaLanguageVersion.of(21) }
@@ -17,10 +18,20 @@ repositories {
 
 dependencies {
     paperweight.paperDevBundle("1.21.4-R0.1-SNAPSHOT")
+    implementation("de.kherud:llama:4.2.0")
 }
 
 tasks {
-    jar { archiveBaseName.set("Igrok") }
+    jar {
+        archiveBaseName.set("Igrok")
+        archiveClassifier.set("plain")
+    }
+    shadowJar {
+        archiveBaseName.set("Igrok")
+        archiveClassifier.set("")
+        mergeServiceFiles()
+    }
+    build.dependsOn shadowJar
     compileJava {
         options.release = 21
         options.encoding = "UTF-8"
