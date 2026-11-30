@@ -94,6 +94,9 @@ final class AgentBrain {
     // Failed exploration waypoints are remembered across restarts so random
     // waypoint selection cannot repeatedly send the bot into the same dead end.
     private final List<String> learnedFailedRoutes = new ArrayList<>();
+    // Compact, durable lessons let the language model see recurring mistakes,
+    // not only the most recent death. Categories are merged instead of growing forever.
+    private final List<String> learnedLessons = new ArrayList<>();
     private boolean learnedCombatCaution;
     private boolean learnedFoodCaution;
     private int combatDeaths;
@@ -443,6 +446,7 @@ final class AgentBrain {
         data.set("learning.combat-deaths", combatDeaths);
         data.set("learning.starvation-deaths", starvationDeaths);
         data.set("learning.last-lesson", lastLesson);
+        data.set("learning.lessons", new ArrayList<>(learnedLessons));
         survival.saveState(data);
         planner.saveState(data);
     }
@@ -481,7 +485,7 @@ final class AgentBrain {
             if (parts.length != 4) continue;
             try {
                 long failedAt = Long.parseLong(parts[3]);
-                if (now - failedAt <= 10L * 60L * 1000L) learnedFailedRoutes.add(entry);
+                if (now - failedAt <= 60L * 60L * 1000L) learnedFailedRoutes.add(entry);
             } catch (NumberFormatException ignored) { }
         }
         while (learnedFailedRoutes.size() > 24) learnedFailedRoutes.remove(0);
@@ -490,6 +494,12 @@ final class AgentBrain {
         combatDeaths = Math.max(0, data.getInt("learning.combat-deaths", 0));
         starvationDeaths = Math.max(0, data.getInt("learning.starvation-deaths", 0));
         lastLesson = data.getString("learning.last-lesson", "Пока не было смертельных ошибок.");
+        learnedLessons.clear();
+        for (String lesson : data.getStringList("learning.lessons")) {
+            if (lesson == null || lesson.isBlank()) continue;
+            learnedLessons.add(lesson.length() <= 280 ? lesson : lesson.substring(0, 280));
+        }
+        while (learnedLessons.size() > 12) learnedLessons.remove(0);
         survival.setLearnedFoodCaution(learnedFoodCaution);
         survival.loadState(data);
         planner.loadState(data);
@@ -1263,6 +1273,41 @@ final class AgentBrain {
         survival.rewardAutonomousDecision(reward);
     }
 
+    private void rememberLesson(String category, String lesson) {
+        if (category == null || category.isBlank() || lesson == null || lesson.isBlank()) return;
+        String key = category.toUpperCase(Locale.ROOT).replace('|', '/');
+        String cleanLesson = lesson.replace('|', '/').replaceAll("[\\p{Cntrl}&&[^\\n\\t]]", " ").trim();
+        int repetitions = 1;
+        for (int i = learnedLessons.size() - 1; i >= 0; i--) {
+            String[] parts = learnedLessons.get(i).split("\\|", 3);
+            if (parts.length < 3 || !parts[0].equals(key)) continue;
+            try { repetitions = Math.min(1000, Integer.parseInt(parts[1]) + 1); }
+            catch (NumberFormatException ignored) { repetitions = 2; }
+            learnedLessons.remove(i);
+            break;
+        }
+        learnedLessons.add(key + "|" + repetitions + "|" + cleanLesson);
+        while (learnedLessons.size() > 12) learnedLessons.remove(0);
+        lastLesson = cleanLesson;
+    }
+
+    private String learnedLessonsSummary() {
+        if (learnedLessons.isEmpty()) return "Пока нет накопленных повторяющихся уроков.";
+        StringBuilder summary = new StringBuilder();
+        int start = Math.max(0, learnedLessons.size() - 5);
+        for (int i = start; i < learnedLessons.size(); i++) {
+            String[] parts = learnedLessons.get(i).split("\\|", 3);
+            if (parts.length < 3) continue;
+            if (summary.length() > 0) summary.append("; ");
+            summary.append(parts[2]);
+            try {
+                int repetitions = Integer.parseInt(parts[1]);
+                if (repetitions > 1) summary.append(" (ошибка повторялась ").append(repetitions).append(" раз)");
+            } catch (NumberFormatException ignored) { }
+        }
+        return summary.toString();
+    }
+
     void learnFromDeath(Location deathLocation, String damageCause, String killerType) {
         rewardDecision(-0.80);
         String cause = damageCause == null ? "UNKNOWN" : damageCause.toUpperCase(Locale.ROOT);
@@ -1277,13 +1322,15 @@ final class AgentBrain {
                     + "|" + deathLocation.getBlockZ() + "|" + System.currentTimeMillis();
             learnedDangerZones.add(zone);
             while (learnedDangerZones.size() > 12) learnedDangerZones.remove(0);
-            lastLesson = switch (cause) {
-                case "FALL" -> "Погиб от падения: избегать опасных высот и маршрутов возле места гибели.";
-                case "LAVA", "FIRE", "FIRE_TICK", "HOT_FLOOR" -> "Погиб от огня или лавы: обходить опасный участок и не идти напрямик.";
-                case "VOID" -> "Погиб в пустоте: не приближаться к краю и опасным обрывам.";
-                case "DROWNING" -> "Погиб под водой: избегать долгого пребывания под водой.";
-                default -> "Погиб из-за опасного окружения: обходить место гибели.";
+            String terrainLesson = switch (cause) {
+                case "FALL" -> "Погиб от падения: избегать опасных высот, проверять перепады высоты и обходить место гибели.";
+                case "LAVA", "FIRE", "FIRE_TICK", "HOT_FLOOR" -> "Погиб от огня или лавы: не идти напрямик, искать обход и не пересекать опасный участок.";
+                case "VOID" -> "Погиб в пустоте: держаться дальше от краёв, мостов без ограждений и опасных обрывов.";
+                case "DROWNING" -> "Погиб под водой: не нырять надолго без запаса воздуха, искать берег и выходить на поверхность.";
+                case "SUFFOCATION" -> "Погиб от удушья: не прокладывать путь через плотные блоки и проверять свободное пространство.";
+                default -> "Погиб из-за опасного окружения: обходить место гибели и выбирать проверенный путь.";
             };
+            rememberLesson("TERRAIN:" + cause, terrainLesson);
         }
         if (cause.startsWith("ENTITY_") || cause.equals("PROJECTILE") || cause.equals("MAGIC")
                 || cause.equals("POISON") || cause.equals("WITHER") || !killer.isBlank()) {
@@ -1291,13 +1338,17 @@ final class AgentBrain {
             learnedFoodCaution = true;
             combatDeaths++;
             survival.setLearnedFoodCaution(true);
-            lastLesson = "Погиб в бою" + (killer.isBlank() ? "" : " от " + killer.toLowerCase(Locale.ROOT))
-                    + ": раньше восстанавливать здоровье, держать дистанцию и отступать при опасности.";
+            String combatLesson = "Погиб в бою" + (killer.isBlank() ? "" : " от " + killer.toLowerCase(Locale.ROOT))
+                    + ": заранее восстанавливать здоровье, есть при снижении здоровья, не окружать себя мобами, "
+                    + "использовать подходящее оружие и отступать, если бой становится невыгодным.";
+            rememberLesson("COMBAT:" + (killer.isBlank() ? cause : killer), combatLesson);
         } else if (cause.equals("STARVATION")) {
             learnedFoodCaution = true;
             starvationDeaths++;
             survival.setLearnedFoodCaution(true);
-            lastLesson = "Погиб от голода: еда и её запас теперь имеют более высокий приоритет.";
+            rememberLesson("SURVIVAL:STARVATION",
+                    "Погиб от голода: поддерживать запас еды, не уходить далеко с пустым инвентарём "
+                            + "и пополнять пищу до длительной добычи или исследования.");
         }
         plugin.getLogger().fine("Igrok запомнил ошибку: " + lastLesson);
     }
@@ -1334,7 +1385,7 @@ final class AgentBrain {
             if (parts.length != 4 || !parts[0].equals(world)) continue;
             try {
                 long failedAt = Long.parseLong(parts[3]);
-                if (now - failedAt > 10L * 60L * 1000L) continue;
+                if (now - failedAt > 60L * 60L * 1000L) continue;
                 double dx = candidate.getBlockX() - Integer.parseInt(parts[1]);
                 double dz = candidate.getBlockZ() - Integer.parseInt(parts[2]);
                 if (dx * dx + dz * dz <= 12.0 * 12.0) return true;
@@ -1683,13 +1734,21 @@ final class AgentBrain {
         appendMindContext(context, "ЧЕРТЁЖ И НЕДОСТАЮЩИЕ МАТЕРИАЛЫ: ", craftingPlanSummary(), 240);
         appendMindContext(context, "РЕЦЕПТЫ, ПОДТВЕРЖДЁННЫЕ СЕРВЕРОМ: ",
                 survival.recipeKnowledgeContext("полезные рецепты для текущего выживания", 400), 400);
-        String lessons = lastLesson;
-        if (!learnedFailedRoutes.isEmpty()) {
-            lessons += " Не возвращаться по неудачным маршрутам: "
-                    + String.join("; ", learnedFailedRoutes.subList(
-                            Math.max(0, learnedFailedRoutes.size() - 2), learnedFailedRoutes.size()));
+        String lessons = lastLesson + "; долговременная память ошибок: " + learnedLessonsSummary()
+                + "; смертей в бою=" + combatDeaths + ", от голода=" + starvationDeaths
+                + "; осторожность в бою=" + learnedCombatCaution
+                + ", запас еды повышен=" + learnedFoodCaution;
+        if (!learnedDangerZones.isEmpty()) {
+            lessons += "; опасные зоны, куда не стоит возвращаться: "
+                    + String.join("; ", learnedDangerZones.subList(
+                            Math.max(0, learnedDangerZones.size() - 3), learnedDangerZones.size()));
         }
-        appendMindContext(context, "УРОКИ ПОСЛЕ ОШИБОК: ", lessons, 240);
+        if (!learnedFailedRoutes.isEmpty()) {
+            lessons += " Не повторять неудачные маршруты: "
+                    + String.join("; ", learnedFailedRoutes.subList(
+                            Math.max(0, learnedFailedRoutes.size() - 3), learnedFailedRoutes.size()));
+        }
+        appendMindContext(context, "УРОКИ ПОСЛЕ ОШИБОК И ДОЛГОВРЕМЕННЫЙ ОПЫТ: ", lessons, 420);
         appendMindContext(context, "НАВЫКИ И ХАРАКТЕР: ",
                 personalityDescription() + "; " + skillSummary(), 200);
         String result = context.toString();
