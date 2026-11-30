@@ -1658,7 +1658,7 @@ final class AgentBrain {
                 if (++shown >= 12) break;
             }
             if (first) context.append("пуст");
-            context.append(".\\n");
+            context.append(".\n");
         }
         appendMindContext(context, "ТЕКУЩАЯ ЦЕЛЬ И ПРОГРЕСС: ",
                 goal.name() + "; " + state + "; " + decisionReason
