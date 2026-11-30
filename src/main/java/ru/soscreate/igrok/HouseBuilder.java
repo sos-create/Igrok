@@ -633,12 +633,21 @@ final class HouseBuilder {
         // A previous autonomous shelter task must not make this isolated CI test
         // depend on whatever the agent happened to be doing before the test began.
         if (isBuilding()) cancel(false);
+        actor = bot;
         completed = true;
-        completedProjects.add("watchtower");
-        completedProjects.add("workshop");
+
+        // This integration test is specifically for the decorative placement
+        // controller, not for strategic project selection. Mark every functional
+        // project that normally precedes decoration as already satisfied so new
+        // settlement branches cannot change the deterministic test target.
+        completedProjects.addAll(Set.of("watchtower", "workshop", "smeltery",
+                "storage_hut", "animal_pen", "flower_garden", "piston_lab"));
+        // Always test the first decorative blueprint, even if a test fixture is
+        // reused. The actual settlement progression remains unaffected outside CI.
+        completedProjects.remove("decor_1");
         plugin.skills().gain("building", 1000);
 
-        String next = nextProjectType();
+        String next = nextProjectType(bot);
         if (!"decor_1".equals(next)) {
             plugin.getLogger().severe("[IgrokAI] DECORATION_SMOKE_TEST_PREP_FAILED: expected decor_1, selected="
                     + next + ", buildingLevel=" + plugin.skills().level("building")
