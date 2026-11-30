@@ -89,12 +89,12 @@ final class LocalMinecraftMind implements AutoCloseable {
                                     + "<|im_start|>user\nПроверка локального вывода.<|im_end|>\n"
                                     + "<|im_start|>assistant\n")
                             .setNPredict(12).setTemperature(0.0f));
-                    if (runtimeProbe == null || runtimeProbe.isBlank()) {
+                    if (runtimeProbe == null || !runtimeProbe.toUpperCase(Locale.ROOT).contains("AI_RUNTIME_OK")) {
                         throw new IllegalStateException("llama.cpp returned an empty runtime self-test");
                     }
                     ready = true;
                     plugin.getLogger().info("[IgrokAI] AI_RUNTIME_SELF_TEST_OK output="
-                            + safe(runtimeProbe.replaceAll("[\\\\p{Cntrl}]", " "), 48));
+                            + safe(runtimeProbe, 48));
                     plugin.getLogger().info("[IgrokAI] Qwen2.5-1.5B-Instruct Q3_K_M загружена; "
                             + "локальный вывод включён, CPU threads=" + threads
                             + ", context=" + context + ".");
@@ -341,7 +341,8 @@ final class LocalMinecraftMind implements AutoCloseable {
     @Override
     public void close() {
         if (!closed.compareAndSet(false, true)) return;
-        worker.execute(this::closeModel);
+        worker.getQueue().clear();
+        try { worker.execute(this::closeModel); } catch (RuntimeException ignored) { }
         worker.shutdown();
         try {
             if (!worker.awaitTermination(5, TimeUnit.SECONDS)) worker.shutdownNow();
