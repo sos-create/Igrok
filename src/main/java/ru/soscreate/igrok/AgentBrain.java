@@ -386,13 +386,20 @@ final class AgentBrain {
         appendMindContext(context, "НАВЫКИ И РЕЦЕПТНЫЙ ОПЫТ: ", skillSummary(), 360);
         appendMindContext(context, "МОЙ ЧЕРТЁЖ И НЕДОСТАЮЩИЕ МАТЕРИАЛЫ: ",
                 craftingPlanSummary(), 420);
-        String lessons = lastLesson;
+        String lessons = lastLesson + "; долговременный опыт: " + learnedLessonsSummary()
+                + "; смертей в бою=" + combatDeaths + ", от голода=" + starvationDeaths
+                + "; повышенная осторожность в бою=" + learnedCombatCaution
+                + ", запас еды=" + learnedFoodCaution;
+        if (!learnedDangerZones.isEmpty()) {
+            lessons += "; опасные зоны: " + String.join("; ", learnedDangerZones.subList(
+                    Math.max(0, learnedDangerZones.size() - 2), learnedDangerZones.size()));
+        }
         if (!learnedFailedRoutes.isEmpty()) {
-            lessons += " Неудачные маршруты, куда не следует слепо возвращаться: "
+            lessons += "; не повторять вслепую неудачные маршруты: "
                     + String.join("; ", learnedFailedRoutes.subList(
                             Math.max(0, learnedFailedRoutes.size() - 3), learnedFailedRoutes.size()));
         }
-        appendMindContext(context, "МОИ УРОКИ ПОСЛЕ ОШИБОК: ", lessons, 360);
+        appendMindContext(context, "МОИ УРОКИ И НАКОПЛЕННЫЙ ОПЫТ: ", lessons, 720);
 
         if (playerId != null) {
             appendMindContext(context, "ОТНОШЕНИЕ К ИГРОКУ: ", memory.playerSummary(playerId), 180);
