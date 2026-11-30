@@ -98,6 +98,17 @@ final class LocalMinecraftMind implements AutoCloseable {
                     plugin.getLogger().info("[IgrokAI] Qwen2.5-1.5B-Instruct Q3_K_M загружена; "
                             + "локальный вывод включён, CPU threads=" + threads
                             + ", context=" + context + ".");
+                    if (Boolean.getBoolean("igrok.test.ai")) {
+                        ask("CI", "Привет. Какая у тебя текущая цель?",
+                                "Ты находишься в мире выживания. Текущая цель: собрать древесину и построить убежище.")
+                                .whenComplete((answer, error) -> {
+                                    if (error == null && answer != null && !answer.reply().isBlank()) {
+                                        plugin.getLogger().info("[IgrokAI] CHAT_MODEL_SELF_TEST_OK");
+                                    } else {
+                                        plugin.getLogger().severe("[IgrokAI] CHAT_MODEL_SELF_TEST_FAILED");
+                                    }
+                                });
+                    }
                 } catch (Throwable error) {
                     plugin.getLogger().log(Level.SEVERE,
                             "[IgrokAI] Не удалось загрузить локальную нейросеть. "
