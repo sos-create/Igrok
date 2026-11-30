@@ -438,7 +438,7 @@ final class LocalMinecraftMind implements AutoCloseable {
         StringBuilder result = new StringBuilder();
         for (DialogueExample example : best) {
             if (example == null) continue;
-            if (result.length() > 0) result.append('\\n');
+            if (result.length() > 0) result.append('\n');
             result.append(example.original());
         }
         return result.toString();
