@@ -41,7 +41,7 @@ jobs:
           assert all(row.get("player") and row.get("assistant") and row.get("intent") for row in rows)
           print(f"Validated {len(rows)} Russian dialogue examples.")
           PY
-      - name: Verify compact model-free JAR
+      - name: Verify shaded llama.cpp runtime JAR
         shell: bash
         run: |
           grep -Fq "version: 1.1.0" src/main/resources/plugin.yml
@@ -159,10 +159,10 @@ jobs:
           gradle-version: "8.14.3"
       - name: Build plugin
         run: gradle clean build
-      - name: Verify compact model-free JAR
+      - name: Verify shaded llama.cpp runtime JAR
         shell: pwsh
         run: |
-          $jar = $jar = Get-Item "build/libs/Igrok-1.1.0.jar"
+          $jar = Get-Item "build/libs/Igrok-1.1.0.jar"
           if ($jar.Length -ge 52428800) { throw "Igrok shaded runtime JAR unexpectedly exceeds 50 MiB." }
           @'
           import zipfile
@@ -172,7 +172,7 @@ jobs:
               names = set(archive.namelist())
               corrupt = archive.testzip()
               assert corrupt is None, f"Corrupt JAR entry: {corrupt}"
-              assert not any(name.startswith("embedded-ai/") for name in names), "Unexpected embedded model/runtime assets"
+              assert any(name.startswith("de/kherud/llama/") for name in names), "llama.cpp Java/native runtime missing from plugin JAR"\n    assert not any(name.endswith(".gguf") for name in names), "Large model must not be embedded in JAR"
               corpus_name = "ai-data/dialogue-seed-ru.jsonl"
               assert corpus_name in names, "Dialogue corpus missing from JAR resources"
               import json
