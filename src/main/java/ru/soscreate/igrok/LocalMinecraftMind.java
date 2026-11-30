@@ -264,7 +264,7 @@ final class LocalMinecraftMind implements AutoCloseable {
                 содержимое инвентаря, координаты, события и возможности. Если не знаешь — скажи
                 честно. Игровые действия выполняются отдельными проверенными контроллерами.
                 """.strip() + "\nПримеры манеры общения (это примеры, не факты текущего мира):\n"
-                + safe(examples, 900) + "\nСостояние Minecraft:\n" + safe(context, 6500)
+                + safe(examples, 900) + "\nСостояние Minecraft:\n" + safe(context, 4200)
                 + "\n<|im_end|>\n<|im_start|>user\n" + safe(player, 48) + ": "
                 + safe(message, 500) + "\n<|im_end|>\n<|im_start|>assistant\n";
     }
