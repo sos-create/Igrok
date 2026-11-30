@@ -8,7 +8,7 @@ Igrok is a server-side player agent for **Paper 1.21.4 / Java 21**. It uses a re
 - **Model file:** approximately 924 MB (downloaded on first startup, not packed into the plugin JAR).
 - **Runtime:** llama.cpp JNI through `de.kherud:llama`; CPU runtime is shaded into the plugin JAR for supported x64 Windows/Linux and other upstream-supported CPU platforms.
 - **Integrity:** downloaded GGUF is checked against its expected SHA-256 before loading.
-- **Default limits:** 1 CPU thread by default (configurable up to 2), 2048-token context, 128–180 generated tokens, one inference worker and a bounded queue of 8 requests.
+- **Default limits:** 1 CPU thread by default (configurable up to 2), 2048-token context, 100–120 generated tokens, one inference worker and a bounded queue of 8 requests.
 - **Scheduling:** event-driven dialogue and low-frequency strategic planning (default 2400 ticks (120 seconds after the previous inference completes)); never run inference every tick.
 - **Storage:** `plugins/Igrok/models/qwen2.5-1.5b-instruct-q3_k_m.gguf`.
 - **License:** upstream Qwen2.5 model is Apache-2.0; see the model card and upstream repository before redistribution.
