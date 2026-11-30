@@ -44,20 +44,20 @@ jobs:
       - name: Verify compact model-free JAR
         shell: bash
         run: |
-          grep -Fq "version: 1.0.1" src/main/resources/plugin.yml
-          grep -Fq 'version = "1.0.1"' build.gradle
-          JAR="$(find build/libs -maxdepth 1 -name 'Igrok-*.jar' -print -quit)"
+          grep -Fq "version: 1.1.0" src/main/resources/plugin.yml
+          grep -Fq 'version = "1.1.0"' build.gradle
+          JAR="$(find build/libs -maxdepth 1 -name 'Igrok-1.1.0.jar' -print -quit)"
           test -n "$JAR"
           SIZE="$(stat -c%s "$JAR")"
           echo "Igrok JAR size: $SIZE bytes"
-          test "$SIZE" -lt 15728640
+          test "$SIZE" -lt 52428800
           python3 - "$JAR" <<'PY'
           import sys, zipfile
           with zipfile.ZipFile(sys.argv[1]) as archive:
               names = set(archive.namelist())
               bad = archive.testzip()
               assert bad is None, f"Corrupt JAR entry: {bad}"
-              assert not any(name.startswith("embedded-ai/") for name in names), "Unexpected embedded model/runtime assets"
+              assert any(name.startswith("de/kherud/llama/") for name in names), "llama.cpp Java/native runtime missing from plugin JAR"\n              assert not any(name.endswith(".gguf") for name in names), "Large model must be downloaded to plugin data, not embedded in JAR"
               corpus_name = "ai-data/dialogue-seed-ru.jsonl"
               assert corpus_name in names, "Dialogue corpus missing from JAR resources"
               import json
@@ -69,7 +69,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Igrok-Paper-1.21.4
-          path: build/libs/Igrok-*.jar
+          path: build/libs/Igrok-1.1.0.jar
           if-no-files-found: error
       - name: Download Paper 1.21.4 build 232
         shell: bash
@@ -98,9 +98,14 @@ jobs:
           max-players=4
           motd=Igrok model-free smoke test
           EOF
+          mkdir -p runtime/plugins/Igrok/models
+          curl -fL --retry 3 --connect-timeout 30 --max-time 900 \
+            "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q3_k_m.gguf" \
+            -o runtime/plugins/Igrok/models/qwen2.5-1.5b-instruct-q3_k_m.gguf
+          echo "58cb5c05ecef48e82961f1a2be6544145ea26136f69dddda4bbbd092f0e4b993  runtime/plugins/Igrok/models/qwen2.5-1.5b-instruct-q3_k_m.gguf" | sha256sum -c -
           cd runtime
           set +e
-          timeout --signal=TERM --kill-after=15s 180s java -Digrok.test.respawn=true -Digrok.test.mining=true -Digrok.test.exploration=true -Xms512M -Xmx2G -jar paper.jar --nogui > server.log 2>&1
+          timeout --signal=TERM --kill-after=15s 300s java -Digrok.test.respawn=true -Digrok.test.mining=true -Digrok.test.exploration=true -Xms512M -Xmx2G -jar paper.jar --nogui > server.log 2>&1
           result=$?
           set -e
           cat server.log
@@ -109,7 +114,7 @@ jobs:
             exit "$result"
           fi
           grep -Fq "Igrok spawned successfully on the world-spawn surface" server.log
-          grep -Fq "[IgrokAI] SPAWN_SURFACE_OK" server.log
+          grep -Fq "[IgrokAI] AI_RUNTIME_SELF_TEST_OK" server.log\n          grep -Fq "[IgrokAI] Qwen2.5-1.5B-Instruct Q3_K_M загружена" server.log\n          grep -Fq "[IgrokAI] SPAWN_SURFACE_OK" server.log
           grep -Fq "[IgrokAI] AUTONOMY_ARBITRATION_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] RAIN_SHELTER_WATCHDOG_SELF_TEST_OK timeout-ticks=160" server.log
           grep -Fq "[IgrokAI] FOOD_NUTRITION_SELF_TEST_OK" server.log
@@ -136,7 +141,7 @@ jobs:
             echo "Paper reported an Igrok startup, chunk, or shutdown error."
             exit 1
           fi
-          echo "Linux Paper model-free survival smoke test passed."
+          echo "Linux Paper + local Qwen model survival smoke test passed."
 
   build-windows:
     runs-on: windows-latest
@@ -157,12 +162,12 @@ jobs:
       - name: Verify compact model-free JAR
         shell: pwsh
         run: |
-          $jar = Get-Item "build/libs/Igrok-1.0.1.jar"
-          if ($jar.Length -ge 15728640) { throw "Model-free Igrok JAR unexpectedly exceeds 15 MiB." }
+          $jar = $jar = Get-Item "build/libs/Igrok-1.1.0.jar"
+          if ($jar.Length -ge 52428800) { throw "Igrok shaded runtime JAR unexpectedly exceeds 50 MiB." }
           @'
           import zipfile
           from pathlib import Path
-          jar = Path("build/libs/Igrok-1.0.1.jar")
+          jar = Path("build/libs/Igrok-1.1.0.jar")
           with zipfile.ZipFile(jar) as archive:
               names = set(archive.namelist())
               corrupt = archive.testzip()
@@ -193,15 +198,15 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.1
+          tag_name: v1.1.0
           target_commitish: main
-          name: Igrok 1.0.1 — model-free Paper 1.21.4
+          name: Igrok 1.1.0 — local Qwen AI for Paper 1.21.4
           body: |
             Igrok 1.0.1 для Paper 1.21.4.
             Удалены встроенная языковая модель и нативные llama.cpp runtime.
             Стратегические решения принимает внутренняя Minecraft-aware система планирования.
             Linux и Windows: сборка; Linux дополнительно проверяет запуск Paper, добычу, исследование, смерть и возрождение.
-          files: dist/Igrok-1.0.1.jar
+          files: dist/Igrok-1.1.0.jar
           fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
