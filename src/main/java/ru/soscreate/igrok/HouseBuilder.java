@@ -53,6 +53,7 @@ final class HouseBuilder {
     private String projectType = "shelter";
     private final Set<String> completedProjects = new HashSet<>();
     private Material wallMaterial = Material.OAK_PLANKS;
+    private Material decorationLightMaterial;
     private Material glassMaterial;
     private Material doorMaterial;
     private AgentNavigator navigator;
@@ -83,6 +84,8 @@ final class HouseBuilder {
         data.set("builder.cursor", cursor);
         data.set("builder.placed", placed);
         data.set("builder.wall-material", wallMaterial.name());
+        data.set("builder.decoration-light-material",
+                decorationLightMaterial == null ? "" : decorationLightMaterial.name());
         data.set("builder.glass-material", glassMaterial == null ? "" : glassMaterial.name());
         data.set("builder.door-material", doorMaterial == null ? "" : doorMaterial.name());
     }
@@ -121,6 +124,7 @@ final class HouseBuilder {
         }
 
         wallMaterial = materialOr(data.getString("builder.wall-material", ""), Material.OAK_PLANKS);
+        decorationLightMaterial = optionalMaterial(data.getString("builder.decoration-light-material", ""));
         glassMaterial = optionalMaterial(data.getString("builder.glass-material", ""));
         doorMaterial = optionalMaterial(data.getString("builder.door-material", ""));
         plan.clear();
@@ -509,6 +513,7 @@ final class HouseBuilder {
 
     private void choosePalette() {
         wallMaterial = mostCommonSuffix("_PLANKS", Material.OAK_PLANKS);
+        decorationLightMaterial = count(actor, Material.TORCH) >= 4 ? Material.TORCH : null;
         glassMaterial = count(actor, Material.GLASS_PANE) >= 3 ? Material.GLASS_PANE
                 : count(actor, Material.GLASS) >= 3 ? Material.GLASS : null;
         doorMaterial = firstAvailableDoor();
@@ -940,6 +945,7 @@ final class HouseBuilder {
                     for (int z : new int[]{-2, 2}) {
                         add(x, 1, z, wallMaterial);
                         add(x, 2, z, wallMaterial);
+                        if (decorationLightMaterial != null) add(x, 3, z, decorationLightMaterial);
                     }
                 }
             }
@@ -953,6 +959,10 @@ final class HouseBuilder {
                 for (int z : new int[]{-3, 3}) {
                     add(-1, 1, z, wallMaterial);
                     add(1, 1, z, wallMaterial);
+                    if (decorationLightMaterial != null) {
+                        add(-1, 2, z, decorationLightMaterial);
+                        add(1, 2, z, decorationLightMaterial);
+                    }
                 }
             }
             case 2 -> {
@@ -968,6 +978,11 @@ final class HouseBuilder {
                 for (int x = -1; x <= 1; x++) {
                     for (int z = -1; z <= 1; z++) {
                         if (Math.abs(x) == 1 || Math.abs(z) == 1) add(x, 4, z, wallMaterial);
+                    }
+                }
+                if (decorationLightMaterial != null) {
+                    for (int[] light : new int[][]{{-1, 0}, {1, 0}, {0, -1}, {0, 1}}) {
+                        add(light[0], 5, light[1], decorationLightMaterial);
                     }
                 }
             }
@@ -987,6 +1002,9 @@ final class HouseBuilder {
                 for (int[] column : new int[][]{{-2, 0}, {2, 0}, {0, -2}, {0, 2}}) {
                     add(column[0], 1, column[1], wallMaterial);
                     add(column[0], 2, column[1], wallMaterial);
+                    if (decorationLightMaterial != null) {
+                        add(column[0], 3, column[1], decorationLightMaterial);
+                    }
                 }
             }
         }
