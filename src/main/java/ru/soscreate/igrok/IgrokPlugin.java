@@ -93,6 +93,7 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         getConfig().addDefault("chunks.active-radius", 1);
         getConfig().addDefault("chunks.scout-cache", 24);
         getConfig().addDefault("chunks.max-async-loads", 2);
+        getConfig().addDefault("building.max-decorative-projects", 6);
         getConfig().addDefault("ai.enabled", true);
         getConfig().addDefault("ai.download-model", true);
         getConfig().addDefault("ai.model-file", "models/qwen2.5-1.5b-instruct-q3_k_m.gguf");
@@ -126,6 +127,10 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         controller = new FakePlayerController(this);
         chunkAreaManager = new ChunkAreaManager(this, controller);
         houseBuilder = new HouseBuilder(this);
+        if (!HouseBuilder.decorationBlueprintSelfTest()) {
+            throw new IllegalStateException("Igrok decorative blueprint self-test failed");
+        }
+        getLogger().info("[IgrokAI] DECORATION_BLUEPRINT_SELF_TEST_OK variants=4 maxProjects=16");
         memory = new AgentMemory(getDataFolder());
         memory.load();
         if (!AgentMemory.compactionSelfTest()) {
