@@ -1964,15 +1964,15 @@ final class AgentBrain {
                 || (chosen == GoalPlanner.Goal.EXPLORE && exploreTarget == null && !explorationRequested)
                 || (chosen == GoalPlanner.Goal.MINE && miningTarget == null && minedThisTask == 0)
                 || (chosen == GoalPlanner.Goal.HUNT && foodTarget == null);
+        boolean idleHousePlanReady = "HOUSE_BUILD".equals(aiSuggestedCombo)
+                && hasReadyConstructionProject(plugin.controller().bukkitPlayer());
+        boolean idleProposalRejected = aiSuggestedGoal == GoalPlanner.Goal.IDLE && !idleHousePlanReady;
         if (!replaceableGoal || manualOrderActive || followed != null
                 || threat != null || tickCounter > aiSuggestionExpiresTick
-                || aiSuggestedGoal == null
-                || (aiSuggestedGoal == GoalPlanner.Goal.IDLE
-                    && !("HOUSE_BUILD".equals(aiSuggestedCombo)
-                        && hasReadyConstructionProject(plugin.controller().bukkitPlayer())))
+                || aiSuggestedGoal == null || idleProposalRejected
                 || aiSuggestedGoal == GoalPlanner.Goal.FLEE
                 || aiSuggestedGoal == GoalPlanner.Goal.DEFEND
-                || aiSuggestedGoal == GoalPlanner.Goal.FOLLOW)) return chosen;
+                || aiSuggestedGoal == GoalPlanner.Goal.FOLLOW) return chosen;
         if (threatDistance < 7.0) return chosen;
         GoalPlanner.Goal proposal = aiSuggestedGoal;
         String selectedResource = aiSuggestedResource;
