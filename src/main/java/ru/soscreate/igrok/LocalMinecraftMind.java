@@ -111,6 +111,10 @@ final class LocalMinecraftMind implements AutoCloseable {
                         throw new IllegalStateException("Strategic response parser self-test failed");
                     }
                     plugin.getLogger().info("[IgrokAI] STRATEGIC_PARSER_SELF_TEST_OK");
+                    if (!strategicComboParserSelfTest()) {
+                        throw new IllegalStateException("Strategic combo parser self-test failed");
+                    }
+                    plugin.getLogger().info("[IgrokAI] STRATEGIC_COMBO_PARSER_SELF_TEST_OK");
                     retryAttempts.set(0);
                     ready = true;
                     plugin.getLogger().info("[IgrokAI] AI_RUNTIME_SELF_TEST_OK output="
