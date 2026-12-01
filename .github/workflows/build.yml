@@ -155,7 +155,8 @@ jobs:
           grep -Fq "[IgrokAI] STRATEGIC_COMBO_PARSER_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] CHAT_MODEL_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] STRATEGIC_MODEL_DECISION_OK" server.log
-          grep -E -q "\\[IgrokAI\\] STRATEGIC_MODEL_DECISION_OK .*combo=(SAFE_EXPLORE|TREE_HARVEST|STONE_TUNNEL|ORE_STAIRCASE|SMART_RESOURCE_SEARCH|HOUSE_BUILD|HUNT_AND_COOK|SURVIVAL_RECOVERY)" server.log
+          grep -E -q "\\[IgrokAI\\] STRATEGIC_MODEL_DECISION_OK .*combo=(SAFE_EXPLORE|TREE_HARVEST|STONE_TUNNEL|ORE_STAIRCASE|SMART_RESOURCE_SEARCH|HOUSE_BUILD|HUNT_AND_COOK|NIGHT_REST|SURVIVAL_RECOVERY)" server.log
+          grep -Fq "[IgrokAI] ALGORITHM_PLAN_SELECTED source=QWEN" server.log
           DECISIONS="$(grep -Fc "[IgrokAI] STRATEGIC_MODEL_DECISION_OK" server.log)"
           test "$DECISIONS" -le 5
           echo "Neural strategic decisions in smoke test: $DECISIONS"
