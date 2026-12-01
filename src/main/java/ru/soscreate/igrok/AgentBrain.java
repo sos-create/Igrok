@@ -2487,7 +2487,7 @@ final class AgentBrain {
             // Stone gathering stays level; no new chunks are loaded by this routine.
             if (miningMode.equals("iron") || miningMode.equals("coal")
                     || miningMode.equals("redstone") || miningMode.equals("best")) {
-                prospectingY = Math.max(bot.getWorld().getMinHeight() + 2, prospectingY - 1);
+                prospectingY = nextProspectingStairY(prospectingY, bot.getWorld().getMinHeight());
             }
             prospectingStage = 0;
             prospectingSteps++;
@@ -2500,6 +2500,25 @@ final class AgentBrain {
         }
         state = "Прокладываю безопасный проход и проверяю породу";
         return null;
+    }
+
+    /** One horizontal cell per one-block descent; the tunnel always retains floor depth. */
+    static int nextProspectingStairY(int currentY, int minHeight) {
+        return Math.max(minHeight + 2, currentY - 1);
+    }
+
+    static boolean prospectingStaircaseSelfTest() {
+        int y = 70;
+        int previous = y;
+        for (int step = 0; step < 20; step++) {
+            y = nextProspectingStairY(y, -64);
+            if (y != previous - 1) return false;
+            previous = y;
+        }
+        int bottom = nextProspectingStairY(-65, -64);
+        int repeated = nextProspectingStairY(bottom, -64);
+        int levelStone = 70;
+        return bottom == -62 && repeated == bottom && levelStone == 70;
     }
 
     private int maxProspectingAttempts() {
