@@ -173,6 +173,7 @@ jobs:
           grep -Fq "[IgrokAI] SETTLEMENT_BLUEPRINT_SELF_TEST_OK projects=18" server.log
           grep -Fq "[IgrokAI] PRACTICAL_ORDER_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] RESPAWN_SMOKE_TEST_OK" server.log
+          grep -Fq "[IgrokAI] VISION_LINE_OF_SIGHT_SMOKE_TEST_OK exposed=true hiddenThroughWall=false" server.log
           grep -Fq "[IgrokAI] MINING_SMOKE_TEST_OK" server.log
           grep -Fq "[IgrokAI] EXPLORATION_SMOKE_TEST_OK" server.log
           grep -Fq "[IgrokAI] DECORATION_SMOKE_TEST_OK project=decor_1" server.log
@@ -181,7 +182,7 @@ jobs:
           POLICY_SIZE="$(stat -c%s "$POLICY")"
           test "$POLICY_SIZE" -lt 1048576
           echo "Compact learned policy size: $POLICY_SIZE bytes"
-          if grep -E "MINING_SMOKE_TEST_FAILED|EXPLORATION_SMOKE_TEST_FAILED|DECORATION_SMOKE_TEST_FAILED" server.log; then
+          if grep -E "VISION_SMOKE_TEST_FAILED|MINING_SMOKE_TEST_FAILED|EXPLORATION_SMOKE_TEST_FAILED|DECORATION_SMOKE_TEST_FAILED" server.log; then
             echo "Igrok failed a real mining, exploration, or construction movement smoke test."
             exit 1
           fi
