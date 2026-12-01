@@ -1245,20 +1245,21 @@ final class AgentNavigator {
                 || material.getHardness() < 0.0F || material.getHardness() > 5.0F) return false;
         String name = material.name();
         if (name.endsWith("_LOG") || name.endsWith("_LEAVES")) return true;
+        // Restrict automatic excavation to low-impact terrain and organic
+        // obstacles. Solid masonry/stone bricks are deliberately excluded because
+        // a material type alone cannot distinguish natural rock from old player builds.
         return switch (name) {
-            case "STONE", "COBBLESTONE", "MOSSY_COBBLESTONE", "DEEPSLATE",
-                    "COBBLED_DEEPSLATE", "TUFF", "CALCITE", "GRANITE", "DIORITE",
-                    "ANDESITE", "DIRT", "COARSE_DIRT", "ROOTED_DIRT", "GRASS_BLOCK",
-                    "PODZOL", "MYCELIUM", "MUD", "CLAY", "SAND", "RED_SAND", "GRAVEL",
-                    "NETHERRACK", "END_STONE", "BLACKSTONE", "BASALT", "SOUL_SAND",
-                    "SOUL_SOIL", "MOSS_BLOCK", "DRIPSTONE_BLOCK", "SNOW_BLOCK",
+            case "DIRT", "COARSE_DIRT", "ROOTED_DIRT", "GRASS_BLOCK", "PODZOL",
+                    "MYCELIUM", "MUD", "CLAY", "SAND", "RED_SAND", "GRAVEL",
+                    "NETHERRACK", "SOUL_SAND", "SOUL_SOIL", "SNOW_BLOCK",
                     "PACKED_ICE", "ICE" -> true;
             default -> false;
         };
     }
 
     static boolean obstacleBreakPolicySelfTest() {
-        return isSafeNavigationObstacle(Material.STONE)
+        return !isSafeNavigationObstacle(Material.STONE)
+                && !isSafeNavigationObstacle(Material.COBBLESTONE)
                 && isSafeNavigationObstacle(Material.DIRT)
                 && isSafeNavigationObstacle(Material.OAK_LOG)
                 && !isSafeNavigationObstacle(Material.CHEST)
