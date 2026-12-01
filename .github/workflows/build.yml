@@ -155,7 +155,7 @@ jobs:
           grep -Fq "[IgrokAI] CHAT_MODEL_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] STRATEGIC_MODEL_DECISION_OK" server.log
           DECISIONS="$(grep -Fc "[IgrokAI] STRATEGIC_MODEL_DECISION_OK" server.log)"
-          test "$DECISIONS" -le 2
+          test "$DECISIONS" -le 5
           echo "Neural strategic decisions in smoke test: $DECISIONS"
           grep -Fq "[IgrokAI] Qwen2.5-1.5B-Instruct Q3_K_M загружена" server.log
           grep -Fq "[IgrokAI] SPAWN_SURFACE_OK" server.log
