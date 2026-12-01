@@ -1169,21 +1169,29 @@ final class HouseBuilder {
         test.wallMaterial = Material.OAK_PLANKS;
         for (Material lighting : new Material[]{null, Material.TORCH}) {
             test.decorationLightMaterial = lighting;
+            Set<String> distinctBlueprints = new HashSet<>();
             for (int number = 1; number <= 8; number++) {
                 test.plan.clear();
                 test.createDecorationPlan(number);
                 if (test.plan.size() < 8 || test.plan.size() > 48) return false;
                 Set<String> coordinates = new HashSet<>();
+                List<String> signatureParts = new ArrayList<>();
                 for (BlockStep step : test.plan) {
                     String key = step.x() + ":" + step.y() + ":" + step.z();
                     if (!coordinates.add(key) || step.material() == null
-                            || test.isForbiddenMaterial(step.material())) return false;
+                            || test.isForbiddenMaterial(step.material())
+                            || Math.abs(step.x()) > 4 || Math.abs(step.z()) > 4
+                            || step.y() < 0 || step.y() > 4) return false;
+                    signatureParts.add(key + ":" + step.material().name());
                     if (step.material() == Material.TORCH) {
                         String support = step.x() + ":" + (step.y() - 1) + ":" + step.z();
                         if (!coordinates.contains(support)) return false;
                     }
                 }
+                signatureParts.sort(String::compareTo);
+                if (!distinctBlueprints.add(String.join("|", signatureParts))) return false;
             }
+            if (distinctBlueprints.size() != 8) return false;
         }
         return true;
     }
@@ -1208,7 +1216,9 @@ final class HouseBuilder {
             for (BlockStep step : test.plan) {
                 String key = step.x() + ":" + step.y() + ":" + step.z();
                 if (!coordinates.add(key) || step.material() == null
-                        || test.isForbiddenMaterial(step.material())) return false;
+                        || test.isForbiddenMaterial(step.material())
+                        || Math.abs(step.x()) > 4 || Math.abs(step.z()) > 4
+                        || step.y() < 0 || step.y() > 4) return false;
                 if (step.consumeItem() && !step.material().isItem()) return false;
             }
         }
@@ -1529,14 +1539,8 @@ final class HouseBuilder {
                         add(x, 2, z, wallMaterial);
                     }
                 }
-                for (int x = -1; x <= 1; x++) {
-                    add(x, 1, 0, wallMaterial);
-                    for (int z = -1; z <= 1; z++) {
-                        if (Math.abs(x) == 1 || Math.abs(z) == 1) {
-                            // The roof occupies its own level; posts remain below it.
-                        }
-                    }
-                }
+                // A low timber counter across the front of the stall.
+                for (int x = -1; x <= 1; x++) add(x, 1, 0, wallMaterial);
                 for (int x = -1; x <= 1; x++) {
                     for (int z = -1; z <= 1; z++) {
                         if (Math.abs(x) == 1 || Math.abs(z) == 1) add(x, 3, z, wallMaterial);
