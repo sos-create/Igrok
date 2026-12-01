@@ -131,6 +131,8 @@ final class CognitiveNetwork {
         return "wood_planks".equals(recognizeAction(
                 "добуть блоки дерева потом переделай в дости"))
                 && "wood".equals(recognizeAction("добудь дерево"))
+                && "best".equals(recognizeAction("найди полезные ресурсы"))
+                && "best".equals(recognizeAction("поищи что-нибудь ценное для выживания"))
                 && "build".equals(recognizeAction("чего стоишь иди строить дом например"))
                 && "build".equals(recognizeAction("иди строить красивый дом"))
                 && "build".equals(recognizeAction("строй дом"))
@@ -240,13 +242,17 @@ final class CognitiveNetwork {
         if (containsAny(text, "останов", "стой", "прекрат", "stop", "halt")) return "stop";
         if (containsAny(text, "атак", "напад", "защит", "убей", "attack", "fight")) return "attack";
         if (containsAny(text, "исслед", "развед", "прогуля", "осмотр", "explore")) return "explore";
+        boolean resourceSearch = containsAny(text, "добу", "коп", "найд", "принес", "собер", "ищ");
+        boolean wantsAllResources = containsAny(text, "полезн", "разные ресурсы", "все ресурсы",
+                "лучшие ресурсы", "что ценного", "ресурс", "руду", "руд");
+        if (wantsAllResources && resourceSearch) return "best";
         if (woodGatherRequest) {
             boolean wantsPlanks = containsAny(text, "доск", "планк", "plank",
                     "передел", "переработ", "скрафт", "крафт");
             return wantsPlanks ? "wood_planks" : "wood";
         }
         if (containsAny(text, "кам", "руд", "желез", "угол", "алмаз", "stone", "ore", "iron", "diamond")
-                && containsAny(text, "добу", "коп", "найд", "принес", "собер", "ищ")) return "stone";
+                && resourceSearch) return "stone";
         if (containsAny(text, "коп", "шахт", "добу", "mine") && !containsAny(text, "дерев", "бревн")) return "stone";
         return null;
     }
@@ -258,7 +264,7 @@ final class CognitiveNetwork {
             case "follow" -> Intent.FOLLOW;
             case "stop" -> Intent.STOP;
             case "wood", "wood_planks" -> Intent.MINE_WOOD;
-            case "stone" -> Intent.MINE_STONE;
+            case "stone", "best" -> Intent.MINE_STONE;
             case "attack" -> Intent.ATTACK;
             case "explore" -> Intent.EXPLORE;
             default -> null;
