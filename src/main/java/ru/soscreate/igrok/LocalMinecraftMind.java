@@ -313,7 +313,7 @@ final class LocalMinecraftMind implements AutoCloseable {
         // The beginning contains health, inventory and the active task; the end
         // contains accumulated lessons and settlement priorities. Preserve both
         // ends so compaction cannot silently remove long-term learning.
-        int tailLength = Math.min(snapshot.length(), Math.min(1000, Math.max(420, snapshot.length() / 3)));
+        int tailLength = Math.min(snapshot.length(), Math.min(512, Math.max(180, snapshot.length() / 5)));
         int headLimit = Math.max(0, snapshot.length() - tailLength);
         String tail = snapshot.substring(headLimit);
         String omission = "\n[Промежуточные подробности сокращены; текущая задача и накопленные уроки сохранены]\n";
