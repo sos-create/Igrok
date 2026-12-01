@@ -189,12 +189,15 @@ final class LocalMinecraftMind implements AutoCloseable {
                 <|im_start|>system
                 Ты стратег автономного игрока Minecraft. Выбирай цель и КОНКРЕТНУЮ комбинацию алгоритмов, а не клавиши.
                 Учитывай опасность/голод, дефицит проекта, видимые ресурсы, инвентарь и инструменты.
+                НИКОГДА не выбирай IDLE: если точной задачи нет, отправляйся на разведку.
                 Дерево: MINE+WOOD+TREE_HARVEST; камень: MINE+STONE+STONE_TUNNEL; руда: MINE+IRON/COAL/REDSTONE+ORE_STAIRCASE.
-                Несколько ресурсов: MINE+BEST+SMART_RESOURCE_SEARCH; разведка: EXPLORE+NONE+SAFE_EXPLORE; еда: HUNT+FOOD+HUNT_AND_COOK; ночь с кроватью: SLEEP+NONE+NIGHT_REST.
-                Для EXPLORE/MINE/HUNT/SLEEP обязательно выбери подходящий COMBO. AUTO разрешён только при GOAL=IDLE. Не выдумывай ресурсы.
-                GOAL: IDLE, EXPLORE, MINE, HUNT, SLEEP.
+                Несколько ресурсов: MINE+BEST+SMART_RESOURCE_SEARCH; разведка/сомнения: EXPLORE+NONE+SAFE_EXPLORE.
+                Еда: HUNT+FOOD+HUNT_AND_COOK; ночь и доступная кровать: SLEEP+NONE+NIGHT_REST.
+                Не выдумывай ресурсы. Каждый GOAL обязан иметь только указанную для него пару RESOURCE+COMBO.
+                GOAL: EXPLORE, MINE, HUNT, SLEEP.
                 RESOURCE: WOOD, STONE, COAL, IRON, REDSTONE, BEST, FOOD, NONE.
-                COMBO: SAFE_EXPLORE, TREE_HARVEST, STONE_TUNNEL, ORE_STAIRCASE, SMART_RESOURCE_SEARCH, HOUSE_BUILD, HUNT_AND_COOK, NIGHT_REST, SURVIVAL_RECOVERY, AUTO(только IDLE).
+                COMBO: SAFE_EXPLORE, TREE_HARVEST, STONE_TUNNEL, ORE_STAIRCASE, SMART_RESOURCE_SEARCH, HUNT_AND_COOK, NIGHT_REST.
+                Примеры: EXPLORE/NONE/SAFE_EXPLORE; MINE/WOOD/TREE_HARVEST; HUNT/FOOD/HUNT_AND_COOK.
                 Ответь ровно четырьмя строками:
                 GOAL=...
                 RESOURCE=...
@@ -480,7 +483,7 @@ final class LocalMinecraftMind implements AutoCloseable {
     private static GameDecision parseDecision(String output) {
         if (output == null || output.isBlank()) return null;
         java.util.regex.Matcher goalMatcher = java.util.regex.Pattern.compile(
-                "(?i)\\bGOAL\\s*(?:=|:)\\s*(IDLE|EXPLORE|MINE|HUNT|SLEEP)\\b")
+                "(?i)\\bGOAL\\s*(?:=|:)\\s*(EXPLORE|MINE|HUNT|SLEEP)\\b")
                 .matcher(output);
         if (!goalMatcher.find()) return null;
         String goal = goalMatcher.group(1).toUpperCase(Locale.ROOT);
@@ -488,17 +491,29 @@ final class LocalMinecraftMind implements AutoCloseable {
         java.util.regex.Matcher resourceMatcher = java.util.regex.Pattern.compile(
                 "(?i)\\bRESOURCE\\s*(?:=|:)\\s*(WOOD|STONE|COAL|IRON|REDSTONE|BEST|FOOD|NONE)\\b")
                 .matcher(output);
-        String resource = resourceMatcher.find()
-                ? resourceMatcher.group(1).toUpperCase(Locale.ROOT) : "NONE";
+        if (!resourceMatcher.find()) return null;
+        String resource = resourceMatcher.group(1).toUpperCase(Locale.ROOT);
 
         java.util.regex.Matcher comboMatcher = java.util.regex.Pattern.compile(
-                "(?i)\\bCOMBO\\s*(?:=|:)\\s*(AUTO|SAFE_EXPLORE|TREE_HARVEST|STONE_TUNNEL|ORE_STAIRCASE|SMART_RESOURCE_SEARCH|HOUSE_BUILD|HUNT_AND_COOK|SURVIVAL_RECOVERY)\\b")
+                "(?i)\\bCOMBO\\s*(?:=|:)\\s*(SAFE_EXPLORE|TREE_HARVEST|STONE_TUNNEL|ORE_STAIRCASE|SMART_RESOURCE_SEARCH|HUNT_AND_COOK|NIGHT_REST)\\b")
                 .matcher(output);
-        String combo = comboMatcher.find()
-                ? comboMatcher.group(1).toUpperCase(Locale.ROOT) : "AUTO";
-        if (!"IDLE".equals(goal) && !"SLEEP".equals(goal) && "AUTO".equals(combo)) {
-            return null;
-        }
+        if (!comboMatcher.find()) return null;
+        String combo = comboMatcher.group(1).toUpperCase(Locale.ROOT);
+
+        boolean compatible = switch (goal) {
+            case "EXPLORE" -> "NONE".equals(resource) && "SAFE_EXPLORE".equals(combo);
+            case "MINE" -> switch (resource) {
+                case "WOOD" -> "TREE_HARVEST".equals(combo);
+                case "STONE" -> "STONE_TUNNEL".equals(combo);
+                case "COAL", "IRON", "REDSTONE" -> "ORE_STAIRCASE".equals(combo);
+                case "BEST" -> "SMART_RESOURCE_SEARCH".equals(combo);
+                default -> false;
+            };
+            case "HUNT" -> "FOOD".equals(resource) && "HUNT_AND_COOK".equals(combo);
+            case "SLEEP" -> "NONE".equals(resource) && "NIGHT_REST".equals(combo);
+            default -> false;
+        };
+        if (!compatible) return null;
 
         java.util.regex.Matcher reasonMatcher = java.util.regex.Pattern.compile(
                 "(?is)\\bREASON\\s*(?:=|:)\\s*(.*)$").matcher(output);
@@ -511,16 +526,30 @@ final class LocalMinecraftMind implements AutoCloseable {
                 "GOAL=EXPLORE RESOURCE=NONE COMBO=SAFE_EXPLORE");
         GameDecision tree = parseDecision(
                 "GOAL=MINE RESOURCE=WOOD COMBO=TREE_HARVEST");
-        GameDecision invalidExplore = parseDecision(
-                "GOAL=EXPLORE RESOURCE=WOOD COMBO=AUTO");
-        GameDecision invalidMining = parseDecision(
-                "GOAL=MINE RESOURCE=IRON");
+        GameDecision ore = parseDecision(
+                "GOAL=MINE RESOURCE=IRON COMBO=ORE_STAIRCASE");
+        GameDecision smart = parseDecision(
+                "GOAL=MINE RESOURCE=BEST COMBO=SMART_RESOURCE_SEARCH");
+        GameDecision hunt = parseDecision(
+                "GOAL=HUNT RESOURCE=FOOD COMBO=HUNT_AND_COOK");
+        GameDecision sleep = parseDecision(
+                "GOAL=SLEEP RESOURCE=NONE COMBO=NIGHT_REST");
         GameDecision idle = parseDecision(
                 "GOAL=IDLE RESOURCE=NONE COMBO=AUTO");
+        GameDecision wrongResource = parseDecision(
+                "GOAL=EXPLORE RESOURCE=WOOD COMBO=SAFE_EXPLORE");
+        GameDecision wrongCombo = parseDecision(
+                "GOAL=MINE RESOURCE=IRON COMBO=TREE_HARVEST");
+        GameDecision missingCombo = parseDecision(
+                "GOAL=MINE RESOURCE=IRON");
         return explore != null && "SAFE_EXPLORE".equals(explore.combo())
                 && tree != null && "TREE_HARVEST".equals(tree.combo())
-                && invalidExplore == null && invalidMining == null
-                && idle != null && "AUTO".equals(idle.combo());
+                && ore != null && "ORE_STAIRCASE".equals(ore.combo())
+                && smart != null && "SMART_RESOURCE_SEARCH".equals(smart.combo())
+                && hunt != null && "HUNT_AND_COOK".equals(hunt.combo())
+                && sleep != null && "NIGHT_REST".equals(sleep.combo())
+                && idle == null && wrongResource == null && wrongCombo == null
+                && missingCombo == null;
     }
 
     private static String cleanAnswer(String value) {
