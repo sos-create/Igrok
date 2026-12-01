@@ -414,6 +414,18 @@ final class MiniBrainNetwork {
         return result;
     }
 
+    /**
+     * One-time synchronous migration helper used only while loading legacy
+     * on-disk formats at startup. Periodic saves always use scheduleModelSave().
+     */
+    private synchronized boolean writeModelToDisk() {
+        ModelSnapshot snapshot = new ModelSnapshot(modelRevision, samples,
+                copy(w1), b1.clone(), copy(w2), b2.clone(), copy(w3), b3.clone());
+        boolean saved = writeModelToDisk(snapshot);
+        if (saved && modelRevision == snapshot.revision()) modelDirty = false;
+        return saved;
+    }
+
     private boolean writeModelToDisk(ModelSnapshot snapshot) {
         File parent = modelFile.getParentFile();
         if (parent == null) return false;
