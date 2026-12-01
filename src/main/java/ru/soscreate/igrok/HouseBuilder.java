@@ -1412,13 +1412,16 @@ final class HouseBuilder {
     private void createDecorationPlan(int number) {
         switch (Math.floorMod(number - 1, 8)) {
             case 0 -> {
-                // Patterned courtyard with four low corner pillars.
+                // Open courtyard: a one-block gate, diamond paving and four lantern pillars.
                 for (int x = -2; x <= 2; x++) {
                     for (int z = -2; z <= 2; z++) {
                         if (Math.abs(x) == 2 || Math.abs(z) == 2) {
+                            // Keep the middle of the south side open so the builder can enter.
+                            if (z == 2 && x == 0) continue;
                             add(x, 0, z, Material.COBBLESTONE);
-                        } else if (x == 0 || z == 0) {
-                            add(x, 0, z, wallMaterial);
+                        } else if ((x == 0 && z == 0)
+                                || (Math.abs(x) == 1 && Math.abs(z) == 1)) {
+                            add(x, 0, z, Material.COBBLESTONE);
                         }
                     }
                 }
