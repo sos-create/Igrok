@@ -1859,7 +1859,7 @@ final class AgentBrain {
         String projectDeficit = projectDeficitResource(plugin.controller().bukkitPlayer());
         // Qwen chooses the plan, but an exact blueprint bill is a hard fact:
         // do not wander away while the next settlement project lacks gatherable materials.
-        if (projectDeficit != "NONE" && (proposal == GoalPlanner.Goal.EXPLORE
+        if (!"NONE".equals(projectDeficit) && (proposal == GoalPlanner.Goal.EXPLORE
                 || (proposal == GoalPlanner.Goal.MINE && "NONE".equals(selectedResource)))) {
             proposal = GoalPlanner.Goal.MINE;
             selectedResource = projectDeficit;
