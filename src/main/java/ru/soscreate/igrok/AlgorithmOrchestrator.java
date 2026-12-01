@@ -34,6 +34,11 @@ final class AlgorithmOrchestrator {
         VALIDATE_BLUEPRINT_MATERIALS,
         PLAN_ASTAR_ROUTE,
         WALK_WITH_COLLISION_CHECKS,
+        PREFER_SAFE_DETOUR,
+        OPEN_NON_IRON_DOOR,
+        BREAK_SAFE_NATURAL_OBSTACLE,
+        REMEMBER_BLOCKED_ROUTE,
+        RECOVER_AFTER_STUCK,
         JUMP_SINGLE_SAFE_GAP,
         REPLAN_AFTER_OBSTACLE,
         EQUIP_MATCHING_TOOL,
@@ -89,6 +94,7 @@ final class AlgorithmOrchestrator {
             steps.add(Algorithm.SELECT_SAFE_HOME_SITE);
             steps.add(Algorithm.PLAN_ASTAR_ROUTE);
             steps.add(Algorithm.WALK_WITH_COLLISION_CHECKS);
+            addObstacleRecovery(steps);
             steps.add(Algorithm.PLACE_BLUEPRINT_BLOCKS);
             return new Plan(safeGoal, mode, Combo.HOUSE_BUILD, steps, accepted,
                     "проверить точный чертёж и материалы, выбрать безопасную площадку, подойти и строить блок за блоком");
@@ -99,6 +105,7 @@ final class AlgorithmOrchestrator {
             steps.add(Algorithm.VALIDATE_BLUEPRINT_MATERIALS);
             steps.add(Algorithm.PLAN_ASTAR_ROUTE);
             steps.add(Algorithm.WALK_WITH_COLLISION_CHECKS);
+            addObstacleRecovery(steps);
             steps.add(Algorithm.PLACE_BLUEPRINT_BLOCKS);
             return new Plan(safeGoal, mode, Combo.HOUSE_BUILD, steps, accepted,
                     "Продолжаю строительный исполнитель: проверить площадку, подойти и оплачивать каждый блок из инвентаря");
@@ -110,6 +117,7 @@ final class AlgorithmOrchestrator {
                 steps.add(Algorithm.RETREAT_FROM_THREAT);
                 steps.add(Algorithm.PLAN_ASTAR_ROUTE);
                 steps.add(Algorithm.WALK_WITH_COLLISION_CHECKS);
+                addObstacleRecovery(steps);
                 steps.add(Algorithm.JUMP_SINGLE_SAFE_GAP);
                 steps.add(Algorithm.REPLAN_AFTER_OBSTACLE);
             }
@@ -124,6 +132,7 @@ final class AlgorithmOrchestrator {
                 steps.add(Algorithm.OBSERVE_WORLD);
                 steps.add(Algorithm.PLAN_ASTAR_ROUTE);
                 steps.add(Algorithm.WALK_WITH_COLLISION_CHECKS);
+                addObstacleRecovery(steps);
                 steps.add(Algorithm.JUMP_SINGLE_SAFE_GAP);
                 steps.add(Algorithm.REPLAN_AFTER_OBSTACLE);
             }
@@ -136,6 +145,7 @@ final class AlgorithmOrchestrator {
                     steps.add(Algorithm.EQUIP_MATCHING_TOOL);
                     steps.add(Algorithm.PLAN_ASTAR_ROUTE);
                     steps.add(Algorithm.WALK_WITH_COLLISION_CHECKS);
+                    addObstacleRecovery(steps);
                     steps.add(Algorithm.BREAK_VISIBLE_BLOCK);
                 } else if ("STONE".equals(mode)) {
                     steps.add(Algorithm.SCORE_RESOURCE_VALUE);
@@ -152,6 +162,7 @@ final class AlgorithmOrchestrator {
                     steps.add(Algorithm.EQUIP_MATCHING_TOOL);
                     steps.add(Algorithm.PLAN_ASTAR_ROUTE);
                     steps.add(Algorithm.WALK_WITH_COLLISION_CHECKS);
+                    addObstacleRecovery(steps);
                     steps.add(Algorithm.JUMP_SINGLE_SAFE_GAP);
                     steps.add(Algorithm.BREAK_VISIBLE_BLOCK);
                 } else {
@@ -191,6 +202,7 @@ final class AlgorithmOrchestrator {
                 steps.add(Algorithm.FIND_BED);
                 steps.add(Algorithm.PLAN_ASTAR_ROUTE);
                 steps.add(Algorithm.WALK_WITH_COLLISION_CHECKS);
+                addObstacleRecovery(steps);
                 steps.add(Algorithm.SLEEP_AND_RECOVER);
             }
             case IDLE -> {
@@ -206,6 +218,17 @@ final class AlgorithmOrchestrator {
         }
         return new Plan(safeGoal, mode, selected, steps, accepted,
                 explanationFor(safeGoal, mode, selected));
+    }
+
+    private static void addObstacleRecovery(List<Algorithm> steps) {
+        // Mirrors the navigator's actual fallback order: try a safe detour,
+        // interact with an ordinary door, then clear only whitelisted natural
+        // terrain and re-plan while remembering failed cells.
+        steps.add(Algorithm.PREFER_SAFE_DETOUR);
+        steps.add(Algorithm.OPEN_NON_IRON_DOOR);
+        steps.add(Algorithm.BREAK_SAFE_NATURAL_OBSTACLE);
+        steps.add(Algorithm.REMEMBER_BLOCKED_ROUTE);
+        steps.add(Algorithm.RECOVER_AFTER_STUCK);
     }
 
     static Combo parseCombo(String value) {
@@ -297,6 +320,11 @@ final class AlgorithmOrchestrator {
                 && smart.contains(Algorithm.SELECT_VISIBLE_ORE_BY_TOOL)
                 && explore.contains(Algorithm.PLAN_ASTAR_ROUTE)
                 && explore.contains(Algorithm.JUMP_SINGLE_SAFE_GAP)
+                && explore.contains(Algorithm.PREFER_SAFE_DETOUR)
+                && explore.contains(Algorithm.OPEN_NON_IRON_DOOR)
+                && explore.contains(Algorithm.BREAK_SAFE_NATURAL_OBSTACLE)
+                && explore.contains(Algorithm.REMEMBER_BLOCKED_ROUTE)
+                && explore.contains(Algorithm.RECOVER_AFTER_STUCK)
                 && invalid.combo() == Combo.TREE_HARVEST && !invalid.neuralComboAccepted()
                 && build.contains(Algorithm.PLACE_BLUEPRINT_BLOCKS)
                 && readyBuild.contains(Algorithm.PLACE_BLUEPRINT_BLOCKS)
