@@ -1756,6 +1756,12 @@ final class AgentBrain {
                 MinecraftKnowledgeBase.contextFor("выживание ресурсы инструменты добыча еда опасности"), 700);
         HouseBuilder builder = plugin.houseBuilder();
         if (builder != null) {
+            // Prepare the actual next blueprint before describing its material bill.
+            // Previously currentProjectSummary() could still describe the old shelter
+            // after it was completed, so Qwen saw a stale/empty deficit and kept exploring.
+            if (builder.hasCompleted() && !builder.isBuilding()) {
+                builder.canBuildProject(bot);
+            }
             String nextProject = builder.nextProjectType(bot);
             appendMindContext(context, "ПЛАНЫ СТРОИТЕЛЬСТВА И ДЕКОРА: ",
                     "следующий проект=" + (nextProject.isBlank() ? "пока не открыт" : nextProject)
@@ -1765,8 +1771,8 @@ final class AgentBrain {
                     260);
             appendMindContext(context, "МОЁ ПОСЕЛЕНИЕ И ГОТОВЫЕ ОБЪЕКТЫ: ",
                     builder.settlementPortfolioSummary(), 300);
-            appendMindContext(context, "СЛЕДУЮЩИЙ ЧЕРТЁЖ И ДЕФИЦИТ: ",
-                    builder.currentProjectSummary(bot), 280);
+            appendMindContext(context, "СЛЕДУЮЩИЙ ЧЕРТЁЖ И ТОЧНЫЙ ДЕФИЦИТ: ",
+                    builder.currentProjectSummary(bot), 360);
         }
         appendMindContext(context, "ЧЕРТЁЖ И НЕДОСТАЮЩИЕ МАТЕРИАЛЫ: ", craftingPlanSummary(), 240);
         appendMindContext(context, "РЕЦЕПТЫ, ПОДТВЕРЖДЁННЫЕ СЕРВЕРОМ: ",
