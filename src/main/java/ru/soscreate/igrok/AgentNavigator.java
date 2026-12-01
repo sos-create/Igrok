@@ -17,11 +17,13 @@ import org.bukkit.util.Vector;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.PriorityQueue;
+import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
@@ -35,6 +37,9 @@ final class AgentNavigator {
     private final Player bot;
     private final AgentSkillBook skills;
     private final List<Node> path = new ArrayList<>();
+    /** Landing nodes whose previous A* edge crosses exactly one unsupported block. */
+    private final Set<Node> gapJumpTargets = new HashSet<>();
+    private int gapJumpsCompleted;
     // A collision can reveal a narrow obstacle that a simple passability test misses.
     // Temporarily blacklist that next cell so A* chooses another side instead of retrying it.
     private final Map<Node, Integer> blockedNodesUntil = new HashMap<>();
@@ -82,6 +87,7 @@ final class AgentNavigator {
         routeStyle = variant.routeStyle();
         riskStyle = variant.riskStyle();
         path.clear();
+        gapJumpTargets.clear();
         pathIndex = 0;
         plannedDestination = null;
         cachedGoal = null;
@@ -139,6 +145,8 @@ final class AgentNavigator {
             cachedGoal = selectLocalGoal(destination);
             plannedDestination = null;
             path.clear();
+            gapJumpTargets.clear();
+            gapJumpsCompleted = 0;
             pathIndex = 0;
             routeLegs = 0;
             stuckTicks = 0;
@@ -203,6 +211,7 @@ final class AgentNavigator {
 
         while (pathIndex < path.size() && reached(path.get(pathIndex))) {
             Node reachedNode = path.get(pathIndex++);
+            if (gapJumpTargets.remove(reachedNode)) gapJumpsCompleted++;
             recordVisitedNode(reachedNode);
             blockedNodesUntil.remove(reachedNode);
             blockedNodeFailures.remove(reachedNode);
@@ -253,7 +262,9 @@ final class AgentNavigator {
             return true;
         }
         Location current = bot.getLocation();
-        if (!hasClearPlayerWidth(currentWorld, current, next)) {
+        boolean gapJump = gapJumpTargets.contains(next);
+        if (gapJump ? !hasGapJumpClearance(currentWorld, current, next)
+                : !hasClearPlayerWidth(currentWorld, current, next)) {
             markBlocked(next);
             path.clear();
             pathIndex = 0;
@@ -278,7 +289,28 @@ final class AgentNavigator {
         double vertical = bot.isOnGround() ? 0.0 : bot.getVelocity().getY();
         double alignment = turnError > 110.0 ? 0.48 : turnError > 65.0 ? 0.68 : 1.0;
         double speed = movementSpeed() * alignment;
-        if (next.y() > current.getBlockY()) {
+        if (gapJump) {
+            if (bot.isOnGround() && !next.equals(jumpPrimedNode)) {
+                jumpPrimedNode = next;
+                jumpStartedTick = bot.getTicksLived();
+                vertical = 0.42;
+            }
+            // Keep enough forward momentum to cross a one-block hole before
+            // vanilla gravity brings the player back down.
+            if (next.equals(jumpPrimedNode)
+                    && bot.getTicksLived() - jumpStartedTick < 5) {
+                speed = Math.max(speed, movementSpeed() * 0.88);
+            } else if (next.equals(jumpPrimedNode)
+                    && bot.isOnGround() && bot.getTicksLived() - jumpStartedTick > 5) {
+                markBlocked(next);
+                jumpPrimedNode = null;
+                path.clear();
+                gapJumpTargets.clear();
+                plannedDestination = null;
+                clearMovementIntent();
+                return true;
+            }
+        } else if (next.y() > current.getBlockY()) {
             if (bot.isOnGround() && !next.equals(jumpPrimedNode)) {
                 Block feet = current.getBlock();
                 if (feet.getRelative(0, 1, 0).isPassable()
@@ -289,6 +321,7 @@ final class AgentNavigator {
                 } else {
                     markBlocked(next);
                     path.clear();
+                    gapJumpTargets.clear();
                     plannedDestination = null;
                     clearMovementIntent();
                     return true;
@@ -302,6 +335,7 @@ final class AgentNavigator {
                 markBlocked(next);
                 jumpPrimedNode = null;
                 path.clear();
+                gapJumpTargets.clear();
                 plannedDestination = null;
                 clearMovementIntent();
                 return true;
@@ -718,7 +752,8 @@ final class AgentNavigator {
                     : finalGoal.x() + "," + finalGoal.y() + "," + finalGoal.z())
                 + ",next=" + (next == null ? "none"
                     : next.x() + "," + next.y() + "," + next.z())
-                + ",legs=" + routeLegs + ",astar=" + lastSearchExpanded + "/" + lastSearchPolled
+                + ",legs=" + routeLegs + ",gapJumps=" + gapJumpsCompleted
+                + ",astar=" + lastSearchExpanded + "/" + lastSearchPolled
                 + ",failure=" + lastPathFailure + ",stuck=" + stuckTicks + ",retry=" + retryCooldown
                 + ",velocity=" + String.format(java.util.Locale.ROOT, "%.3f,%.3f",
                     velocity.getX(), velocity.getZ());
