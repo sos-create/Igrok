@@ -3063,13 +3063,13 @@ final class AgentBrain {
     private boolean tryResumePersistentResourceSearch(Player bot) {
         if (!persistentResourceSearchOrder || miningRequested) return false;
         boolean woodSearch = "wood".equals(persistentResourceMode);
-        if (!woodSearch) {
-            if (exploreTarget == null || bot.getLocation().distanceSquared(exploreTarget) > 2.25) {
-                return false;
-            }
-        } else if (tickCounter < nextPersistentResourceSearchTick) {
+        // Scan only when a waypoint is reached, not every second while travelling.
+        // This keeps persistent gathering from turning into a large main-thread
+        // perception scan that competes with Paper's tick loop.
+        if (exploreTarget != null && bot.getLocation().distanceSquared(exploreTarget) > 2.25) {
             return false;
         }
+        if (tickCounter < nextPersistentResourceSearchTick) return false;
 
         nextPersistentResourceSearchTick = tickCounter + 20;
         Block visibleResource;
