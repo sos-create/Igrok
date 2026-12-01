@@ -265,7 +265,8 @@ final class AgentNavigator {
         }
         Location current = bot.getLocation();
         boolean gapJump = gapJumpTargets.contains(next);
-        if (gapJump ? !hasGapJumpClearance(currentWorld, current, next)
+        boolean gapJumpAlreadyLaunched = gapJump && next.equals(jumpPrimedNode) && !bot.isOnGround();
+        if (gapJump ? (!gapJumpAlreadyLaunched && !hasGapJumpClearance(currentWorld, current, next))
                 : !hasClearPlayerWidth(currentWorld, current, next)) {
             markBlocked(next);
             path.clear();
