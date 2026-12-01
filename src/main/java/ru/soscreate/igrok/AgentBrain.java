@@ -2943,6 +2943,7 @@ final class AgentBrain {
         if (builder.hasCompleted()) return builder.startProject(bot.getLocation());
 
         pausedByPlayer = false;
+        survival.cancelRequestedPlanks();
         shelterBuildOrderActive = true;
         persistentResourceSearchOrder = false;
         manualOrderActive = true;
