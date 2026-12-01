@@ -299,7 +299,7 @@ final class AgentNavigator {
             // vanilla gravity brings the player back down.
             if (next.equals(jumpPrimedNode)
                     && bot.getTicksLived() - jumpStartedTick < 5) {
-                speed = Math.max(speed, movementSpeed() * 0.88);
+                speed = Math.max(speed, 0.30);
             } else if (next.equals(jumpPrimedNode)
                     && bot.isOnGround() && bot.getTicksLived() - jumpStartedTick > 5) {
                 markBlocked(next);
@@ -942,7 +942,7 @@ final class AgentNavigator {
         return gapFeet.isPassable() && gapHead.isPassable() && gapAbove.isPassable()
                 && !gapFeet.isLiquid() && !gapHead.isLiquid() && !gapAbove.isLiquid()
                 && !isHazard(gapFeet.getType()) && !isHazard(gapHead.getType())
-                && !isHazard(gapFloor.getType())
+                && !gapFloor.isLiquid() && !isHazard(gapFloor.getType())
                 && (gapFloor.isPassable() || !gapFloor.getType().isSolid());
     }
 
