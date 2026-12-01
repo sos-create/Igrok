@@ -3083,17 +3083,31 @@ final class AgentBrain {
 
         nextPersistentResourceSearchTick = tickCounter + 20;
         Block visibleResource;
+        boolean prospectingRouteStarted = false;
         if (woodSearch) {
             manualWoodWideSearchRequired = true;
             visibleResource = findMiningTarget(bot);
             if (visibleResource == null) return false;
         } else {
             visibleResource = findMiningTarget(bot);
+            if (visibleResource == null) {
+                // Ore and stone are often hidden behind terrain. Start a bounded,
+                // real tunnel only when the current position has a safe supported
+                // rock face. If there is no such face, return to EXPLORE so a new
+                // waypoint is selected; never latch MINE with an empty target.
+                visibleResource = findProspectingTarget(bot);
+                prospectingRouteStarted = visibleResource != null || prospectingActive;
+                if (visibleResource == null && !prospectingRouteStarted) {
+                    state = "Здесь нет доступной породы; выбираю другой участок";
+                    decisionReason = "Не нашёл видимую жилу или безопасную стену для прохода; продолжаю разведку.";
+                    return false;
+                }
+            }
         }
 
         miningMode = persistentResourceMode;
         miningTarget = visibleResource;
-        miningTargetProspecting = false;
+        miningTargetProspecting = prospectingRouteStarted && visibleResource != null;
         miningRequested = true;
         miningTicks = 0;
         manualOrderActive = true;
