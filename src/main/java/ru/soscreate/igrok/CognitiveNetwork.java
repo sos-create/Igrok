@@ -58,7 +58,8 @@ final class CognitiveNetwork {
     private final LanguageProcessor language = new LanguageProcessor();
     private final double[][] synapses = new double[NODES][NODES];
     private final File storage;
-    private boolean dirty;
+    private volatile boolean dirty;
+    private volatile long revision;
 
     CognitiveNetwork(File storage) {
         this.storage = storage;
@@ -297,7 +298,7 @@ final class CognitiveNetwork {
                     LanguageProcessor.Concept.TRUST);
             default -> { }
         }
-        dirty = true;
+        markDirty();
     }
 
     private void reinforcePath(LanguageProcessor.Concept... concepts) {
@@ -335,34 +336,40 @@ final class CognitiveNetwork {
 
     void save() {
         if (storage == null || !dirty) return;
-        YamlConfiguration yaml = new YamlConfiguration();
-        yaml.set("version", 1);
-        yaml.set("node-count", NODES);
-        List<Double> values = new ArrayList<>(NODES * NODES);
-        for (double[] row : synapses) for (double weight : row) values.add(round(weight));
-        yaml.set("synapses", values);
+        long snapshotRevision = revision;
+        double[][] snapshot = new double[NODES][];
+        for (int i = 0; i < NODES; i++) snapshot[i] = synapses[i].clone();
+
         try {
-            File parent = storage.getParentFile();
-            if (parent != null && !parent.exists() && !parent.mkdirs()) return;
-            File temporary = new File(parent, storage.getName() + ".tmp");
-            yaml.save(temporary);
-            Files.move(temporary.toPath(), storage.toPath(),
-                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                    java.nio.file.StandardCopyOption.ATOMIC_MOVE);
-            dirty = false;
-        } catch (java.nio.file.AtomicMoveNotSupportedException unsupported) {
-            try {
-                File temporary = new File(storage.getParentFile(), storage.getName() + ".tmp");
-                yaml.save(temporary);
-                Files.move(temporary.toPath(), storage.toPath(),
-                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-                dirty = false;
-            } catch (IOException error) {
-                org.bukkit.Bukkit.getLogger().warning("[Igrok] Не удалось сохранить нейронные связи: " + error.getMessage());
-            }
-        } catch (IOException error) {
-            org.bukkit.Bukkit.getLogger().warning("[Igrok] Не удалось сохранить нейронные связи: " + error.getMessage());
+            AsyncFileWriter.execute(() -> {
+                YamlConfiguration yaml = new YamlConfiguration();
+                yaml.set("version", 1);
+                yaml.set("node-count", NODES);
+                List<Double> values = new ArrayList<>(NODES * NODES);
+                for (double[] row : snapshot) {
+                    for (double weight : row) values.add(round(weight));
+                }
+                yaml.set("synapses", values);
+                try {
+                    AsyncFileWriter.writeTextAtomically(storage, yaml.saveToString());
+                    synchronized (CognitiveNetwork.this) {
+                        if (revision == snapshotRevision) dirty = false;
+                    }
+                } catch (IOException error) {
+                    org.bukkit.Bukkit.getLogger().warning(
+                            "[Igrok] Не удалось сохранить нейронные связи: " + error.getMessage());
+                }
+            });
+        } catch (RuntimeException rejected) {
+            org.bukkit.Bukkit.getLogger().warning(
+                    "[Igrok] Не удалось поставить сохранение нейронных связей в очередь: "
+                            + rejected.getMessage());
         }
+    }
+
+    private synchronized void markDirty() {
+        dirty = true;
+        revision++;
     }
 
     private void load() {
@@ -373,7 +380,7 @@ final class CognitiveNetwork {
             File legacy = parent == null ? null : new File(parent.getParentFile(), "cognition.yml");
             if (legacy == null || !legacy.isFile()) return;
             source = legacy;
-            dirty = true;
+            markDirty();
         }
         YamlConfiguration yaml = YamlConfiguration.loadConfiguration(source);
         if (yaml.contains("node-count") && yaml.getInt("node-count") != NODES) return;
