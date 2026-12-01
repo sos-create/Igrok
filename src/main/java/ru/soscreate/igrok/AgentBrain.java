@@ -1742,7 +1742,12 @@ final class AgentBrain {
                 || !activeAlgorithmPlan.resource().equalsIgnoreCase(resource)
                 || (selectedGoal == GoalPlanner.Goal.MINE && activePlanTargetKnown != targetKnown)
                 || (builderActive && activeAlgorithmPlan.combo() != AlgorithmOrchestrator.Combo.HOUSE_BUILD)) {
-            activeAlgorithmPlan = AlgorithmOrchestrator.compose(selectedGoal, resource, "AUTO",
+            // Preserve a still-compatible neural combo while refreshing only
+            // the target-dependent steps (for example, stop staircase prospecting
+            // as soon as a visible ore vein has been selected).
+            String requestedCombo = activeAlgorithmPlan == null
+                    ? "AUTO" : activeAlgorithmPlan.combo().name();
+            activeAlgorithmPlan = AlgorithmOrchestrator.compose(selectedGoal, resource, requestedCombo,
                     shelterBuildOrderActive || persistentResourceSearchOrder,
                     builderActive, targetKnown);
             activePlanTargetKnown = targetKnown;
