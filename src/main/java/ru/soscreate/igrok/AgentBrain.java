@@ -270,7 +270,7 @@ final class AgentBrain {
                 .append(", ")
                 .append(headroom ? "над головой достаточно места" : "сверху или на уровне тела есть препятствие")
                 .append(". ");
-        report.append(BlockPerception.nearbyBlockCounts(bot, 4, 2, 3, 5)).append(". ");
+        report.append(BlockPerception.visibleBlockSummary(bot, 8, 18)).append(". ");
         List<BlockPerception.Observation> visible = BlockPerception.nearbyVisible(
                 bot, 10 + Math.min(4, plugin.skills().level("awareness")), 5);
         if (visible.isEmpty()) {
@@ -2410,7 +2410,16 @@ final class AgentBrain {
                 endProspectingPass();
                 return null;
             }
-            if (!BlockPerception.canSee(bot.getEyeLocation(), target, 4.5)) return null;
+            if (!BlockPerception.canSee(bot.getEyeLocation(), target, 4.5)) {
+                // Do not leave prospectingActive latched when the selected block
+                // has no actually visible face. Abandon this direction and let the
+                // persistent resource task move to another safe waypoint.
+                plugin.getLogger().fine("[IgrokAI] MINING_FACE_NOT_VISIBLE block="
+                        + target.getType().name() + " at=" + target.getX() + ","
+                        + target.getY() + "," + target.getZ());
+                endProspectingPass();
+                return null;
+            }
             miningTargetProspecting = true;
             return target;
         }
