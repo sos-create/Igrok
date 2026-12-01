@@ -116,7 +116,7 @@ final class CognitiveNetwork {
         boolean suggestion = containsAny(speech, "давай", "давайте", "предлагаю",
                 "может попробуем", "как насчет", "что если");
         // Polite imperative orders remain orders; only suggestions and questions soften intent.
-        boolean directOrder = parsed.command() && !suggestion && !parsed.question();
+        boolean directOrder = parsed.command() && !suggestion;
         return new Analysis(parsed, winner, action, confidence, activation, directOrder);
     }
 
@@ -133,7 +133,8 @@ final class CognitiveNetwork {
                 && "wood".equals(recognizeAction("добудь дерево"))
                 && "build".equals(recognizeAction("чего стоишь иди строить дом например"))
                 && "build".equals(recognizeAction("ну добудь дерево пожалуйста и построй дом"))
-                && think("добудь дерево пожалуйста", "", 0).directOrder();
+                && think("добудь дерево пожалуйста", "", 0).directOrder()
+                && think("чего стоишь иди строить дом например", "", 0).directOrder();
     }
 
     private void boostPlayerBehavior(double[] activation, int[] counts) {
