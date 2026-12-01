@@ -169,6 +169,7 @@ jobs:
           grep -Fq "[IgrokAI] PROSPECTING_STAIRCASE_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] HOME_SITE_SELECTION_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] SHELTER_BLUEPRINT_SELF_TEST_OK" server.log
+          grep -Fq "[IgrokAI] ALGORITHM_ORCHESTRATOR_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] SINGLE_GAP_JUMP_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] ROUTE_RISK_ASTAR_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] SEGMENTED_ROUTE_PLANNER_SELF_TEST_OK" server.log
