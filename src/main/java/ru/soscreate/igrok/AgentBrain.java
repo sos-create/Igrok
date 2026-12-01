@@ -127,6 +127,7 @@ final class AgentBrain {
     private int nextAiDecisionTick;
     private boolean aiDecisionPending;
     private boolean segmentedRouteSmokeTestActive;
+    private String completedRouteSmokeDiagnostics = "";
 
     AgentBrain(IgrokPlugin plugin, AgentMemory memory) {
         this.plugin = plugin;
@@ -2170,6 +2171,7 @@ final class AgentBrain {
                 || destination.getWorld() != bot.getWorld()) return false;
         ensureNavigator(bot);
         navigator.stop();
+        completedRouteSmokeDiagnostics = "";
         pausedByPlayer = false;
         miningRequested = false;
         miningTarget = null;
@@ -2201,6 +2203,7 @@ final class AgentBrain {
     }
 
     String navigationStatus() {
+        if (!completedRouteSmokeDiagnostics.isBlank()) return completedRouteSmokeDiagnostics;
         return navigator == null ? "navigator=not-created" : navigator.diagnosticStatus();
     }
 
@@ -2736,6 +2739,7 @@ final class AgentBrain {
     private void explore(Player bot) {
         if (segmentedRouteSmokeTestActive && exploreTarget != null
                 && bot.getLocation().distanceSquared(exploreTarget) <= 2.0) {
+            completedRouteSmokeDiagnostics = navigator.diagnosticStatus();
             navigator.stop();
             state = "Достиг дальней цели через промежуточные A*-участки";
             decisionReason = "Фактические координаты достигли тестовой цели; сегментированный маршрут завершён.";
