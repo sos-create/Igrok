@@ -1684,10 +1684,17 @@ final class AgentBrain {
      */
     private void requestAiStrategicAdvice() {
         LocalMinecraftMind mind = plugin.localMind();
-        if (mind == null || !mind.enabled() || aiDecisionPending || tickCounter < nextAiDecisionTick) return;
+        if (mind == null || !mind.enabled() || aiDecisionPending) return;
+        // Let deterministic survival/bootstrap actions run before spending CPU on
+        // the first strategic inference. After that, ask the model infrequently.
+        if (nextAiDecisionTick == 0) {
+            nextAiDecisionTick = tickCounter + 1200;
+            return;
+        }
+        if (tickCounter < nextAiDecisionTick) return;
         aiDecisionPending = true;
-        int planningInterval = Math.max(1200,
-                plugin.getConfig().getInt("ai.strategic-planning-interval-ticks", 1200));
+        int planningInterval = Math.max(6000,
+                plugin.getConfig().getInt("ai.strategic-planning-interval-ticks", 12000));
         nextAiDecisionTick = tickCounter + planningInterval;
         String observation = localMindStrategicContext();
         mind.chooseGameAction(observation).whenComplete((decision, error) -> {
