@@ -548,6 +548,32 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         bot.getInventory().setItem(0, new org.bukkit.inventory.ItemStack(Material.WOODEN_PICKAXE, 1));
         bot.getInventory().setHeldItemSlot(0);
         Location start = bot.getLocation().clone();
+
+        // The smoke world may spawn on a perfectly flat grass surface with no
+        // exposed rock within view. Provide a disposable, supported two-block
+        // stone face next to the bot so this test verifies actual mining/movement,
+        // not an unrelated seed-dependent cliff location.
+        int[][] miningDirections = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        int preparedFaces = 0;
+        for (int[] direction : miningDirections) {
+            int x = start.getBlockX() + direction[0];
+            int z = start.getBlockZ() + direction[1];
+            if (!start.getWorld().isChunkLoaded(x >> 4, z >> 4)
+                    || !start.getWorld().getWorldBorder().isInside(
+                            new Location(start.getWorld(), x + 0.5, start.getBlockY(), z + 0.5))) {
+                continue;
+            }
+            org.bukkit.block.Block floor = start.getWorld().getBlockAt(x, start.getBlockY() - 1, z);
+            if (!floor.getType().isSolid() || floor.isLiquid()) continue;
+            start.getWorld().getBlockAt(x, start.getBlockY(), z).setType(Material.STONE, false);
+            start.getWorld().getBlockAt(x, start.getBlockY() + 1, z).setType(Material.STONE, false);
+            preparedFaces++;
+        }
+        if (preparedFaces == 0) {
+            getLogger().severe("[IgrokAI] MINING_SMOKE_TEST_FAILED: could not prepare a safe exposed stone face.");
+            return;
+        }
+        getLogger().info("[IgrokAI] MINING_SMOKE_TEST_FIXTURE_OK exposedFaces=" + preparedFaces);
         if (!brain.requestMining("stone")) {
             getLogger().severe("[IgrokAI] MINING_SMOKE_TEST_FAILED: could not start mining task.");
             return;
