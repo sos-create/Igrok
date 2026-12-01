@@ -92,8 +92,9 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
     // mines structures placed by players during the tracked server lifetime.
     private final Set<String> playerPlacedBlockKeys = new LinkedHashSet<>();
     private static final int MAX_TRACKED_PLAYER_BLOCKS = 50_000;
-    private final AtomicBoolean persistentSaveInProgress = new AtomicBoolean();
-    private final AtomicBoolean persistentSaveRequested = new AtomicBoolean();
+    private final Object persistentSaveLock = new Object();
+    private boolean persistentSaveInProgress;
+    private String pendingPersistentSnapshot;
 
     @Override
     public void onEnable() {
@@ -1045,10 +1046,6 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
 
     private void savePersistentState() {
         if (stateData == null) return;
-        if (!persistentSaveInProgress.compareAndSet(false, true)) {
-            persistentSaveRequested.set(true);
-            return;
-        }
 
         try {
             // Bukkit/world state is captured on the server thread. Only immutable
@@ -1068,26 +1065,47 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
             }
             stateData.set("safety.player-placed-blocks", new ArrayList<>(playerPlacedBlockKeys));
             String snapshot = stateData.saveToString();
-            File target = stateFile;
+
+            synchronized (persistentSaveLock) {
+                if (persistentSaveInProgress) {
+                    // Keep the newest snapshot only. The single writer will commit
+                    // it after the in-flight write, including during plugin shutdown.
+                    pendingPersistentSnapshot = snapshot;
+                    return;
+                }
+                persistentSaveInProgress = true;
+            }
+            writePersistentSnapshot(snapshot);
+        } catch (RuntimeException error) {
+            synchronized (persistentSaveLock) {
+                if (pendingPersistentSnapshot == null) persistentSaveInProgress = false;
+            }
+            throw error;
+        }
+    }
+
+    private void writePersistentSnapshot(String snapshot) {
+        try {
             AsyncFileWriter.execute(() -> {
                 try {
-                    AsyncFileWriter.writeTextAtomically(target, snapshot);
+                    AsyncFileWriter.writeTextAtomically(stateFile, snapshot);
                 } catch (IOException error) {
                     getLogger().severe("Could not save Igrok state: " + error.getMessage());
                 } finally {
-                    persistentSaveInProgress.set(false);
-                    if (persistentSaveRequested.getAndSet(false) && isEnabled()) {
-                        try {
-                            Bukkit.getScheduler().runTask(this, this::savePersistentState);
-                        } catch (IllegalPluginAccessException ignored) {
-                            // The server is shutting down.
-                        }
+                    String next;
+                    synchronized (persistentSaveLock) {
+                        next = pendingPersistentSnapshot;
+                        pendingPersistentSnapshot = null;
+                        if (next == null) persistentSaveInProgress = false;
                     }
+                    if (next != null) writePersistentSnapshot(next);
                 }
             });
-        } catch (RuntimeException error) {
-            persistentSaveInProgress.set(false);
-            throw error;
+        } catch (RuntimeException rejected) {
+            synchronized (persistentSaveLock) {
+                persistentSaveInProgress = false;
+            }
+            getLogger().severe("Could not queue Igrok state save: " + rejected.getMessage());
         }
     }
 
