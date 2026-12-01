@@ -935,7 +935,7 @@ final class HouseBuilder {
                     if (navigator != null) navigator.stop();
                     workStandPosition = null;
                     resetNavigationAttempt();
-                    if (navigationFailures > 8) {
+                    if (navigationFailures > 16) {
                         stopForSafety("Не удалось найти достижимую точку подхода к блоку после нескольких безопасных обходов.");
                     }
                     return;
@@ -944,7 +944,7 @@ final class HouseBuilder {
                 boolean moving = navigator.moveTo(workStandPosition);
                 if (!moving && actor.getLocation().distanceSquared(workStandPosition) > 0.64) {
                     navigationFailures++;
-                    if (navigationFailures > 8) {
+                    if (navigationFailures > 16) {
                         rejectedStandPositions.add(standKey(workStandPosition));
                         if (navigator != null) navigator.stop();
                         workStandPosition = null;
@@ -1029,7 +1029,10 @@ final class HouseBuilder {
     }
 
     private boolean withinPlacementReach(Block target) {
-        return BlockPerception.canSee(actor.getEyeLocation(), target, 4.5);
+        // Survival players click a visible supporting block face to place into
+        // the adjacent air cell. A high torch or roof block can be placeable even
+        // when the empty target cell's centre is hidden by its support block.
+        return BlockPerception.canPlaceAt(actor.getEyeLocation(), target, 4.5);
     }
 
     /**
@@ -1079,14 +1082,14 @@ final class HouseBuilder {
         Location current = actor.getLocation();
         Location best = null;
         double bestScore = Double.POSITIVE_INFINITY;
-        for (int radius = 1; radius <= 4; radius++) {
+        for (int radius = 1; radius <= 6; radius++) {
             for (int dx = -radius; dx <= radius; dx++) {
                 for (int dz = -radius; dz <= radius; dz++) {
                     if (Math.max(Math.abs(dx), Math.abs(dz)) != radius) continue;
                     // Include ground-level footholds for roof and upper-wall blocks.
                     // Restricting this to targetY-1..targetY+3 made elevated blocks
                     // impossible to reach once the bot had finished the lower walls.
-                    for (int dy = -5; dy <= 4; dy++) {
+                    for (int dy = -8; dy <= 5; dy++) {
                         Location candidate = new Location(world, target.getX() + dx + 0.5,
                                 target.getY() + dy, target.getZ() + dz + 0.5,
                                 current.getYaw(), 0.0F);
@@ -1095,9 +1098,12 @@ final class HouseBuilder {
                         Location eye = candidate.clone().add(0.0, 1.62, 0.0);
                         Vector direction = center.toVector().subtract(eye.toVector());
                         double distance = direction.length();
-                        if (distance < 0.1 || distance > 4.5) continue;
-                        if (!BlockPerception.canSee(eye, target, 4.5)) continue;
-                        double score = current.distanceSquared(candidate) + distance * 0.15;
+                        // The target may be a high air cell whose supporting
+                        // block is still within normal player reach. The actual
+                        // support-face ray check below enforces the 4.5-block limit.
+                        if (distance < 0.1 || distance > 6.5) continue;
+                        if (!BlockPerception.canPlaceAt(eye, target, 4.5)) continue;
+                        double score = current.distanceSquared(candidate) + Math.min(distance, 4.5) * 0.15;
                         if (score < bestScore) {
                             bestScore = score;
                             best = candidate;
