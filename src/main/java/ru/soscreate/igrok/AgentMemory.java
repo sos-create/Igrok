@@ -20,6 +20,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 
@@ -720,6 +721,12 @@ final class AgentMemory {
             test.recordConversation(player, "я помню важную договоренность и продолжаю учиться", false);
             int newest = test.internPhrase("совершенно новая фраза после очистки");
             test.save();
+            // The production writer is asynchronous. This isolated startup test
+            // must wait for its own snapshot before constructing the reader, and
+            // before deleting the temporary directory in finally.
+            if (!AsyncFileWriter.awaitIdle(10, TimeUnit.SECONDS) || !test.file.isFile()) {
+                throw new IOException("Timed out waiting for compact memory snapshot");
+            }
 
             AgentMemory restored = new AgentMemory(temporary.toFile());
             restored.load();
