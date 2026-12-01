@@ -745,13 +745,27 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
             double remaining = current.getLocation().distanceSquared(target);
             double travelled = current.getLocation().distanceSquared(start);
             if (remaining <= 2.0 && travelled >= 400.0) {
+                String navigation = brain.navigationStatus();
+                int completedLegs = 0;
+                for (String part : navigation.split(",")) {
+                    if (!part.startsWith("legs=")) continue;
+                    try { completedLegs = Integer.parseInt(part.substring("legs=".length())); }
+                    catch (NumberFormatException ignored) { completedLegs = 0; }
+                }
                 routeSegmentSmokeTestTask.cancel();
                 routeSegmentSmokeTestTask = null;
+                if (completedLegs < 2) {
+                    getLogger().severe("[IgrokAI] SEGMENTED_ROUTE_SMOKE_TEST_FAILED: target reached without two A* legs. "
+                            + "travelled=" + String.format(java.util.Locale.ROOT, "%.2f", Math.sqrt(travelled))
+                            + " navigation=" + navigation);
+                    brain.finishSegmentedRouteSmokeTest();
+                    return;
+                }
                 brain.finishSegmentedRouteSmokeTest();
                 getLogger().info("[IgrokAI] SEGMENTED_ROUTE_SMOKE_TEST_OK travelled="
                         + String.format(java.util.Locale.ROOT, "%.2f", Math.sqrt(travelled))
                         + " remaining=" + String.format(java.util.Locale.ROOT, "%.2f", Math.sqrt(remaining))
-                        + " navigation=" + brain.navigationStatus());
+                        + " legs=" + completedLegs + " navigation=" + navigation);
                 startDecorationSmokeTestIfRequested(current);
                 return;
             }
