@@ -15,6 +15,7 @@ final class AlgorithmOrchestrator {
         SAFE_EXPLORE,
         TREE_HARVEST,
         ORE_STAIRCASE,
+        STONE_TUNNEL,
         SMART_RESOURCE_SEARCH,
         HOUSE_BUILD,
         HUNT_AND_COOK,
@@ -37,6 +38,7 @@ final class AlgorithmOrchestrator {
         EQUIP_MATCHING_TOOL,
         BREAK_VISIBLE_BLOCK,
         DIG_SUPPORTED_STAIRCASE,
+        DIG_LEVEL_PASSAGE,
         SEARCH_FOOD,
         APPROACH_TARGET,
         CONTROLLED_ATTACK,
@@ -123,6 +125,13 @@ final class AlgorithmOrchestrator {
                     steps.add(Algorithm.PLAN_ASTAR_ROUTE);
                     steps.add(Algorithm.WALK_WITH_COLLISION_CHECKS);
                     steps.add(Algorithm.BREAK_VISIBLE_BLOCK);
+                } else if ("STONE".equals(mode)) {
+                    steps.add(Algorithm.SCORE_RESOURCE_VALUE);
+                    steps.add(Algorithm.DIG_LEVEL_PASSAGE);
+                    steps.add(Algorithm.EQUIP_MATCHING_TOOL);
+                    steps.add(Algorithm.PLAN_ASTAR_ROUTE);
+                    steps.add(Algorithm.WALK_WITH_COLLISION_CHECKS);
+                    steps.add(Algorithm.BREAK_VISIBLE_BLOCK);
                 } else if ("BEST".equals(mode)) {
                     steps.add(Algorithm.SCORE_RESOURCE_VALUE);
                     steps.add(Algorithm.SELECT_VISIBLE_TREE_CLUSTER);
@@ -199,6 +208,7 @@ final class AlgorithmOrchestrator {
     private static Combo defaultCombo(GoalPlanner.Goal goal, String resource) {
         if (goal == GoalPlanner.Goal.MINE) {
             if ("WOOD".equals(resource)) return Combo.TREE_HARVEST;
+            if ("STONE".equals(resource)) return Combo.STONE_TUNNEL;
             if ("BEST".equals(resource)) return Combo.SMART_RESOURCE_SEARCH;
             return Combo.ORE_STAIRCASE;
         }
@@ -217,7 +227,8 @@ final class AlgorithmOrchestrator {
             case SAFE_EXPLORE -> goal == GoalPlanner.Goal.EXPLORE || goal == GoalPlanner.Goal.FOLLOW;
             case TREE_HARVEST -> goal == GoalPlanner.Goal.MINE && "WOOD".equals(resource);
             case ORE_STAIRCASE -> goal == GoalPlanner.Goal.MINE
-                    && !"WOOD".equals(resource) && !"BEST".equals(resource);
+                    && ("IRON".equals(resource) || "COAL".equals(resource) || "REDSTONE".equals(resource));
+            case STONE_TUNNEL -> goal == GoalPlanner.Goal.MINE && "STONE".equals(resource);
             case SMART_RESOURCE_SEARCH -> goal == GoalPlanner.Goal.MINE && "BEST".equals(resource);
             case HOUSE_BUILD -> goal == GoalPlanner.Goal.IDLE || goal == GoalPlanner.Goal.EXPLORE
                     || goal == GoalPlanner.Goal.MINE;
@@ -230,6 +241,7 @@ final class AlgorithmOrchestrator {
         return switch (combo) {
             case TREE_HARVEST -> "оценить пользу деревьев, выбрать связанный ствол, подойти и рубить топором";
             case ORE_STAIRCASE -> "проверить кирку и видимые жилы, при необходимости копать поддерживаемой лестницей";
+            case STONE_TUNNEL -> "проверить опору и прорезать короткий двухблочный проход на одном уровне";
             case SMART_RESOURCE_SEARCH -> "сравнить видимые деревья и руды по ценности, инструментам и запасам";
             case SAFE_EXPLORE -> "найти безопасную точку, построить A* маршрут, идти и перепланировать после препятствий";
             case HOUSE_BUILD -> "собрать точные материалы, подобрать ровную площадку и строить по проверенному чертежу";
@@ -242,6 +254,7 @@ final class AlgorithmOrchestrator {
     static boolean selfTest() {
         Plan tree = compose(GoalPlanner.Goal.MINE, "WOOD", "TREE_HARVEST", false, false, false);
         Plan ore = compose(GoalPlanner.Goal.MINE, "IRON", "ORE_STAIRCASE", false, false, false);
+        Plan stone = compose(GoalPlanner.Goal.MINE, "STONE", "STONE_TUNNEL", false, false, false);
         Plan smart = compose(GoalPlanner.Goal.MINE, "BEST", "SMART_RESOURCE_SEARCH", false, false, false);
         Plan explore = compose(GoalPlanner.Goal.EXPLORE, "NONE", "SAFE_EXPLORE", false, false, false);
         Plan invalid = compose(GoalPlanner.Goal.MINE, "WOOD", "ORE_STAIRCASE", false, false, false);
@@ -253,6 +266,9 @@ final class AlgorithmOrchestrator {
                 && tree.contains(Algorithm.EQUIP_MATCHING_TOOL)
                 && ore.combo() == Combo.ORE_STAIRCASE
                 && ore.contains(Algorithm.DIG_SUPPORTED_STAIRCASE)
+                && stone.combo() == Combo.STONE_TUNNEL
+                && stone.contains(Algorithm.DIG_LEVEL_PASSAGE)
+                && !stone.contains(Algorithm.DIG_SUPPORTED_STAIRCASE)
                 && smart.contains(Algorithm.SELECT_VISIBLE_TREE_CLUSTER)
                 && smart.contains(Algorithm.SELECT_VISIBLE_ORE_BY_TOOL)
                 && explore.contains(Algorithm.PLAN_ASTAR_ROUTE)
