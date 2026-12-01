@@ -1,4 +1,4 @@
-# Igrok 1.4.1 configuration
+# Igrok 1.4.2 configuration
 # Restore the original NewCart/CustomWorldHeight Overworld bounds before
 # Paper reads saved chunk data. Keep these values for this existing world.
 world-height:
@@ -110,7 +110,7 @@ ai:
   cpu-threads: 1
   # 2048-token context gives the 1.5B Q3 model a modest, predictable memory budget.
   context-size: 2048
-  # Strategic planning runs once per minute; movement/combat/survival controllers still react every tick.
-  # One CPU inference worker keeps the model from competing with Paper's main thread.
-  strategic-planning-interval-ticks: 1200
+  # First strategic prompt is delayed for one minute; later prompts run at most every ten minutes.
+  # Each strategic request is compact and capped at 48 output tokens. Chat keeps its own context budget.
+  strategic-planning-interval-ticks: 12000
   # Answers use the remaining model context, not an arbitrary fixed reply-token count.
