@@ -1969,7 +1969,7 @@ final class AgentBrain {
                 || aiSuggestedGoal == null
                 || (aiSuggestedGoal == GoalPlanner.Goal.IDLE
                     && !("HOUSE_BUILD".equals(aiSuggestedCombo)
-                        && hasReadyConstructionProject(plugin.controller().bukkitPlayer()))
+                        && hasReadyConstructionProject(plugin.controller().bukkitPlayer())))
                 || aiSuggestedGoal == GoalPlanner.Goal.FLEE
                 || aiSuggestedGoal == GoalPlanner.Goal.DEFEND
                 || aiSuggestedGoal == GoalPlanner.Goal.FOLLOW) return chosen;
