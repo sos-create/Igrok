@@ -350,6 +350,10 @@ final class ChatDialogue implements Listener {
             return;
         }
         String fallbackReply = composer.reply(sender, rawMessage, thought);
+        if (composer.consumeCompanionReply(senderId)) {
+            sendReply(senderId, fallbackReply);
+            return;
+        }
         LocalMinecraftMind localMind = plugin.localMind();
         if (localMind == null || !localMind.enabled()) {
             sendReply(senderId, fallbackReply);
