@@ -223,6 +223,12 @@ final class AgentNavigator {
                 lastPathFailure = "astar-no-route-and-no-safe-local-step";
                 failPath();
                 return false;
+            } else if (routeLegs == 0) {
+                // Count the initial successful A* leg as well as later segments.
+                // advanceRouteSegment() counts every subsequent leg; previously
+                // this diagnostic counted only transitions, making a genuine
+                // two-leg journey report "legs=1" and fail the Paper smoke test.
+                routeLegs = 1;
             }
         }
 
