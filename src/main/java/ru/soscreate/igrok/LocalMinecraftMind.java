@@ -197,7 +197,7 @@ final class LocalMinecraftMind implements AutoCloseable {
                 <|im_end|>
                 <|im_start|>user
                 Состояние Minecraft:
-                """ + safe(context, 1000) + """
+                """ + safe(context, 500) + """
                 <|im_end|>
                 <|im_start|>assistant
                 """;
@@ -266,21 +266,21 @@ final class LocalMinecraftMind implements AutoCloseable {
         if (model == null || closed.get()) return "";
         int contextSize = Math.max(1024, Math.min(3072,
                 plugin.getConfig().getInt("ai.context-size", 2048)));
-        int maxPromptTokens = Math.max(256, Math.min(512, contextSize - 64));
+        int maxPromptTokens = Math.max(192, Math.min(256, contextSize - 32));
         String fittedPrompt = prompt;
         int promptTokens = model.encode(fittedPrompt).length;
         if (promptTokens > maxPromptTokens) {
             fittedPrompt = fitPromptToContext(prompt, contextSize - maxPromptTokens);
             promptTokens = model.encode(fittedPrompt).length;
         }
-        if (promptTokens > maxPromptTokens || promptTokens + 56 > contextSize) {
+        if (promptTokens > maxPromptTokens || promptTokens + 32 > contextSize) {
             plugin.getLogger().warning("[IgrokAI] Стратегический промпт слишком велик; решение пропущено.");
             return "";
         }
         plugin.getLogger().fine("[IgrokAI] Компактный стратегический запрос: вход="
-                + promptTokens + " токенов, ответ не более 48 токенов.");
+                + promptTokens + " токенов, ответ не более 24 токенов.");
         return model.complete(new InferenceParameters(fittedPrompt)
-                .setNPredict(48)
+                .setNPredict(24)
                 .setStopStrings("<|im_end|>", "<|endoftext|>")
                 .setTemperature(0.18f)
                 .setTopP(0.80f)
