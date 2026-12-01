@@ -1767,8 +1767,12 @@ final class AgentBrain {
                     aiDecisionPending = false;
                     nextAiDecisionTick = tickCounter + planningInterval;
                     if (error != null || decision == null) {
+                        // A malformed or incompatible model reply is not a five-minute
+                        // dead end. Retry soon while the deterministic executor keeps acting.
+                        nextAiDecisionTick = tickCounter + 400;
                         plugin.getLogger().warning("[IgrokAI] STRATEGIC_MODEL_DECISION_FAILED: "
-                                + (error == null ? "invalid model response" : error.getClass().getSimpleName()));
+                                + (error == null ? "invalid model response" : error.getClass().getSimpleName())
+                                + "; retryTicks=400");
                         return;
                     }
                     try {
