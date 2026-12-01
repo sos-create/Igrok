@@ -541,7 +541,7 @@ final class AgentBrain {
         if (navigator != null && navigatorEntityId == currentEntityId) return;
 
         boolean respawned = navigatorEntityId != Integer.MIN_VALUE;
-        navigator = new AgentNavigator(bot, plugin.skills());
+        navigator = new AgentNavigator(bot, plugin.skills(), survival);
         waterRescue = new WaterRescueController(bot);
         navigatorEntityId = currentEntityId;
         if (respawned) resetTransientStateAfterRespawn();
