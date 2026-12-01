@@ -1972,7 +1972,7 @@ final class AgentBrain {
                         && hasReadyConstructionProject(plugin.controller().bukkitPlayer())))
                 || aiSuggestedGoal == GoalPlanner.Goal.FLEE
                 || aiSuggestedGoal == GoalPlanner.Goal.DEFEND
-                || aiSuggestedGoal == GoalPlanner.Goal.FOLLOW) return chosen;
+                || aiSuggestedGoal == GoalPlanner.Goal.FOLLOW)) return chosen;
         if (threatDistance < 7.0) return chosen;
         GoalPlanner.Goal proposal = aiSuggestedGoal;
         String selectedResource = aiSuggestedResource;
