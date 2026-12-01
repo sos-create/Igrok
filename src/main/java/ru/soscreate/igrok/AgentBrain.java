@@ -2460,6 +2460,13 @@ final class AgentBrain {
                 endProspectingPass();
                 return null;
             }
+            if (miningMode.equals("best") && isBestMiningMaterial(target.getType())
+                    && !isWoodResource(target.getType())
+                    && survivalToolTier(bot, "PICKAXE") < requiredPickaxeTier(target.getType())) {
+                endProspectingPass();
+                state = "Для этой руды нужна кирка лучше; выбираю другой доступный ресурс";
+                return null;
+            }
             if (!BlockPerception.canSee(bot.getEyeLocation(), target, 4.5)) {
                 // Do not leave prospectingActive latched when the selected block
                 // has no actually visible face. Abandon this direction and let the
@@ -2487,7 +2494,10 @@ final class AgentBrain {
             // Stone gathering stays level; no new chunks are loaded by this routine.
             if (miningMode.equals("iron") || miningMode.equals("coal")
                     || miningMode.equals("redstone") || miningMode.equals("best")) {
+                int previousY = prospectingY;
                 prospectingY = nextProspectingStairY(prospectingY, bot.getWorld().getMinHeight(), true);
+                plugin.getLogger().fine("[IgrokAI] MINING_STAIR_STEP x=" + prospectingX
+                        + " z=" + prospectingZ + " y=" + previousY + "->" + prospectingY);
             }
             prospectingStage = 0;
             prospectingSteps++;
@@ -2713,8 +2723,11 @@ final class AgentBrain {
             Block candidate = bot.getWorld().getBlockAt(location);
             TreeCluster tree = new TreeCluster(0, candidate.getY());
             if (wood) {
-                if (!hasNearbyLeaves(candidate)) continue;
                 tree = connectedTreeCluster(candidate);
+                // Lower trunk blocks can be several blocks away from the canopy.
+                // A connected multi-log trunk is enough evidence of a tree even
+                // when the nearest leaf is outside the short local leaf radius.
+                if (tree.connectedLogs() < 2 && !hasNearbyLeaves(candidate)) continue;
             }
             double utility = miningMode.equals("best")
                     ? bestResourceValue(material, bot) : (wood ? 4.0 : 2.0);
