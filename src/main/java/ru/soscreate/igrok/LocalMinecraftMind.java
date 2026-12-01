@@ -195,12 +195,11 @@ final class LocalMinecraftMind implements AutoCloseable {
                 SMART_RESOURCE_SEARCH: если выгодно сравнить разные ресурсы по запасам, инструментам и пользе.
                 SAFE_EXPLORE: если нет конкретной цели — выбрать безопасную точку и пройти к ней по A*.
                 HUNT_AND_COOK: если нужна еда — найти пищу, безопасно приблизиться и добыть.
-                NIGHT_REST: только если наступила ночь и нужен сон.
-                IDLE: только если действительно нет полезной доступной работы.
-                Учитывай опасность, голод, точный дефицит проекта, что видно вокруг, инвентарь и инструменты.
-                Не выбирай IDLE, если есть дефицит ресурсов или безопасная полезная работа.
+                Сон, бой и аварийное отступление контролируют отдельные надёжные правила.
+                Учитывай опасность, голод, точный дефицит проекта, видимые блоки, инвентарь и инструменты.
+                Всегда выбери одну полезную работу; IDLE и ожидание не являются допустимыми планами.
                 Верни ровно одну строку вида PLAN=SAFE_EXPLORE. Никаких других строк.
-                Допустимые коды: TREE_HARVEST, STONE_TUNNEL, ORE_STAIRCASE, SMART_RESOURCE_SEARCH, SAFE_EXPLORE, HUNT_AND_COOK, NIGHT_REST, IDLE.
+                Допустимые коды: TREE_HARVEST, STONE_TUNNEL, ORE_STAIRCASE, SMART_RESOURCE_SEARCH, SAFE_EXPLORE, HUNT_AND_COOK.
                 <|im_end|>
                 <|im_start|>user
                 Состояние Minecraft:
@@ -481,7 +480,7 @@ final class LocalMinecraftMind implements AutoCloseable {
     private static GameDecision parseDecision(String output) {
         if (output == null || output.isBlank()) return null;
         java.util.regex.Matcher planMatcher = java.util.regex.Pattern.compile(
-                "(?i)\\bPLAN\\s*(?:=|:)\\s*(TREE_HARVEST|STONE_TUNNEL|ORE_STAIRCASE|SMART_RESOURCE_SEARCH|SAFE_EXPLORE|HUNT_AND_COOK|NIGHT_REST|IDLE)\\b")
+                "(?i)\\bPLAN\\s*(?:=|:)\\s*(TREE_HARVEST|STONE_TUNNEL|ORE_STAIRCASE|SMART_RESOURCE_SEARCH|SAFE_EXPLORE|HUNT_AND_COOK)\\b")
                 .matcher(output);
         if (!planMatcher.find()) return null;
         String plan = planMatcher.group(1).toUpperCase(Locale.ROOT);
@@ -498,10 +497,6 @@ final class LocalMinecraftMind implements AutoCloseable {
                     "Qwen выбрала безопасную разведку по A* маршруту.");
             case "HUNT_AND_COOK" -> new GameDecision("HUNT", "FOOD", "HUNT_AND_COOK",
                     "Qwen выбрала поиск еды.");
-            case "NIGHT_REST" -> new GameDecision("SLEEP", "NONE", "NIGHT_REST",
-                    "Qwen выбрала ночной отдых.");
-            case "IDLE" -> new GameDecision("IDLE", "NONE", "AUTO",
-                    "Qwen не нашла полезной доступной работы.");
             default -> null;
         };
     }
@@ -513,8 +508,9 @@ final class LocalMinecraftMind implements AutoCloseable {
         GameDecision stone = parseDecision("PLAN=STONE_TUNNEL");
         GameDecision smart = parseDecision("PLAN=SMART_RESOURCE_SEARCH");
         GameDecision hunt = parseDecision("PLAN=HUNT_AND_COOK");
-        GameDecision rest = parseDecision("PLAN=NIGHT_REST");
-        GameDecision idle = parseDecision("PLAN=IDLE");
+        GameDecision hunt = parseDecision("PLAN=HUNT_AND_COOK");
+        GameDecision invalidIdle = parseDecision("PLAN=IDLE");
+        GameDecision invalidRest = parseDecision("PLAN=NIGHT_REST");
         GameDecision invalid = parseDecision("GOAL=IDLE RESOURCE=STONE COMBO=SAFE_EXPLORE");
         return explore != null && "EXPLORE".equals(explore.goal())
                 && "SAFE_EXPLORE".equals(explore.combo())
@@ -525,8 +521,7 @@ final class LocalMinecraftMind implements AutoCloseable {
                 && stone != null && "STONE_TUNNEL".equals(stone.combo())
                 && smart != null && "SMART_RESOURCE_SEARCH".equals(smart.combo())
                 && hunt != null && "HUNT".equals(hunt.goal())
-                && rest != null && "SLEEP".equals(rest.goal())
-                && idle != null && "IDLE".equals(idle.goal())
+                && invalidIdle == null && invalidRest == null
                 && invalid == null;
     }
 
