@@ -244,7 +244,7 @@ final class CognitiveNetwork {
         if (containsAny(text, "исслед", "развед", "прогуля", "осмотр", "explore")) return "explore";
         boolean resourceSearch = containsAny(text, "добу", "коп", "найд", "принес", "собер", "ищ");
         boolean wantsAllResources = containsAny(text, "полезн", "разные ресурсы", "все ресурсы",
-                "лучшие ресурсы", "что ценного", "ресурс", "руду", "руд");
+                "лучшие ресурсы", "что ценного", "ресурс");
         if (wantsAllResources && resourceSearch) return "best";
         if (woodGatherRequest) {
             boolean wantsPlanks = containsAny(text, "доск", "планк", "plank",
