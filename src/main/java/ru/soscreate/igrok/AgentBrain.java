@@ -2163,6 +2163,44 @@ final class AgentBrain {
                 && explorationRequested && !survival.isMiningSearchReady("wood", tickCounter);
     }
 
+    /** CI-only direct navigation task used to verify multi-leg A* on Paper. */
+    boolean beginSegmentedRouteSmokeTest(Player bot, Location destination) {
+        if (bot == null || !bot.isOnline() || bot.isDead() || destination == null
+                || destination.getWorld() != bot.getWorld()) return false;
+        ensureNavigator(bot);
+        navigator.stop();
+        pausedByPlayer = false;
+        miningRequested = false;
+        miningTarget = null;
+        miningTicks = 0;
+        attackRequested = false;
+        followTarget = null;
+        persistentResourceSearchOrder = false;
+        shelterBuildOrderActive = false;
+        manualOrderActive = true;
+        explorationRequested = true;
+        exploreTarget = destination.clone();
+        goal = GoalPlanner.Goal.EXPLORE;
+        state = "Проверяю дальний маршрут с промежуточными точками";
+        decisionReason = "Тестирую последовательные A*-участки с обходом препятствия.";
+        return true;
+    }
+
+    void finishSegmentedRouteSmokeTest() {
+        if (navigator != null) navigator.stop();
+        manualOrderActive = false;
+        explorationRequested = false;
+        exploreTarget = null;
+        miningRequested = false;
+        miningTarget = null;
+        goal = GoalPlanner.Goal.IDLE;
+        state = "Проверка маршрута завершена";
+    }
+
+    String navigationStatus() {
+        return navigator == null ? "navigator=not-created" : navigator.diagnosticStatus();
+    }
+
     private void mine(Player bot) {
         if (!miningRequested) {
             goal = GoalPlanner.Goal.IDLE;
