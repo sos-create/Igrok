@@ -126,6 +126,8 @@ final class AgentBrain {
     private int aiSuggestionExpiresTick;
     private int nextAiDecisionTick;
     private boolean aiDecisionPending;
+    private boolean segmentedRouteSmokeTestActive;
+    private String completedRouteSmokeDiagnostics = "";
 
     AgentBrain(IgrokPlugin plugin, AgentMemory memory) {
         this.plugin = plugin;
@@ -2163,6 +2165,48 @@ final class AgentBrain {
                 && explorationRequested && !survival.isMiningSearchReady("wood", tickCounter);
     }
 
+    /** CI-only direct navigation task used to verify multi-leg A* on Paper. */
+    boolean beginSegmentedRouteSmokeTest(Player bot, Location destination) {
+        if (bot == null || !bot.isOnline() || bot.isDead() || destination == null
+                || destination.getWorld() != bot.getWorld()) return false;
+        ensureNavigator(bot);
+        navigator.stop();
+        completedRouteSmokeDiagnostics = "";
+        pausedByPlayer = false;
+        miningRequested = false;
+        miningTarget = null;
+        miningTicks = 0;
+        attackRequested = false;
+        followTarget = null;
+        persistentResourceSearchOrder = false;
+        shelterBuildOrderActive = false;
+        manualOrderActive = true;
+        explorationRequested = true;
+        exploreTarget = destination.clone();
+        segmentedRouteSmokeTestActive = true;
+        goal = GoalPlanner.Goal.EXPLORE;
+        state = "Проверяю дальний маршрут с промежуточными точками";
+        decisionReason = "Тестирую последовательные A*-участки с обходом препятствия.";
+        return true;
+    }
+
+    void finishSegmentedRouteSmokeTest() {
+        segmentedRouteSmokeTestActive = false;
+        if (navigator != null) navigator.stop();
+        manualOrderActive = false;
+        explorationRequested = false;
+        exploreTarget = null;
+        miningRequested = false;
+        miningTarget = null;
+        goal = GoalPlanner.Goal.IDLE;
+        state = "Проверка маршрута завершена";
+    }
+
+    String navigationStatus() {
+        if (!completedRouteSmokeDiagnostics.isBlank()) return completedRouteSmokeDiagnostics;
+        return navigator == null ? "navigator=not-created" : navigator.diagnosticStatus();
+    }
+
     private void mine(Player bot) {
         if (!miningRequested) {
             goal = GoalPlanner.Goal.IDLE;
@@ -2693,6 +2737,16 @@ final class AgentBrain {
     }
 
     private void explore(Player bot) {
+        if (segmentedRouteSmokeTestActive && exploreTarget != null
+                && bot.getLocation().distanceSquared(exploreTarget) <= 2.0) {
+            if (completedRouteSmokeDiagnostics.isBlank()) {
+                completedRouteSmokeDiagnostics = navigator.diagnosticStatus();
+                navigator.stop();
+            }
+            state = "Достиг дальней цели через промежуточные A*-участки";
+            decisionReason = "Фактические координаты достигли тестовой цели; сегментированный маршрут завершён.";
+            return;
+        }
         if (exploreTarget == null && tickCounter < nextExploreSearchTick) {
             state = "Ищу безопасный участок для продолжения разведки";
             return;

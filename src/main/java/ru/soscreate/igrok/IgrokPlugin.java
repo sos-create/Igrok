@@ -66,6 +66,8 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
     private boolean miningSmokeTestStarted;
     private BukkitTask explorationSmokeTestTask;
     private boolean explorationSmokeTestStarted;
+    private BukkitTask routeSegmentSmokeTestTask;
+    private boolean routeSegmentSmokeTestStarted;
     private BukkitTask decorationSmokeTestTask;
     private boolean decorationSmokeTestStarted;
     private BukkitTask brainTask;
@@ -185,6 +187,10 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
             throw new IllegalStateException("Igrok route/risk A* policy self-test failed");
         }
         getLogger().info("[IgrokAI] ROUTE_RISK_ASTAR_SELF_TEST_OK");
+        if (!AgentNavigator.segmentedRouteSelfTest()) {
+            throw new IllegalStateException("Igrok segmented route planner self-test failed");
+        }
+        getLogger().info("[IgrokAI] SEGMENTED_ROUTE_PLANNER_SELF_TEST_OK");
         if (!AgentNavigator.jumpStepArcSelfTest()) {
             throw new IllegalStateException("Igrok one-block jump arc self-test failed");
         }
@@ -219,6 +225,7 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         if (respawnSmokeTestTask != null) respawnSmokeTestTask.cancel();
         if (miningSmokeTestTask != null) miningSmokeTestTask.cancel();
         if (explorationSmokeTestTask != null) explorationSmokeTestTask.cancel();
+        if (routeSegmentSmokeTestTask != null) routeSegmentSmokeTestTask.cancel();
         if (decorationSmokeTestTask != null) decorationSmokeTestTask.cancel();
         if (chunkAreaManager != null) chunkAreaManager.stop();
         if (skinFallbackTask != null) skinFallbackTask.cancel();
@@ -656,8 +663,12 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
                 explorationSmokeTestTask = null;
                 getLogger().info("[IgrokAI] EXPLORATION_SMOKE_TEST_OK movedDistance="
                         + String.format(java.util.Locale.ROOT, "%.2f", Math.sqrt(moved))
-                        + " state=" + brain.state());
-                startDecorationSmokeTestIfRequested(current);
+                        + " state=" + brain.state() + " navigation=" + brain.navigationStatus());
+                if (Boolean.getBoolean("igrok.test.route-segments")) {
+                    startSegmentedRouteSmokeTestIfRequested(current);
+                } else {
+                    startDecorationSmokeTestIfRequested(current);
+                }
                 return;
             }
             if (waitedTicks[0] >= 1200) {
@@ -666,6 +677,106 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
                 getLogger().severe("[IgrokAI] EXPLORATION_SMOKE_TEST_FAILED: no movement after empty wood search. "
                         + "moved=" + String.format(java.util.Locale.ROOT, "%.2f", Math.sqrt(moved))
                         + " state=" + brain.state());
+            }
+        }, 10L, 10L);
+    }
+
+    /** CI-only integration test for a long route that must be split into A* legs. */
+    private void startSegmentedRouteSmokeTestIfRequested(Player bot) {
+        if (!Boolean.getBoolean("igrok.test.route-segments") || routeSegmentSmokeTestStarted
+                || bot == null || !bot.isOnline() || bot.isDead() || brain == null) return;
+        routeSegmentSmokeTestStarted = true;
+        World world = bot.getWorld();
+        Location origin = bot.getLocation().clone();
+        int startX = origin.getBlockX();
+        int startZ = origin.getBlockZ();
+        int floorY = origin.getBlockY() - 1;
+        int minX = startX - 2;
+        int maxX = startX + 40;
+        int minZ = startZ - 6;
+        int maxZ = startZ + 6;
+
+        // The whole test corridor must already be loaded. The test deliberately
+        // does not request chunk generation or alter any live user's world.
+        for (int x = minX; x <= maxX; x++) {
+            for (int z = minZ; z <= maxZ; z++) {
+                if (!world.isChunkLoaded(x >> 4, z >> 4)
+                        || !world.getWorldBorder().isInside(new Location(world, x + 0.5, floorY, z + 0.5))) {
+                    getLogger().severe("[IgrokAI] SEGMENTED_ROUTE_SMOKE_TEST_FAILED: corridor is not already loaded.");
+                    return;
+                }
+            }
+        }
+        if (floorY <= world.getMinHeight() || floorY + 4 >= world.getMaxHeight()) {
+            getLogger().severe("[IgrokAI] SEGMENTED_ROUTE_SMOKE_TEST_FAILED: invalid test height.");
+            return;
+        }
+
+        for (int x = minX; x <= maxX; x++) {
+            for (int z = minZ; z <= maxZ; z++) {
+                world.getBlockAt(x, floorY, z).setType(Material.STONE, false);
+                for (int y = floorY + 1; y <= floorY + 3; y++) {
+                    world.getBlockAt(x, y, z).setType(Material.AIR, false);
+                }
+            }
+        }
+        // A two-block-high wall blocks the direct line. A* must go around either
+        // end and then continue through a second local planning window.
+        int wallX = startX + 11;
+        for (int z = startZ - 2; z <= startZ + 2; z++) {
+            world.getBlockAt(wallX, floorY + 1, z).setType(Material.COBBLESTONE, false);
+            world.getBlockAt(wallX, floorY + 2, z).setType(Material.COBBLESTONE, false);
+        }
+
+        Location target = new Location(world, startX + 35.5, floorY + 1.0, startZ + 0.5);
+        if (!brain.beginSegmentedRouteSmokeTest(bot, target)) {
+            getLogger().severe("[IgrokAI] SEGMENTED_ROUTE_SMOKE_TEST_FAILED: could not start route controller.");
+            return;
+        }
+        Location start = bot.getLocation().clone();
+        getLogger().info("[IgrokAI] SEGMENTED_ROUTE_SMOKE_TEST_ARMED start="
+                + start.getBlockX() + "," + start.getBlockY() + "," + start.getBlockZ()
+                + " target=" + target.getBlockX() + "," + target.getBlockY() + "," + target.getBlockZ());
+        final int[] waitedTicks = {0};
+        routeSegmentSmokeTestTask = Bukkit.getScheduler().runTaskTimer(this, () -> {
+            waitedTicks[0] += 10;
+            Player current = controller == null ? null : controller.bukkitPlayer();
+            if (current == null || !current.isOnline() || current.isDead()) return;
+            double remaining = current.getLocation().distanceSquared(target);
+            double travelled = current.getLocation().distanceSquared(start);
+            if (remaining <= 2.0 && travelled >= 400.0) {
+                String navigation = brain.navigationStatus();
+                int completedLegs = 0;
+                for (String part : navigation.split(",")) {
+                    if (!part.startsWith("legs=")) continue;
+                    try { completedLegs = Integer.parseInt(part.substring("legs=".length())); }
+                    catch (NumberFormatException ignored) { completedLegs = 0; }
+                }
+                routeSegmentSmokeTestTask.cancel();
+                routeSegmentSmokeTestTask = null;
+                if (completedLegs < 2) {
+                    getLogger().severe("[IgrokAI] SEGMENTED_ROUTE_SMOKE_TEST_FAILED: target reached without two A* legs. "
+                            + "travelled=" + String.format(java.util.Locale.ROOT, "%.2f", Math.sqrt(travelled))
+                            + " navigation=" + navigation);
+                    brain.finishSegmentedRouteSmokeTest();
+                    return;
+                }
+                brain.finishSegmentedRouteSmokeTest();
+                getLogger().info("[IgrokAI] SEGMENTED_ROUTE_SMOKE_TEST_OK travelled="
+                        + String.format(java.util.Locale.ROOT, "%.2f", Math.sqrt(travelled))
+                        + " remaining=" + String.format(java.util.Locale.ROOT, "%.2f", Math.sqrt(remaining))
+                        + " legs=" + completedLegs + " navigation=" + navigation);
+                startDecorationSmokeTestIfRequested(current);
+                return;
+            }
+            if (waitedTicks[0] >= 1600) {
+                routeSegmentSmokeTestTask.cancel();
+                routeSegmentSmokeTestTask = null;
+                getLogger().severe("[IgrokAI] SEGMENTED_ROUTE_SMOKE_TEST_FAILED: did not reach target. travelled="
+                        + String.format(java.util.Locale.ROOT, "%.2f", Math.sqrt(travelled))
+                        + " remaining=" + String.format(java.util.Locale.ROOT, "%.2f", Math.sqrt(remaining))
+                        + " state=" + brain.state() + " navigation=" + brain.navigationStatus());
+                brain.finishSegmentedRouteSmokeTest();
             }
         }, 10L, 10L);
     }

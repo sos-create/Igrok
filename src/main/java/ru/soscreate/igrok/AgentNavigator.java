@@ -45,8 +45,13 @@ final class AgentNavigator {
     private int retryCooldown;
     private Location previousPosition;
     private Location lastRequestedDestination;
+    private Node finalGoal;
     private Node cachedGoal;
     private int goalLookupCooldown;
+    private int lastSearchExpanded;
+    private int lastSearchPolled;
+    private int routeLegs;
+    private String lastPathFailure = "not-planned";
     private int gaitTick;
     private int nextSprintDecisionTick;
     private int sprintUntilTick;
@@ -80,6 +85,7 @@ final class AgentNavigator {
         pathIndex = 0;
         plannedDestination = null;
         cachedGoal = null;
+        finalGoal = null;
         goalLookupCooldown = 0;
     }
 
@@ -93,15 +99,14 @@ final class AgentNavigator {
     }
 
     private int pathSearchBudget() {
-        int level = skills == null ? 0 : skills.level("navigation");
-        // Keep synchronous A* work predictable. If the bounded search cannot find
-        // a full route, moveTo() falls back to safe local steering and retries later.
-        return 160 + Math.min(80, Math.max(0, level) * 8);
+        int level = skills == null ? 0 : Math.max(0, skills.level("navigation"));
+        // More room for detours while keeping synchronous A* work strictly bounded.
+        return 224 + Math.min(160, level * 8);
     }
 
     private int pathRadius() {
-        int level = skills == null ? 0 : skills.level("navigation");
-        return 16 + Math.min(8, Math.max(0, level) / 2);
+        int level = skills == null ? 0 : Math.max(0, skills.level("navigation"));
+        return 18 + Math.min(8, level / 2);
     }
 
     boolean moveTo(Location destination) {
@@ -117,6 +122,7 @@ final class AgentNavigator {
         }
         if (destination == null || destination.getWorld() == null
                 || destination.getWorld() != bot.getWorld()) {
+            lastPathFailure = "invalid-or-cross-world-destination";
             failPath();
             return false;
         }
@@ -127,33 +133,69 @@ final class AgentNavigator {
                 || lastRequestedDestination.getBlockX() != destination.getBlockX()
                 || lastRequestedDestination.getBlockY() != destination.getBlockY()
                 || lastRequestedDestination.getBlockZ() != destination.getBlockZ();
-        if (destinationChanged || cachedGoal == null || goalLookupCooldown <= 0) {
-            cachedGoal = findGoal(destination);
+        if (destinationChanged) {
             lastRequestedDestination = destination.clone();
-            goalLookupCooldown = 5;
-        } else {
+            finalGoal = null;
+            cachedGoal = selectLocalGoal(destination);
+            plannedDestination = null;
+            path.clear();
+            pathIndex = 0;
+            routeLegs = 0;
+            stuckTicks = 0;
+            goalLookupCooldown = 8;
+        } else if (goalLookupCooldown > 0) {
             goalLookupCooldown--;
         }
-        Node goal = cachedGoal;
-        if (goal == null) {
+
+        if (cachedGoal == null) cachedGoal = selectLocalGoal(destination);
+        if (cachedGoal == null) {
+            lastPathFailure = "no-safe-loaded-frontier";
+            if (moveDirectlyToward(destination)) {
+                retryCooldown = 2;
+                return true;
+            }
             failPath();
             return false;
         }
-        if (!bot.getWorld().isChunkLoaded(goal.x() >> 4, goal.z() >> 4)) {
-            path.clear();
-            plannedDestination = null;
+        if (!bot.getWorld().isChunkLoaded(cachedGoal.x() >> 4, cachedGoal.z() >> 4)) {
             cachedGoal = null;
-            retryCooldown = 5;
+            plannedDestination = null;
+            path.clear();
+            pathIndex = 0;
+            retryCooldown = 2;
+            clearMovementIntent();
             return true;
         }
 
-        if (plannedDestination == null || manhattan(plannedDestination, goal) > 1
+        // Reaching an intermediate A* endpoint is not a failed trip. Plan the
+        // next leg from the new position until the original destination is near.
+        if (plannedDestination != null && pathIndex >= path.size()) {
+            if (isNearDestination(destination)) {
+                stop();
+                lastPathFailure = "none";
+                return false;
+            }
+            if (!advanceRouteSegment(destination)) {
+                lastPathFailure = "could-not-advance-route-segment";
+                if (moveDirectlyToward(destination)) {
+                    retryCooldown = 2;
+                    return true;
+                }
+                failPath();
+                return false;
+            }
+        }
+
+        if (plannedDestination == null || !plannedDestination.equals(cachedGoal)
                 || path.isEmpty() || stuckTicks > 8) {
-            if (!buildPath(goal)) {
-                // A* is deliberately bounded. If a complex forest or uneven terrain
-                // exhausts its search budget, keep making safe local progress instead
-                // of cancelling the goal and leaving the bot motionless.
-                if (moveDirectlyToward(destination)) return true;
+            if (!buildPath(cachedGoal)) {
+                // A* can exhaust its bounded search in a maze-like area. Keep
+                // making one collision-checked local step, then retry shortly.
+                if (moveDirectlyToward(destination)) {
+                    retryCooldown = 2;
+                    return true;
+                }
+                lastPathFailure = "astar-no-route-and-no-safe-local-step";
                 failPath();
                 return false;
             }
@@ -167,26 +209,51 @@ final class AgentNavigator {
             if (reachedNode.equals(jumpPrimedNode)) jumpPrimedNode = null;
             stuckTicks = 0;
         }
+
         if (pathIndex >= path.size()) {
-            stop();
-            plannedDestination = goal;
-            return false;
+            if (isNearDestination(destination)) {
+                stop();
+                lastPathFailure = "none";
+                return false;
+            }
+            if (!advanceRouteSegment(destination)) {
+                lastPathFailure = "segment-complete-but-next-leg-unavailable";
+                if (moveDirectlyToward(destination)) {
+                    retryCooldown = 2;
+                    return true;
+                }
+                failPath();
+                return false;
+            }
+            while (pathIndex < path.size() && reached(path.get(pathIndex))) {
+                Node reachedNode = path.get(pathIndex++);
+                recordVisitedNode(reachedNode);
+                blockedNodesUntil.remove(reachedNode);
+                blockedNodeFailures.remove(reachedNode);
+            }
+            if (pathIndex >= path.size()) {
+                cachedGoal = null;
+                plannedDestination = null;
+                retryCooldown = 2;
+                clearMovementIntent();
+                return true;
+            }
         }
 
         Node next = path.get(pathIndex);
         World currentWorld = bot.getWorld();
         pruneBlockedNodes();
         if (!currentWorld.isChunkLoaded(next.x() >> 4, next.z() >> 4) || !standable(currentWorld, next)) {
-            // A path can outlive a chunk ticket. Never move toward stale chunk data.
             path.clear();
+            pathIndex = 0;
             plannedDestination = null;
-            if (moveDirectlyToward(destination)) return true;
-            retryCooldown = 5;
+            cachedGoal = null;
+            retryCooldown = 2;
+            clearMovementIntent();
             return true;
         }
         Location current = bot.getLocation();
         if (!hasClearPlayerWidth(currentWorld, current, next)) {
-            // Do not keep pushing into a wall when the node looked passable on paper.
             markBlocked(next);
             path.clear();
             pathIndex = 0;
@@ -195,10 +262,10 @@ final class AgentNavigator {
             clearMovementIntent();
             return true;
         }
+
         double dx = next.x() + 0.5 - current.getX();
         double dz = next.z() + 0.5 - current.getZ();
         double horizontal = Math.sqrt(dx * dx + dz * dz);
-
         if (horizontal < 0.04) {
             pathIndex++;
             return pathIndex < path.size();
@@ -208,7 +275,6 @@ final class AgentNavigator {
         dz /= horizontal;
         float yaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
         double turnError = turnToward(yaw);
-
         double vertical = bot.isOnGround() ? 0.0 : bot.getVelocity().getY();
         double alignment = turnError > 110.0 ? 0.48 : turnError > 65.0 ? 0.68 : 1.0;
         double speed = movementSpeed() * alignment;
@@ -228,7 +294,6 @@ final class AgentNavigator {
                     return true;
                 }
             }
-            // Give the jump a few ticks to gain height before driving into the step.
             if (next.equals(jumpPrimedNode)
                     && bot.getTicksLived() - jumpStartedTick < 4) {
                 speed = Math.min(speed, 0.035);
@@ -259,10 +324,8 @@ final class AgentNavigator {
             if (pathIndex < path.size()) markBlocked(path.get(pathIndex));
             path.clear();
             plannedDestination = null;
-            retryCooldown = 5;
+            retryCooldown = 3;
             if (bot.isOnGround()) {
-                // Only use the stuck-recovery hop when the current column has clear
-                // headroom. Never push the bot into a ceiling or a damaging block.
                 Block feet = bot.getLocation().getBlock();
                 Block head = feet.getRelative(0, 1, 0);
                 Block aboveHead = feet.getRelative(0, 2, 0);
@@ -275,6 +338,110 @@ final class AgentNavigator {
             }
         }
         return true;
+    }
+
+    /**
+     * Resolve a destination to a local A* target. If its chunk is unloaded or the
+     * destination lies outside the current search window, choose a safe frontier
+     * in the same direction and replan after reaching it.
+     */
+    private Node selectLocalGoal(Location destination) {
+        if (destination == null || destination.getWorld() != bot.getWorld()) return null;
+        Node start = findStandable(bot.getWorld(), bot.getLocation().getBlockX(),
+                bot.getLocation().getBlockY(), bot.getLocation().getBlockZ());
+        if (start == null) return null;
+
+        if (finalGoal != null && !bot.getWorld().isChunkLoaded(finalGoal.x() >> 4, finalGoal.z() >> 4)) {
+            finalGoal = null;
+        }
+        if (finalGoal == null) finalGoal = findGoal(destination);
+        if (finalGoal != null && withinSearchWindow(start, finalGoal, pathRadius() - 2)) {
+            return finalGoal;
+        }
+        return findForwardFrontier(destination, start);
+    }
+
+    private Node findForwardFrontier(Location destination, Node start) {
+        World world = bot.getWorld();
+        double dx = destination.getX() - (start.x() + 0.5);
+        double dz = destination.getZ() - (start.z() + 0.5);
+        double totalDistance = Math.hypot(dx, dz);
+        if (totalDistance < 0.75) {
+            if (finalGoal != null) return finalGoal;
+            return findGoal(destination);
+        }
+
+        double ux = dx / totalDistance;
+        double uz = dz / totalDistance;
+        int maxForward = Math.min(pathRadius() - 3, (int) Math.floor(totalDistance - 3.5));
+        if (maxForward < 4) return finalGoal;
+        int minForward = Math.max(4, maxForward - 5);
+        int[] verticalOffsets = {0, 1, -1, 2, -2, -3, 3};
+        Node best = null;
+        double bestScore = Double.POSITIVE_INFINITY;
+
+        // A narrow fan offers alternatives without scanning a large square of blocks.
+        for (int forward = maxForward; forward >= minForward; forward--) {
+            for (int lane = 0; lane <= 8; lane++) {
+                int lateral = Math.floorMod(lane + routeVariant, 9) - 4;
+                int x = (int) Math.round(start.x() + 0.5 + ux * forward - uz * lateral);
+                int z = (int) Math.round(start.z() + 0.5 + uz * forward + ux * lateral);
+                if (!world.isChunkLoaded(x >> 4, z >> 4)
+                        || Math.abs(x - start.x()) > pathRadius() - 1
+                        || Math.abs(z - start.z()) > pathRadius() - 1) continue;
+
+                for (int yOffset : verticalOffsets) {
+                    Node candidate = new Node(x, start.y() + yOffset, z);
+                    if (isTemporarilyBlocked(candidate) || !standable(world, candidate)) continue;
+                    double fromStart = Math.hypot(candidate.x() - start.x(), candidate.z() - start.z());
+                    if (fromStart < 3.0 || fromStart > pathRadius() - 1.0) continue;
+                    double remaining = Math.hypot(destination.getX() - (candidate.x() + 0.5),
+                            destination.getZ() - (candidate.z() + 0.5));
+                    if (!hasForwardProgress(totalDistance, remaining, 3.0)) continue;
+
+                    double score = remaining + Math.abs(lateral) * 0.62
+                            + Math.abs(candidate.y() - start.y()) * 1.35
+                            + terrainPenalty(world, candidate) * 0.45
+                            + routeVisits.getOrDefault(candidate, 0) * 0.30;
+                    if (score < bestScore) {
+                        bestScore = score;
+                        best = candidate;
+                    }
+                }
+            }
+        }
+        return best;
+    }
+
+    private boolean advanceRouteSegment(Location destination) {
+        if (isNearDestination(destination)) return false;
+        path.clear();
+        pathIndex = 0;
+        plannedDestination = null;
+        cachedGoal = selectLocalGoal(destination);
+        if (cachedGoal == null) return false;
+
+        Node current = findStandable(bot.getWorld(), bot.getLocation().getBlockX(),
+                bot.getLocation().getBlockY(), bot.getLocation().getBlockZ());
+        if (current == null || current.equals(cachedGoal)) return false;
+        if (!buildPath(cachedGoal)) return false;
+        routeLegs++;
+        return true;
+    }
+
+    private boolean isNearDestination(Location destination) {
+        return destination != null && destination.getWorld() == bot.getWorld()
+                && bot.getLocation().distanceSquared(destination) <= 2.0;
+    }
+
+    private static boolean withinSearchWindow(Node start, Node goal, int radius) {
+        return Math.abs(goal.x() - start.x()) <= radius
+                && Math.abs(goal.z() - start.z()) <= radius;
+    }
+
+    private static boolean hasForwardProgress(double currentDistance, double candidateDistance,
+                                              double minimumProgress) {
+        return candidateDistance <= currentDistance - minimumProgress;
     }
 
     void stop() {
@@ -299,7 +466,9 @@ final class AgentNavigator {
         previousPosition = null;
         lastRequestedDestination = null;
         cachedGoal = null;
+        finalGoal = null;
         goalLookupCooldown = 0;
+        routeLegs = 0;
         lastTurnUpdateTick = Integer.MIN_VALUE;
     }
 
@@ -540,12 +709,17 @@ final class AgentNavigator {
     String diagnosticStatus() {
         Node next = pathIndex >= 0 && pathIndex < path.size() ? path.get(pathIndex) : null;
         Vector velocity = bot.getVelocity();
-        return "path=" + pathIndex + "/" + path.size()
-                + ",goal=" + (cachedGoal == null ? "none"
+        Location position = bot.getLocation();
+        return "pos=" + position.getBlockX() + "," + position.getBlockY() + "," + position.getBlockZ()
+                + ",path=" + pathIndex + "/" + path.size()
+                + ",legGoal=" + (cachedGoal == null ? "none"
                     : cachedGoal.x() + "," + cachedGoal.y() + "," + cachedGoal.z())
+                + ",finalGoal=" + (finalGoal == null ? "unloaded"
+                    : finalGoal.x() + "," + finalGoal.y() + "," + finalGoal.z())
                 + ",next=" + (next == null ? "none"
                     : next.x() + "," + next.y() + "," + next.z())
-                + ",stuck=" + stuckTicks + ",retry=" + retryCooldown
+                + ",legs=" + routeLegs + ",astar=" + lastSearchExpanded + "/" + lastSearchPolled
+                + ",failure=" + lastPathFailure + ",stuck=" + stuckTicks + ",retry=" + retryCooldown
                 + ",velocity=" + String.format(java.util.Locale.ROOT, "%.3f,%.3f",
                     velocity.getX(), velocity.getZ());
     }
@@ -592,15 +766,28 @@ final class AgentNavigator {
         World world = bot.getWorld();
         Node start = findStandable(world, bot.getLocation().getBlockX(),
                 bot.getLocation().getBlockY(), bot.getLocation().getBlockZ());
-        if (start == null) return false;
+        if (start == null) {
+            lastSearchExpanded = 0;
+            lastSearchPolled = 0;
+            lastPathFailure = "no-safe-start-node";
+            return false;
+        }
+        // Never leave stale nodes from a failed previous search executable.
+        path.clear();
+        pathIndex = 0;
+        plannedDestination = null;
         if (start.equals(requestedGoal)) {
+            lastSearchExpanded = 0;
+            lastSearchPolled = 0;
+            lastPathFailure = "none";
             path.clear();
             plannedDestination = requestedGoal;
             pathIndex = 0;
             return true;
         }
 
-        PriorityQueue<OpenNode> open = new PriorityQueue<>(Comparator.comparingDouble(OpenNode::f));
+        PriorityQueue<OpenNode> open = new PriorityQueue<>(
+                Comparator.comparingDouble(OpenNode::f).thenComparingDouble(OpenNode::g));
         Map<Node, Double> costs = new HashMap<>();
         Map<Node, Node> parents = new HashMap<>();
         open.add(new OpenNode(start, 0.0, heuristic(start, requestedGoal)));
@@ -633,7 +820,8 @@ final class AgentNavigator {
                     if (dir[0] != 0 && dir[1] != 0) {
                         Node sideA = new Node(current.node().x() + dir[0], current.node().y(), current.node().z());
                         Node sideB = new Node(current.node().x(), current.node().y(), current.node().z() + dir[1]);
-                        if (!isStandableOrKnown(world, sideA, costs)
+                        if (isTemporarilyBlocked(sideA) || isTemporarilyBlocked(sideB)
+                                || !isStandableOrKnown(world, sideA, costs)
                                 || !isStandableOrKnown(world, sideB, costs)) continue;
                     }
 
@@ -659,7 +847,13 @@ final class AgentNavigator {
             }
         }
 
-        if (found == null) return false;
+        lastSearchExpanded = expanded;
+        lastSearchPolled = polled;
+        if (found == null) {
+            lastPathFailure = open.isEmpty() ? "no-route-in-loaded-area" : "astar-budget-exhausted";
+            return false;
+        }
+        lastPathFailure = "none";
         List<Node> reverse = new ArrayList<>();
         Node cursor = found;
         while (!cursor.equals(start)) {
@@ -951,9 +1145,27 @@ final class AgentNavigator {
         return dx * dx + dz * dz < 0.28 && Math.abs(loc.getY() - node.y()) < 1.1;
     }
 
+    /** Octile distance is a tighter admissible heuristic for 8-way movement. */
     private static double heuristic(Node a, Node b) {
-        return Math.sqrt(square(a.x() - b.x()) + square(a.z() - b.z()))
-                + Math.abs(a.y() - b.y()) * 1.1;
+        int dx = Math.abs(a.x() - b.x());
+        int dz = Math.abs(a.z() - b.z());
+        int diagonal = Math.min(dx, dz);
+        int straight = Math.max(dx, dz) - diagonal;
+        return diagonal * Math.sqrt(2.0) + straight + Math.abs(a.y() - b.y()) * 0.55;
+    }
+
+    static boolean segmentedRouteSelfTest() {
+        Node origin = new Node(0, 64, 0);
+        Node nearGoal = new Node(15, 64, 12);
+        Node farGoal = new Node(24, 64, 0);
+        double diagonal = heuristic(origin, new Node(1, 64, 1));
+        double mixed = heuristic(origin, new Node(5, 65, 3));
+        return withinSearchWindow(origin, nearGoal, 16)
+                && !withinSearchWindow(origin, farGoal, 16)
+                && hasForwardProgress(40.0, 15.0, 3.0)
+                && !hasForwardProgress(40.0, 39.0, 3.0)
+                && Math.abs(diagonal - Math.sqrt(2.0)) < 0.0001
+                && Math.abs(mixed - (3.0 * Math.sqrt(2.0) + 2.0 + 0.55)) < 0.0001;
     }
 
     private static boolean isHazard(Material material) {
