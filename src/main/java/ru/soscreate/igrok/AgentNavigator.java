@@ -169,6 +169,7 @@ final class AgentNavigator {
             cachedGoal = null;
             plannedDestination = null;
             path.clear();
+            gapJumpTargets.clear();
             pathIndex = 0;
             retryCooldown = 2;
             clearMovementIntent();
@@ -254,6 +255,7 @@ final class AgentNavigator {
         pruneBlockedNodes();
         if (!currentWorld.isChunkLoaded(next.x() >> 4, next.z() >> 4) || !standable(currentWorld, next)) {
             path.clear();
+            gapJumpTargets.clear();
             pathIndex = 0;
             plannedDestination = null;
             cachedGoal = null;
@@ -267,6 +269,7 @@ final class AgentNavigator {
                 : !hasClearPlayerWidth(currentWorld, current, next)) {
             markBlocked(next);
             path.clear();
+            gapJumpTargets.clear();
             pathIndex = 0;
             plannedDestination = null;
             stuckTicks = 0;
@@ -357,6 +360,7 @@ final class AgentNavigator {
         if (stuckTicks > 8) {
             if (pathIndex < path.size()) markBlocked(path.get(pathIndex));
             path.clear();
+            gapJumpTargets.clear();
             plannedDestination = null;
             retryCooldown = 3;
             if (bot.isOnGround()) {
@@ -450,6 +454,7 @@ final class AgentNavigator {
     private boolean advanceRouteSegment(Location destination) {
         if (isNearDestination(destination)) return false;
         path.clear();
+        gapJumpTargets.clear();
         pathIndex = 0;
         plannedDestination = null;
         cachedGoal = selectLocalGoal(destination);
@@ -489,6 +494,7 @@ final class AgentNavigator {
         nextSprintDecisionTick = 0;
         sprintUntilTick = 0;
         path.clear();
+        gapJumpTargets.clear();
         pathIndex = 0;
         plannedDestination = null;
         jumpPrimedNode = null;
@@ -809,6 +815,7 @@ final class AgentNavigator {
         }
         // Never leave stale nodes from a failed previous search executable.
         path.clear();
+        gapJumpTargets.clear();
         pathIndex = 0;
         plannedDestination = null;
         if (start.equals(requestedGoal)) {
