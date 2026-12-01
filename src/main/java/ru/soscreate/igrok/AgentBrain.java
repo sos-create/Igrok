@@ -1688,13 +1688,13 @@ final class AgentBrain {
         // Let deterministic survival/bootstrap actions run before spending CPU on
         // the first strategic inference. After that, ask the model infrequently.
         if (nextAiDecisionTick == 0) {
-            nextAiDecisionTick = tickCounter + 1200;
+            nextAiDecisionTick = tickCounter + 2400;
             return;
         }
         if (tickCounter < nextAiDecisionTick) return;
         aiDecisionPending = true;
-        int planningInterval = Math.max(6000,
-                plugin.getConfig().getInt("ai.strategic-planning-interval-ticks", 12000));
+        int planningInterval = Math.max(12000,
+                plugin.getConfig().getInt("ai.strategic-planning-interval-ticks", 18000));
         nextAiDecisionTick = tickCounter + planningInterval;
         String observation = localMindStrategicContext();
         mind.chooseGameAction(observation).whenComplete((decision, error) -> {
