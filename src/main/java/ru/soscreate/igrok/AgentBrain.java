@@ -2297,14 +2297,16 @@ final class AgentBrain {
                 // one, the same physical tunnel route resumes.
                 miningTarget = findMiningTarget(bot);
                 miningTargetProspecting = false;
-                if (miningTarget == null) {
+                if (miningTarget == null && activeAlgorithmPlan != null
+                        && activeAlgorithmPlan.contains(AlgorithmOrchestrator.Algorithm.DIG_SUPPORTED_STAIRCASE)) {
                     miningTarget = findProspectingTarget(bot);
                     miningTargetProspecting = miningTarget != null;
                 }
             } else {
                 miningTarget = findMiningTarget(bot);
                 miningTargetProspecting = false;
-                if (miningTarget == null) {
+                if (miningTarget == null && activeAlgorithmPlan != null
+                        && activeAlgorithmPlan.contains(AlgorithmOrchestrator.Algorithm.DIG_SUPPORTED_STAIRCASE)) {
                     miningTarget = findProspectingTarget(bot);
                     miningTargetProspecting = miningTarget != null;
                 }
