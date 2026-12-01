@@ -637,6 +637,8 @@ final class AgentBrain {
 
         HouseBuilder builder = plugin.houseBuilder();
         if (builder.isBuilding()) {
+            activeAlgorithmPlan = AlgorithmOrchestrator.compose(goal, "NONE", "HOUSE_BUILD",
+                    shelterBuildOrderActive, true, false);
             if (builder.isPausedForCombat()) {
                 boolean nearbyMonsterThreat = threat != null && threat.isValid() && !threat.isDead()
                         && threat.getWorld() == bot.getWorld()
@@ -1648,6 +1650,7 @@ final class AgentBrain {
                     navigator.stop();
                     goal = GoalPlanner.Goal.IDLE;
                     state = "Строю собственное убежище";
+                    updateAlgorithmPlan(GoalPlanner.Goal.IDLE, true);
                     decisionReason = "Материалы собраны, место проверено: начинаю строить своё первое убежище.";
                     decisionConfidence = 0.96;
                     return;
@@ -1658,6 +1661,7 @@ final class AgentBrain {
                     navigator.stop();
                     goal = GoalPlanner.Goal.IDLE;
                     state = "Строю новый проект: " + project;
+                    updateAlgorithmPlan(GoalPlanner.Goal.IDLE, true);
                     decisionReason = "Первое убежище готово, а строительный опыт вырос. Теперь пробую новый проект из собственных материалов.";
                     decisionConfidence = 0.94;
                     return;
@@ -1871,6 +1875,9 @@ final class AgentBrain {
                             Math.max(0, learnedFailedRoutes.size() - 3), learnedFailedRoutes.size()));
         }
         appendMindContext(context, "УРОКИ ПОСЛЕ ОШИБОК И ДОЛГОВРЕМЕННЫЙ ОПЫТ: ", lessons, 420);
+        appendMindContext(context, "АКТИВНЫЙ АЛГОРИТМИЧЕСКИЙ ПЛАН: ",
+                activeAlgorithmPlan == null ? "ещё не выбран; выбери только совместимую комбинацию"
+                        : activeAlgorithmPlan.compact(), 280);
         appendMindContext(context, "НАВЫКИ И ХАРАКТЕР: ",
                 personalityDescription() + "; " + skillSummary(), 200);
         String result = context.toString();
@@ -3269,6 +3276,7 @@ final class AgentBrain {
                     if (navigator != null) navigator.stop();
                     goal = GoalPlanner.Goal.IDLE;
                     state = "Строю собственное убежище";
+                    updateAlgorithmPlan(GoalPlanner.Goal.IDLE, true);
                     decisionReason = "Все материалы для заказанного дома готовы; начинаю строительство по чертежу.";
                     decisionConfidence = 1.0;
                     plugin.getLogger().info("[IgrokAI] SHELTER_BUILD_ORDER_STARTED");
