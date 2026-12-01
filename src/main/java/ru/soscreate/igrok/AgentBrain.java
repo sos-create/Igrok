@@ -2980,6 +2980,8 @@ final class AgentBrain {
                     shelterBuildOrderActive = false;
                     persistentResourceSearchOrder = false;
                     manualOrderActive = false;
+                    explorationRequested = false;
+                    exploreTarget = null;
                     if (navigator != null) navigator.stop();
                     goal = GoalPlanner.Goal.IDLE;
                     state = "Строю собственное убежище";
@@ -2988,10 +2990,15 @@ final class AgentBrain {
                     plugin.getLogger().info("[IgrokAI] SHELTER_BUILD_ORDER_STARTED");
                     return null;
                 }
-                state = "Материалы готовы; ищу безопасное место для дома";
-                return GoalPlanner.Goal.IDLE;
+                // Materials are ready, but no suitable flat footprint is loaded nearby.
+                // Keep moving through safe waypoints and retry from each new position.
+                explorationRequested = true;
+                exploreTarget = null;
+                state = "Материалы готовы; исследую местность в поисках ровной площадки";
+                decisionReason = "Ресурсы собраны, но возле текущей точки нет безопасной площадки 9x9; ищу другую.";
+                return GoalPlanner.Goal.EXPLORE;
             }
-            return GoalPlanner.Goal.IDLE;
+            return explorationRequested ? GoalPlanner.Goal.EXPLORE : GoalPlanner.Goal.IDLE;
         }
 
         Map<Material, Integer> missing = builder.missingMaterials(bot);
