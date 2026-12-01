@@ -2699,7 +2699,7 @@ final class AgentBrain {
         // All candidates are genuinely visible; best-mode ranks several types
         // by current survival/crafting value rather than the first block in scan order.
         List<BlockPerception.Observation> visible =
-                BlockPerception.nearbyVisible(bot, radius, 64, miningMode.equals("wood") || miningMode.equals("best"));
+                BlockPerception.nearbyVisible(bot, radius, 128, miningMode.equals("wood") || miningMode.equals("best"));
         Block best = null;
         double bestScore = Double.POSITIVE_INFINITY;
         for (BlockPerception.Observation observation : visible) {
