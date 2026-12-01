@@ -355,7 +355,7 @@ final class AgentNavigator {
             finalGoal = null;
         }
         if (finalGoal == null) finalGoal = findGoal(destination);
-        if (finalGoal != null && withinSearchWindow(start, finalGoal, pathRadius() - 2))
+        if (finalGoal != null && withinSearchWindow(start, finalGoal, pathRadius() - 2)) {
             return finalGoal;
         }
         return findForwardFrontier(destination, start);
