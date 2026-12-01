@@ -128,7 +128,8 @@ final class HouseBuilder {
         }
         projectType = data.getString("builder.project-type", "shelter");
         if (!Set.of("shelter", "watchtower", "workshop", "piston_lab",
-                "storage_hut", "animal_pen", "smeltery", "flower_garden").contains(projectType)
+                "storage_hut", "animal_pen", "smeltery", "flower_garden",
+                "town_hall", "windmill").contains(projectType)
                 && !isDecorationProject(projectType)) {
             projectType = "shelter";
         }
@@ -418,6 +419,8 @@ final class HouseBuilder {
             case "smeltery" -> "плавильная станция";
             case "flower_garden" -> "цветник";
             case "piston_lab" -> "поршневая мастерская";
+            case "town_hall" -> "ратуша";
+            case "windmill" -> "ветряная мельница";
             default -> isDecorationProject(type) ? "декоративный проект" : "новая постройка";
         };
     }
@@ -447,6 +450,8 @@ final class HouseBuilder {
                 + "; загон=" + done("animal_pen")
                 + "; цветник=" + done("flower_garden")
                 + "; поршневой стенд=" + done("piston_lab")
+                + "; ратуша=" + done("town_hall")
+                + "; мельница=" + done("windmill")
                 + "; декорации=" + completedProjects.stream().filter(HouseBuilder::isDecorationProject).count()
                 + "; домашняя точка=" + (homeAnchor == null ? "не сохранена"
                     : homeAnchor.getWorld().getName() + " "
@@ -553,6 +558,13 @@ final class HouseBuilder {
         }
 
         if (skill >= 5 && completedProjects.contains("workshop")
+                && !completedProjects.contains("town_hall")
+                && completedProjects.contains("watchtower")) return "town_hall";
+
+        if (skill >= 6 && completedProjects.contains("town_hall")
+                && !completedProjects.contains("windmill")) return "windmill";
+
+        if (skill >= 5 && completedProjects.contains("workshop")
                 && !completedProjects.contains("piston_lab")) return "piston_lab";
 
         if (skill >= 4 && completedProjects.contains("workshop")) {
@@ -641,7 +653,8 @@ final class HouseBuilder {
         // project that normally precedes decoration as already satisfied so new
         // settlement branches cannot change the deterministic test target.
         completedProjects.addAll(Set.of("watchtower", "workshop", "smeltery",
-                "storage_hut", "animal_pen", "flower_garden", "piston_lab"));
+                "storage_hut", "animal_pen", "flower_garden", "piston_lab",
+                "town_hall", "windmill"));
         // Always test the first decorative blueprint, even if a test fixture is
         // reused. The actual settlement progression remains unaffected outside CI.
         completedProjects.remove("decor_1");
@@ -1155,23 +1168,32 @@ final class HouseBuilder {
     static boolean decorationBlueprintSelfTest() {
         HouseBuilder test = new HouseBuilder(null);
         test.wallMaterial = Material.OAK_PLANKS;
+        test.flowerMaterial = Material.POPPY;
         for (Material lighting : new Material[]{null, Material.TORCH}) {
             test.decorationLightMaterial = lighting;
-            for (int number = 1; number <= 4; number++) {
+            Set<String> distinctBlueprints = new HashSet<>();
+            for (int number = 1; number <= 8; number++) {
                 test.plan.clear();
                 test.createDecorationPlan(number);
                 if (test.plan.size() < 8 || test.plan.size() > 48) return false;
                 Set<String> coordinates = new HashSet<>();
+                List<String> signatureParts = new ArrayList<>();
                 for (BlockStep step : test.plan) {
                     String key = step.x() + ":" + step.y() + ":" + step.z();
                     if (!coordinates.add(key) || step.material() == null
-                            || test.isForbiddenMaterial(step.material())) return false;
+                            || test.isForbiddenMaterial(step.material())
+                            || Math.abs(step.x()) > 4 || Math.abs(step.z()) > 4
+                            || step.y() < 0 || step.y() > 4) return false;
+                    signatureParts.add(key + ":" + step.material().name());
                     if (step.material() == Material.TORCH) {
                         String support = step.x() + ":" + (step.y() - 1) + ":" + step.z();
                         if (!coordinates.contains(support)) return false;
                     }
                 }
+                signatureParts.sort(String::compareTo);
+                if (!distinctBlueprints.add(String.join("|", signatureParts))) return false;
             }
+            if (distinctBlueprints.size() != 8) return false;
         }
         return true;
     }
@@ -1186,7 +1208,9 @@ final class HouseBuilder {
         test.flowerMaterial = Material.POPPY;
         for (String type : List.of("shelter", "watchtower", "workshop", "storage_hut",
                 "animal_pen", "smeltery", "flower_garden", "piston_lab",
-                "decor_1", "decor_2", "decor_3", "decor_4")) {
+                "town_hall", "windmill",
+                "decor_1", "decor_2", "decor_3", "decor_4",
+                "decor_5", "decor_6", "decor_7", "decor_8")) {
             test.plan.clear();
             test.createProjectPlan(type);
             if (test.plan.isEmpty() || test.plan.size() > 120) return false;
@@ -1194,7 +1218,9 @@ final class HouseBuilder {
             for (BlockStep step : test.plan) {
                 String key = step.x() + ":" + step.y() + ":" + step.z();
                 if (!coordinates.add(key) || step.material() == null
-                        || test.isForbiddenMaterial(step.material())) return false;
+                        || test.isForbiddenMaterial(step.material())
+                        || Math.abs(step.x()) > 4 || Math.abs(step.z()) > 4
+                        || step.y() < 0 || step.y() > 4) return false;
                 if (step.consumeItem() && !step.material().isItem()) return false;
             }
         }
@@ -1275,6 +1301,8 @@ final class HouseBuilder {
             case "watchtower" -> createWatchtowerPlan();
             case "workshop" -> createWorkshopPlan();
             case "piston_lab" -> createPistonLabPlan();
+            case "town_hall" -> createTownHallPlan();
+            case "windmill" -> createWindmillPlan();
             case "storage_hut" -> createStorageHutPlan();
             case "animal_pen" -> createAnimalPenPlan();
             case "smeltery" -> createSmelteryPlan();
@@ -1382,15 +1410,18 @@ final class HouseBuilder {
      * chunk force-loading, or unsafe light/fire sources are involved.
      */
     private void createDecorationPlan(int number) {
-        switch ((number - 1) % 4) {
+        switch (Math.floorMod(number - 1, 8)) {
             case 0 -> {
-                // Patterned courtyard with four low corner pillars.
+                // Open courtyard: a one-block gate, diamond paving and four lantern pillars.
                 for (int x = -2; x <= 2; x++) {
                     for (int z = -2; z <= 2; z++) {
                         if (Math.abs(x) == 2 || Math.abs(z) == 2) {
+                            // Keep the middle of the south side open so the builder can enter.
+                            if (z == 2 && x == 0) continue;
                             add(x, 0, z, Material.COBBLESTONE);
-                        } else if (x == 0 || z == 0) {
-                            add(x, 0, z, wallMaterial);
+                        } else if ((x == 0 && z == 0)
+                                || (Math.abs(x) == 1 && Math.abs(z) == 1)) {
+                            add(x, 0, z, Material.COBBLESTONE);
                         }
                     }
                 }
@@ -1433,13 +1464,8 @@ final class HouseBuilder {
                         if (Math.abs(x) == 1 || Math.abs(z) == 1) add(x, 4, z, wallMaterial);
                     }
                 }
-                if (decorationLightMaterial != null) {
-                    for (int[] light : new int[][]{{-1, 0}, {1, 0}, {0, -1}, {0, 1}}) {
-                        add(light[0], 5, light[1], decorationLightMaterial);
-                    }
-                }
             }
-            default -> {
+            case 3 -> {
                 // Diamond mosaic and four short timber corner columns.
                 for (int x = -2; x <= 2; x++) {
                     for (int z = -2; z <= 2; z++) {
@@ -1457,6 +1483,82 @@ final class HouseBuilder {
                     add(column[0], 2, column[1], wallMaterial);
                     if (decorationLightMaterial != null) {
                         add(column[0], 3, column[1], decorationLightMaterial);
+                    }
+                }
+            }
+            case 4 -> {
+                // A small civic monument with a stepped plinth and central column.
+                for (int x = -2; x <= 2; x++) {
+                    for (int z = -2; z <= 2; z++) {
+                        if (Math.abs(x) == 2 || Math.abs(z) == 2) {
+                            add(x, 0, z, Material.COBBLESTONE);
+                        } else if (Math.abs(x) == 1 || Math.abs(z) == 1) {
+                            add(x, 0, z, wallMaterial);
+                        }
+                    }
+                }
+                add(0, 0, 0, Material.COBBLESTONE);
+                add(0, 1, 0, wallMaterial);
+                add(0, 2, 0, wallMaterial);
+                add(0, 3, 0, wallMaterial);
+                if (decorationLightMaterial != null) add(0, 4, 0, decorationLightMaterial);
+            }
+            case 5 -> {
+                // Four flower beds around a cross-shaped stone path and corner trellises.
+                for (int x = -2; x <= 2; x++) {
+                    for (int z = -2; z <= 2; z++) {
+                        if (x == 0 || z == 0) {
+                            add(x, 0, z, Material.COBBLESTONE);
+                        } else if (Math.abs(x) == 2 || Math.abs(z) == 2) {
+                            add(x, 0, z, wallMaterial);
+                        }
+                    }
+                }
+                for (int x : new int[]{-2, 2}) {
+                    for (int z : new int[]{-2, 2}) {
+                        add(x, 1, z, wallMaterial);
+                        add(x, 2, z, wallMaterial);
+                        if (decorationLightMaterial != null) {
+                            add(x, 3, z, decorationLightMaterial);
+                        }
+                    }
+                }
+                if (flowerMaterial != null) {
+                    add(-1, 0, -1, flowerMaterial);
+                    add(-1, 0, 1, flowerMaterial);
+                    add(1, 0, -1, flowerMaterial);
+                    add(1, 0, 1, flowerMaterial);
+                }
+            }
+            case 6 -> {
+                // Entrance arch and a short stone approach.
+                for (int z = -3; z <= 3; z++) add(0, 0, z, Material.COBBLESTONE);
+                for (int z : new int[]{-3, 3}) {
+                    add(-1, 0, z, Material.COBBLESTONE);
+                    add(1, 0, z, Material.COBBLESTONE);
+                    add(-1, 1, z, wallMaterial);
+                    add(-1, 2, z, wallMaterial);
+                    add(1, 1, z, wallMaterial);
+                    add(1, 2, z, wallMaterial);
+                }
+                for (int x = -1; x <= 1; x++) add(x, 3, 3, wallMaterial);
+            }
+            default -> {
+                // Market stall with a stone pad, counter, timber frame and roof.
+                for (int x = -1; x <= 1; x++) {
+                    for (int z = -1; z <= 1; z++) add(x, 0, z, Material.COBBLESTONE);
+                }
+                for (int x : new int[]{-1, 1}) {
+                    for (int z : new int[]{-1, 1}) {
+                        add(x, 1, z, wallMaterial);
+                        add(x, 2, z, wallMaterial);
+                    }
+                }
+                // A low timber counter across the front of the stall.
+                for (int x = -1; x <= 1; x++) add(x, 1, 0, wallMaterial);
+                for (int x = -1; x <= 1; x++) {
+                    for (int z = -1; z <= 1; z++) {
+                        if (Math.abs(x) == 1 || Math.abs(z) == 1) add(x, 3, z, wallMaterial);
                     }
                 }
             }
@@ -1540,6 +1642,99 @@ final class HouseBuilder {
         addData(0, 1, 0, Material.PISTON, piston, true);
         add(1, 1, 0, Material.COBBLESTONE);
         add(-1, 1, 0, Material.REDSTONE_BLOCK);
+    }
+
+    private void createTownHallPlan() {
+        // A compact 5x5 civic hall with a raised roof, windows and a covered porch.
+        for (int x = -2; x <= 2; x++) {
+            for (int z = -2; z <= 2; z++) {
+                add(x, 0, z, Math.abs(x) == 2 || Math.abs(z) == 2
+                        ? Material.COBBLESTONE : wallMaterial);
+            }
+        }
+        for (int y = 1; y <= 2; y++) {
+            for (int x = -2; x <= 2; x++) {
+                for (int z = -2; z <= 2; z++) {
+                    if (Math.abs(x) != 2 && Math.abs(z) != 2) continue;
+                    if (z == 2 && x == 0) continue;
+                    boolean window = glassMaterial != null && y == 2
+                            && ((z == -2 && x == 0) || (x == -2 && z == 0)
+                                || (x == 2 && z == 0));
+                    if (window) continue;
+                    add(x, y, z, wallMaterial);
+                }
+            }
+        }
+        if (doorMaterial != null) {
+            Door lower = (Door) doorMaterial.createBlockData();
+            lower.setFacing(BlockFace.SOUTH);
+            lower.setHalf(Bisected.Half.BOTTOM);
+            Door upper = (Door) lower.clone();
+            upper.setHalf(Bisected.Half.TOP);
+            addData(0, 1, 2, doorMaterial, lower, true);
+            addData(0, 2, 2, doorMaterial, upper, false);
+        }
+        if (glassMaterial != null) {
+            add(0, 2, -2, glassMaterial);
+            add(-2, 2, 0, glassMaterial);
+            add(2, 2, 0, glassMaterial);
+        }
+        for (int x = -2; x <= 2; x++) {
+            for (int z = -2; z <= 2; z++) add(x, 3, z, wallMaterial);
+        }
+        for (int x = -1; x <= 1; x++) {
+            for (int z = -1; z <= 1; z++) add(x, 4, z, wallMaterial);
+        }
+        for (int x = -1; x <= 1; x++) add(x, 0, 3, Material.COBBLESTONE);
+        add(-1, 1, 3, wallMaterial);
+        add(1, 1, 3, wallMaterial);
+        for (int x = -1; x <= 1; x++) add(x, 2, 3, wallMaterial);
+    }
+
+    private void createWindmillPlan() {
+        // A five-block-wide timber windmill with a clearly visible four-blade rotor.
+        for (int x = -2; x <= 2; x++) {
+            for (int z = -2; z <= 2; z++) add(x, 0, z, Material.COBBLESTONE);
+        }
+        for (int y = 1; y <= 2; y++) {
+            for (int x = -2; x <= 2; x++) {
+                for (int z = -2; z <= 2; z++) {
+                    if (Math.abs(x) != 2 && Math.abs(z) != 2) continue;
+                    if (z == 2 && x == 0) continue;
+                    boolean window = glassMaterial != null && y == 2
+                            && ((z == -2 && x == 0) || (x == -2 && z == 0)
+                                || (x == 2 && z == 0));
+                    if (window) continue;
+                    add(x, y, z, wallMaterial);
+                }
+            }
+        }
+        if (doorMaterial != null) {
+            Door lower = (Door) doorMaterial.createBlockData();
+            lower.setFacing(BlockFace.SOUTH);
+            lower.setHalf(Bisected.Half.BOTTOM);
+            Door upper = (Door) lower.clone();
+            upper.setHalf(Bisected.Half.TOP);
+            addData(0, 1, 2, doorMaterial, lower, true);
+            addData(0, 2, 2, doorMaterial, upper, false);
+        }
+        if (glassMaterial != null) {
+            add(0, 2, -2, glassMaterial);
+            add(-2, 2, 0, glassMaterial);
+            add(2, 2, 0, glassMaterial);
+        }
+        for (int x = -2; x <= 2; x++) {
+            for (int z = -2; z <= 2; z++) add(x, 3, z, wallMaterial);
+        }
+        for (int x = -1; x <= 1; x++) {
+            for (int z = -1; z <= 1; z++) add(x, 4, z, wallMaterial);
+        }
+        // The blades are static timber arms; each coordinate is a real paid block.
+        add(0, 2, 3, wallMaterial);
+        add(0, 1, 3, wallMaterial);
+        add(0, 3, 3, wallMaterial);
+        add(-1, 2, 3, wallMaterial);
+        add(1, 2, 3, wallMaterial);
     }
 
     private void createCabinPlan() {

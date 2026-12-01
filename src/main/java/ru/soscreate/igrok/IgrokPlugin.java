@@ -95,7 +95,7 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         getConfig().addDefault("chunks.active-radius", 1);
         getConfig().addDefault("chunks.scout-cache", 24);
         getConfig().addDefault("chunks.max-async-loads", 2);
-        getConfig().addDefault("building.max-decorative-projects", 6);
+        getConfig().addDefault("building.max-decorative-projects", 8);
         getConfig().addDefault("ai.enabled", true);
         getConfig().addDefault("ai.download-model", true);
         getConfig().addDefault("ai.model-file", "models/qwen2.5-1.5b-instruct-q3_k_m.gguf");
@@ -114,6 +114,8 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
             getConfig().set("brain.mining.prospecting.max-steps-per-tunnel", 48);
         if (!getConfig().contains("brain.mining.prospecting.max-blocks-per-tunnel"))
             getConfig().set("brain.mining.prospecting.max-blocks-per-tunnel", 96);
+        if (getConfig().getInt("building.max-decorative-projects", 6) == 6)
+            getConfig().set("building.max-decorative-projects", 8);
         // Apply the existing expanded Overworld bounds at STARTUP, before Paper
         // constructs chunks from region files.
         saveConfig();
@@ -132,11 +134,11 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         if (!HouseBuilder.decorationBlueprintSelfTest()) {
             throw new IllegalStateException("Igrok decorative blueprint self-test failed");
         }
-        getLogger().info("[IgrokAI] DECORATION_BLUEPRINT_SELF_TEST_OK variants=4 maxProjects=16");
+        getLogger().info("[IgrokAI] DECORATION_BLUEPRINT_SELF_TEST_OK variants=8 maxProjects=16");
         if (!HouseBuilder.settlementBlueprintSelfTest()) {
             throw new IllegalStateException("Igrok settlement blueprint self-test failed");
         }
-        getLogger().info("[IgrokAI] SETTLEMENT_BLUEPRINT_SELF_TEST_OK projects=12");
+        getLogger().info("[IgrokAI] SETTLEMENT_BLUEPRINT_SELF_TEST_OK projects=18");
         memory = new AgentMemory(getDataFolder());
         memory.load();
         if (!AgentMemory.compactionSelfTest()) {
@@ -636,9 +638,9 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
 
         // Natural terrain can vary by several blocks and tree leaves can extend
         // above the motion-blocking heightmap. Find the highest surface in the
-        // whole 9x9 footprint before laying a perfectly level test platform.
-        for (int x = centerX - 4; x <= centerX + 4; x++) {
-            for (int z = centerZ - 4; z <= centerZ + 4; z++) {
+        // whole 15x15 footprint before laying a perfectly level test platform.
+        for (int x = centerX - 7; x <= centerX + 7; x++) {
+            for (int z = centerZ - 7; z <= centerZ + 7; z++) {
                 if (!world.isChunkLoaded(x >> 4, z >> 4)
                         || !world.getWorldBorder().isInside(new Location(world, x + 0.5, floorY, z + 0.5))) {
                     getLogger().severe("[IgrokAI] DECORATION_SMOKE_TEST_FAILED: test pad is not in loaded chunks or world border.");
@@ -652,8 +654,8 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
             return;
         }
 
-        for (int x = centerX - 4; x <= centerX + 4; x++) {
-            for (int z = centerZ - 4; z <= centerZ + 4; z++) {
+        for (int x = centerX - 7; x <= centerX + 7; x++) {
+            for (int z = centerZ - 7; z <= centerZ + 7; z++) {
                 // Clear enough vertical space for the blueprint, then place a
                 // common solid floor at the exact same Y in every column.
                 int clearTo = Math.min(world.getMaxHeight() - 1, floorY + 40);
@@ -665,8 +667,8 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         }
 
         // Verify the exact invariant HouseBuilder.findSite/isSuitableSite needs.
-        for (int x = centerX - 4; x <= centerX + 4; x++) {
-            for (int z = centerZ - 4; z <= centerZ + 4; z++) {
+        for (int x = centerX - 7; x <= centerX + 7; x++) {
+            for (int z = centerZ - 7; z <= centerZ + 7; z++) {
                 if (world.getHighestBlockYAt(x, z) != floorY) {
                     getLogger().severe("[IgrokAI] DECORATION_SMOKE_TEST_FAILED: heightmap is not level at "
                             + x + "," + z + " expectedY=" + floorY
