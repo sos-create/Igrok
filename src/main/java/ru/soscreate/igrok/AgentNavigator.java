@@ -825,6 +825,7 @@ final class AgentNavigator {
                 Comparator.comparingDouble(OpenNode::f).thenComparingDouble(OpenNode::g));
         Map<Node, Double> costs = new HashMap<>();
         Map<Node, Node> parents = new HashMap<>();
+        gapJumpTargets.clear();
         open.add(new OpenNode(start, 0.0, heuristic(start, requestedGoal)));
         costs.put(start, 0.0);
         Node found = null;
@@ -880,6 +881,29 @@ final class AgentNavigator {
                 }
                 directionIndex++;
             }
+
+            // A real player can jump across a single unsupported block when
+            // there is headroom and a solid landing cell. This edge is cardinal,
+            // same-height and never crosses liquids or hazardous blocks.
+            for (int[] dir : CARDINAL_DIRECTIONS) {
+                Node landing = new Node(current.node().x() + dir[0] * 2,
+                        current.node().y(), current.node().z() + dir[1] * 2);
+                if (Math.abs(landing.x() - start.x()) > pathRadius()
+                        || Math.abs(landing.z() - start.z()) > pathRadius()
+                        || isTemporarilyBlocked(landing)
+                        || (!costs.containsKey(landing) && !standable(world, landing))
+                        || !canJumpSingleGap(world, current.node(), landing)) continue;
+                double directionBias = routeStyle == BehaviorVariantEngine.RouteStyle.FASTEST_PATH
+                        ? 0.0 : directionBiasScale() * 0.012;
+                double jumpCost = current.g() + 2.0 + 0.62
+                        + terrainPenalty(world, landing) * terrainRiskMultiplier()
+                        + directionBias;
+                if (jumpCost >= costs.getOrDefault(landing, Double.POSITIVE_INFINITY)) continue;
+                costs.put(landing, jumpCost);
+                parents.put(landing, current.node());
+                open.add(new OpenNode(landing, jumpCost,
+                        jumpCost + heuristic(landing, requestedGoal)));
+            }
         }
 
         lastSearchExpanded = expanded;
@@ -893,8 +917,10 @@ final class AgentNavigator {
         Node cursor = found;
         while (!cursor.equals(start)) {
             reverse.add(cursor);
-            cursor = parents.get(cursor);
-            if (cursor == null) return false;
+            Node parent = parents.get(cursor);
+            if (parent == null) return false;
+            if (isSingleGapEdge(parent, cursor)) gapJumpTargets.add(cursor);
+            cursor = parent;
         }
         path.clear();
         for (int i = reverse.size() - 1; i >= 0; i--) path.add(reverse.get(i));
@@ -902,6 +928,71 @@ final class AgentNavigator {
         plannedDestination = requestedGoal;
         stuckTicks = 0;
         return true;
+    }
+
+    private boolean canJumpSingleGap(World world, Node from, Node landing) {
+        if (from.y() != landing.y() || !isSingleGapEdge(from, landing)) return false;
+        int gapX = (from.x() + landing.x()) / 2;
+        int gapZ = (from.z() + landing.z()) / 2;
+        if (!world.isChunkLoaded(gapX >> 4, gapZ >> 4)) return false;
+        Block gapFeet = world.getBlockAt(gapX, from.y(), gapZ);
+        Block gapHead = world.getBlockAt(gapX, from.y() + 1, gapZ);
+        Block gapAbove = world.getBlockAt(gapX, from.y() + 2, gapZ);
+        Block gapFloor = world.getBlockAt(gapX, from.y() - 1, gapZ);
+        return gapFeet.isPassable() && gapHead.isPassable() && gapAbove.isPassable()
+                && !gapFeet.isLiquid() && !gapHead.isLiquid() && !gapAbove.isLiquid()
+                && !isHazard(gapFeet.getType()) && !isHazard(gapHead.getType())
+                && !isHazard(gapFloor.getType())
+                && (gapFloor.isPassable() || !gapFloor.getType().isSolid());
+    }
+
+    private boolean hasGapJumpClearance(World world, Location current, Node landing) {
+        if (current == null || current.getWorld() != world || !bot.isOnGround()
+                || !world.isChunkLoaded(landing.x() >> 4, landing.z() >> 4)) return false;
+        Node from = new Node(current.getBlockX(), current.getBlockY(), current.getBlockZ());
+        if (!isSingleGapEdge(from, landing) || !canJumpSingleGap(world, from, landing)) return false;
+
+        double dx = landing.x() + 0.5 - current.getX();
+        double dz = landing.z() + 0.5 - current.getZ();
+        double sideX = -dz * 0.095;
+        double sideZ = dx * 0.095;
+        double[] samples = {0.18, 0.36, 0.54, 0.72, 0.90};
+        double[] bodyHeights = {0.10, 0.90, 1.70};
+        for (double t : samples) {
+            double x = current.getX() + dx * t;
+            double z = current.getZ() + dz * t;
+            double feetY = current.getY() + 0.62 * 4.0 * t * (1.0 - t);
+            for (int side = -1; side <= 1; side++) {
+                int blockX = (int) Math.floor(x + sideX * side);
+                int blockZ = (int) Math.floor(z + sideZ * side);
+                if (!world.isChunkLoaded(blockX >> 4, blockZ >> 4)) return false;
+                for (double bodyHeight : bodyHeights) {
+                    Block occupied = world.getBlockAt(blockX,
+                            (int) Math.floor(feetY + bodyHeight), blockZ);
+                    if (!occupied.isPassable() || occupied.isLiquid()
+                            || isHazard(occupied.getType())) return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private static boolean isSingleGapEdge(Node from, Node to) {
+        return from != null && to != null && from.y() == to.y()
+                && (Math.abs(from.x() - to.x()) == 2 && from.z() == to.z()
+                    || Math.abs(from.z() - to.z()) == 2 && from.x() == to.x());
+    }
+
+    static boolean singleGapJumpSelfTest() {
+        Node from = new Node(0, 64, 0);
+        Node across = new Node(2, 64, 0);
+        Node tooFar = new Node(3, 64, 0);
+        Node differentHeight = new Node(2, 65, 0);
+        double midArc = 0.62 * 4.0 * 0.5 * (1.0 - 0.5);
+        double endpointArc = 0.62 * 4.0 * 0.1 * (1.0 - 0.1);
+        return isSingleGapEdge(from, across) && !isSingleGapEdge(from, tooFar)
+                && !isSingleGapEdge(from, differentHeight)
+                && midArc > 0.60 && endpointArc > 0.20;
     }
 
     /**
@@ -1269,5 +1360,8 @@ final class AgentNavigator {
     private static final int[][] DIRECTIONS = {
             {1, 0}, {-1, 0}, {0, 1}, {0, -1},
             {1, 1}, {1, -1}, {-1, 1}, {-1, -1}
+    };
+    private static final int[][] CARDINAL_DIRECTIONS = {
+            {1, 0}, {-1, 0}, {0, 1}, {0, -1}
     };
 }
