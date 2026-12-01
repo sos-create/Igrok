@@ -229,7 +229,8 @@ final class AlgorithmOrchestrator {
             case SAFE_EXPLORE -> goal == GoalPlanner.Goal.EXPLORE || goal == GoalPlanner.Goal.FOLLOW;
             case TREE_HARVEST -> goal == GoalPlanner.Goal.MINE && "WOOD".equals(resource);
             case ORE_STAIRCASE -> goal == GoalPlanner.Goal.MINE
-                    && ("IRON".equals(resource) || "COAL".equals(resource) || "REDSTONE".equals(resource));
+                    && ("IRON".equals(resource) || "COAL".equals(resource)
+                        || "REDSTONE".equals(resource) || "BEST".equals(resource));
             case STONE_TUNNEL -> goal == GoalPlanner.Goal.MINE && "STONE".equals(resource);
             case SMART_RESOURCE_SEARCH -> goal == GoalPlanner.Goal.MINE && "BEST".equals(resource);
             case HOUSE_BUILD -> goal == GoalPlanner.Goal.IDLE || goal == GoalPlanner.Goal.EXPLORE
@@ -258,6 +259,7 @@ final class AlgorithmOrchestrator {
     static boolean selfTest() {
         Plan tree = compose(GoalPlanner.Goal.MINE, "WOOD", "TREE_HARVEST", false, false, false);
         Plan ore = compose(GoalPlanner.Goal.MINE, "IRON", "ORE_STAIRCASE", false, false, false);
+        Plan broadOre = compose(GoalPlanner.Goal.MINE, "BEST", "ORE_STAIRCASE", false, false, false);
         Plan stone = compose(GoalPlanner.Goal.MINE, "STONE", "STONE_TUNNEL", false, false, false);
         Plan smart = compose(GoalPlanner.Goal.MINE, "BEST", "SMART_RESOURCE_SEARCH", false, false, false);
         Plan explore = compose(GoalPlanner.Goal.EXPLORE, "NONE", "SAFE_EXPLORE", false, false, false);
@@ -271,6 +273,8 @@ final class AlgorithmOrchestrator {
                 && tree.contains(Algorithm.EQUIP_MATCHING_TOOL)
                 && ore.combo() == Combo.ORE_STAIRCASE
                 && ore.contains(Algorithm.DIG_SUPPORTED_STAIRCASE)
+                && broadOre.combo() == Combo.ORE_STAIRCASE
+                && broadOre.contains(Algorithm.SELECT_VISIBLE_ORE_BY_TOOL)
                 && stone.combo() == Combo.STONE_TUNNEL
                 && stone.contains(Algorithm.DIG_LEVEL_PASSAGE)
                 && !stone.contains(Algorithm.DIG_SUPPORTED_STAIRCASE)
