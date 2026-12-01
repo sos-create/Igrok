@@ -64,6 +64,17 @@ final class AgentMemory {
         }
     }
 
+    private record SnapshotEntry(boolean fromBot, long timeMinutes, int phraseId) { }
+
+    private record SnapshotPlayer(UUID id, String name, int reputation, int interactions,
+                                  long lastInteractionMinutes, long lastGreetingMinutes, int lastTopic,
+                                  int[] topics, int[] actions, int[][] actionTransitions,
+                                  int lastAction, int lastPhraseId, List<SnapshotEntry> history) { }
+
+    private record MemorySnapshot(long revision, List<String> words, List<int[]> phrases,
+                                  Map<Long, Integer> phraseMatrix, Map<String, Integer> mined,
+                                  List<SnapshotPlayer> players) { }
+
     private static final class PlayerRecord {
         String name = "";
         int reputation;
@@ -91,7 +102,8 @@ final class AgentMemory {
     private final File file;
     private final File legacyBinary;
     private final File legacyYaml;
-    private boolean dirty;
+    private volatile boolean dirty;
+    private volatile long revision;
     private boolean loaded;
 
     AgentMemory(File dataFolder) {
@@ -140,7 +152,7 @@ final class AgentMemory {
         } else {
             loadLegacyYaml();
         }
-        dirty = true;
+        markDirty();
         save();
     }
 
@@ -264,7 +276,8 @@ final class AgentMemory {
             }
             trimPlayers();
             if (in.read() != -1) throw new IOException("Trailing compact-memory data");
-            dirty = formatVersion != VERSION || shiftedVersionOne;
+            if (formatVersion != VERSION || shiftedVersionOne) markDirty();
+            else dirty = false;
             if (shiftedVersionOne) {
                 Bukkit.getLogger().warning("[Igrok] Исправлена старая таблица фраз memory.dat; история восстановлена.");
             }
@@ -352,67 +365,108 @@ final class AgentMemory {
 
     void save() {
         if (!loaded || (!dirty && file.isFile())) return;
-        if (!folder.exists() && !folder.mkdirs()) {
-            Bukkit.getLogger().warning("[Igrok] Не удалось создать папку памяти.");
-            return;
+        trimPlayers();
+
+        // Copy only bounded in-memory structures on the server thread. Compression,
+        // binary encoding, backup creation and disk replacement happen in the worker.
+        List<String> words = List.copyOf(idToWord);
+        List<int[]> phrases = new ArrayList<>(idToPhrase.size());
+        for (int[] phrase : idToPhrase) phrases.add(phrase.clone());
+
+        List<SnapshotPlayer> playerSnapshots = new ArrayList<>(players.size());
+        for (Map.Entry<UUID, PlayerRecord> entry : players.entrySet()) {
+            PlayerRecord record = entry.getValue();
+            int[][] transitions = new int[record.actionTransitions.length][];
+            for (int i = 0; i < transitions.length; i++) transitions[i] = record.actionTransitions[i].clone();
+            List<SnapshotEntry> history = new ArrayList<>(record.history.size());
+            for (Entry line : record.history) {
+                history.add(new SnapshotEntry(line.fromBot, line.timeMinutes, line.phraseId));
+            }
+            playerSnapshots.add(new SnapshotPlayer(entry.getKey(), record.name, record.reputation,
+                    record.interactions, record.lastInteractionMinutes, record.lastGreetingMinutes,
+                    record.lastTopic, record.topics.clone(), record.actions.clone(), transitions,
+                    record.lastAction, record.lastPhraseId, List.copyOf(history)));
         }
 
+        MemorySnapshot snapshot = new MemorySnapshot(revision, words, List.copyOf(phrases),
+                new LinkedHashMap<>(phraseMatrix), new LinkedHashMap<>(mined),
+                List.copyOf(playerSnapshots));
+        try {
+            AsyncFileWriter.execute(() -> {
+                if (!writeSnapshot(snapshot)) return;
+                synchronized (AgentMemory.this) {
+                    if (revision == snapshot.revision()) dirty = false;
+                }
+            });
+        } catch (RuntimeException rejected) {
+            Bukkit.getLogger().warning("[Igrok] Не удалось поставить сохранение памяти в очередь: "
+                    + rejected.getMessage());
+        }
+    }
+
+    private boolean writeSnapshot(MemorySnapshot snapshot) {
         File temporary = new File(folder, "memory.dat.tmp");
-        try (DataOutputStream out = new DataOutputStream(
-                new GZIPOutputStream(Files.newOutputStream(temporary.toPath())))) {
-            out.writeInt(MAGIC);
-            out.writeByte(VERSION);
+        try {
+            Files.createDirectories(folder.toPath());
+            try (DataOutputStream out = new DataOutputStream(
+                    new GZIPOutputStream(Files.newOutputStream(temporary.toPath())))) {
+                out.writeInt(MAGIC);
+                out.writeByte(VERSION);
 
-            writeVarInt(out, idToWord.size() - 1);
-            for (int i = 1; i < idToWord.size(); i++) writeString(out, idToWord.get(i), 96);
+                writeVarInt(out, snapshot.words().size() - 1);
+                for (int i = 1; i < snapshot.words().size(); i++) {
+                    writeString(out, snapshot.words().get(i), 96);
+                }
 
-            writeVarInt(out, idToPhrase.size() - 1);
-            for (int i = 1; i < idToPhrase.size(); i++) {
-                int[] phrase = idToPhrase.get(i);
-                writeVarInt(out, phrase.length);
-                for (int token : phrase) writeVarInt(out, token);
-            }
+                writeVarInt(out, snapshot.phrases().size() - 1);
+                for (int i = 1; i < snapshot.phrases().size(); i++) {
+                    int[] phrase = snapshot.phrases().get(i);
+                    writeVarInt(out, phrase.length);
+                    for (int token : phrase) writeVarInt(out, token);
+                }
 
-            writeVarInt(out, phraseMatrix.size());
-            for (Map.Entry<Long, Integer> entry : phraseMatrix.entrySet()) {
-                writeVarInt(out, firstCoordinate(entry.getKey()));
-                writeVarInt(out, secondCoordinate(entry.getKey()));
-                writeVarInt(out, entry.getValue());
-            }
+                writeVarInt(out, snapshot.phraseMatrix().size());
+                for (Map.Entry<Long, Integer> entry : snapshot.phraseMatrix().entrySet()) {
+                    writeVarInt(out, firstCoordinate(entry.getKey()));
+                    writeVarInt(out, secondCoordinate(entry.getKey()));
+                    writeVarInt(out, entry.getValue());
+                }
 
-            writeVarInt(out, mined.size());
-            for (Map.Entry<String, Integer> entry : mined.entrySet()) {
-                writeString(out, entry.getKey(), 64);
-                writeVarInt(out, Math.max(0, entry.getValue()));
-            }
+                writeVarInt(out, snapshot.mined().size());
+                for (Map.Entry<String, Integer> entry : snapshot.mined().entrySet()) {
+                    writeString(out, entry.getKey(), 64);
+                    writeVarInt(out, Math.max(0, entry.getValue()));
+                }
 
-            trimPlayers();
-            writeVarInt(out, players.size());
-            for (Map.Entry<UUID, PlayerRecord> entry : players.entrySet()) {
-                PlayerRecord record = entry.getValue();
-                out.writeLong(entry.getKey().getMostSignificantBits());
-                out.writeLong(entry.getKey().getLeastSignificantBits());
-                writeString(out, record.name, 48);
-                out.writeByte(clamp(record.reputation, -10, 10));
-                writeVarInt(out, Math.max(0, record.interactions));
-                writeVarLong(out, record.lastInteractionMinutes);
-                writeVarLong(out, record.lastGreetingMinutes);
-                out.writeByte(record.lastTopic);
-                for (int count : record.topics) writeVarInt(out, Math.max(0, count));
-                for (int count : record.actions) writeVarInt(out, Math.max(0, count));
-                for (int[] row : record.actionTransitions) for (int count : row) writeVarInt(out, Math.max(0, count));
-                out.writeByte(record.lastAction + 1);
-                writeVarInt(out, record.lastPhraseId);
-                out.writeByte(record.history.size());
-                for (Entry line : record.history) {
-                    out.writeBoolean(line.fromBot);
-                    writeVarLong(out, line.timeMinutes);
-                    writeVarInt(out, line.phraseId);
+                writeVarInt(out, snapshot.players().size());
+                for (SnapshotPlayer record : snapshot.players()) {
+                    out.writeLong(record.id().getMostSignificantBits());
+                    out.writeLong(record.id().getLeastSignificantBits());
+                    writeString(out, record.name(), 48);
+                    out.writeByte(clamp(record.reputation(), -10, 10));
+                    writeVarInt(out, Math.max(0, record.interactions()));
+                    writeVarLong(out, record.lastInteractionMinutes());
+                    writeVarLong(out, record.lastGreetingMinutes());
+                    out.writeByte(record.lastTopic());
+                    for (int count : record.topics()) writeVarInt(out, Math.max(0, count));
+                    for (int count : record.actions()) writeVarInt(out, Math.max(0, count));
+                    for (int[] row : record.actionTransitions()) {
+                        for (int count : row) writeVarInt(out, Math.max(0, count));
+                    }
+                    out.writeByte(record.lastAction() + 1);
+                    writeVarInt(out, record.lastPhraseId());
+                    out.writeByte(record.history().size());
+                    for (SnapshotEntry line : record.history()) {
+                        out.writeBoolean(line.fromBot());
+                        writeVarLong(out, line.timeMinutes());
+                        writeVarInt(out, line.phraseId());
+                    }
                 }
             }
         } catch (IOException error) {
-            Bukkit.getLogger().warning("[Igrok] Не удалось сохранить компактную память: " + error.getMessage());
-            return;
+            Bukkit.getLogger().warning("[Igrok] Не удалось сохранить компактную память: "
+                    + error.getMessage());
+            return false;
         }
 
         try {
@@ -421,10 +475,16 @@ final class AgentMemory {
                 Files.copy(file.toPath(), backup.toPath(), StandardCopyOption.REPLACE_EXISTING);
             }
             replaceFileWithWindowsFallback(temporary, file);
-            dirty = false;
+            return true;
         } catch (IOException error) {
             Bukkit.getLogger().warning("[Igrok] Не удалось заменить memory.dat: " + error.getMessage());
+            return false;
         }
+    }
+
+    private synchronized void markDirty() {
+        dirty = true;
+        revision++;
     }
 
     private static void replaceFileWithWindowsFallback(File temporary, File destination) throws IOException {
@@ -634,7 +694,7 @@ final class AgentMemory {
         idToPhrase.addAll(newPhrases);
         phraseMatrix.clear();
         phraseMatrix.putAll(rebuiltMatrix);
-        dirty = true;
+        markDirty();
 
         Bukkit.getLogger().info("[Igrok] Уплотнена долговременная память: слов "
                 + oldWordCount + "→" + (idToWord.size() - 1) + ", фраз "
@@ -706,7 +766,7 @@ final class AgentMemory {
         int id = idToPhrase.size();
         idToPhrase.add(tokens);
         phraseToId.put(key, id);
-        dirty = true;
+        markDirty();
         return id;
     }
 
@@ -718,7 +778,7 @@ final class AgentMemory {
         int id = idToWord.size();
         idToWord.add(normalized);
         wordToId.put(normalized, id);
-        dirty = true;
+        markDirty();
         return id;
     }
 
@@ -775,7 +835,7 @@ final class AgentMemory {
         String clean = crop(name, 48);
         if (!clean.equals(record.name)) {
             record.name = clean;
-            dirty = true;
+            markDirty();
         }
     }
 
@@ -803,7 +863,7 @@ final class AgentMemory {
         record.lastPhraseId = phraseId;
         record.history.addLast(new Entry(fromBot, now, phraseId));
         while (record.history.size() > MAX_HISTORY) record.history.removeFirst();
-        dirty = true;
+        markDirty();
     }
 
     boolean shouldGreet(UUID player, long cooldownMillis) {
@@ -818,7 +878,7 @@ final class AgentMemory {
         PlayerRecord record = record(player);
         record.lastGreetingMinutes = System.currentTimeMillis() / 60_000L;
         recordConversation(player, botGreeting, true);
-        dirty = true;
+        markDirty();
     }
 
     boolean isConversationActive(UUID player, long timeoutMillis) {
@@ -873,7 +933,7 @@ final class AgentMemory {
         int next = clamp(record.reputation + delta, -10, 10);
         if (next != record.reputation) {
             record.reputation = next;
-            dirty = true;
+            markDirty();
         }
     }
 
@@ -887,7 +947,7 @@ final class AgentMemory {
                     Math.min(1_000_000, record.actionTransitions[record.lastAction][index] + 1);
         }
         record.lastAction = index;
-        dirty = true;
+        markDirty();
     }
 
     String learnedBehavior(UUID player) {
@@ -931,7 +991,7 @@ final class AgentMemory {
         if (material == null) return;
         if (mined.size() >= MAX_MINED_TYPES && !mined.containsKey(material.name())) return;
         mined.merge(material.name(), 1, (oldValue, one) -> Math.min(1_000_000, oldValue + one));
-        dirty = true;
+        markDirty();
     }
 
     int totalMined() {
@@ -954,7 +1014,7 @@ final class AgentMemory {
         result = new PlayerRecord();
         players.put(player, result);
         trimPlayers();
-        dirty = true;
+        markDirty();
         return result;
     }
 
@@ -962,7 +1022,7 @@ final class AgentMemory {
         while (players.size() > MAX_PLAYERS) {
             UUID oldest = players.keySet().iterator().next();
             players.remove(oldest);
-            dirty = true;
+            markDirty();
         }
     }
 
