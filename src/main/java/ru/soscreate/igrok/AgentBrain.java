@@ -128,6 +128,9 @@ final class AgentBrain {
     private GoalPlanner.Goal aiSuggestedGoal = GoalPlanner.Goal.IDLE;
     private String aiSuggestedResource = "NONE";
     private String aiSuggestedReason = "";
+    private String aiSuggestedCombo = "AUTO";
+    private String preferredAlgorithmCombo = "AUTO";
+    private AlgorithmOrchestrator.Plan activeAlgorithmPlan;
     private int aiSuggestionExpiresTick;
     private int nextAiDecisionTick;
     private boolean aiDecisionPending;
@@ -1663,6 +1666,7 @@ final class AgentBrain {
         }
 
         chosen = applyAiStrategicAdvice(chosen, followed, threatDistance);
+        updateAlgorithmPlan(chosen, false);
         if (chosen != goal) {
             plugin.getLogger().fine("[Igrok AI] " + goal + " -> " + chosen
                     + " | " + decisionReason);
@@ -1687,6 +1691,32 @@ final class AgentBrain {
     }
 
 
+    private void updateAlgorithmPlan(GoalPlanner.Goal selectedGoal, boolean builderActive) {
+        String resource = selectedGoal == GoalPlanner.Goal.MINE ? miningMode : "NONE";
+        AlgorithmOrchestrator.Plan next = AlgorithmOrchestrator.compose(selectedGoal, resource,
+                preferredAlgorithmCombo, shelterBuildOrderActive || persistentResourceSearchOrder,
+                builderActive, miningTarget != null);
+        boolean changed = activeAlgorithmPlan == null
+                || activeAlgorithmPlan.goal() != next.goal()
+                || activeAlgorithmPlan.combo() != next.combo()
+                || !activeAlgorithmPlan.algorithms().equals(next.algorithms());
+        activeAlgorithmPlan = next;
+        if (changed) {
+            plugin.getLogger().info("[IgrokAI] ALGORITHM_PLAN_SELECTED source="
+                    + (next.neuralComboAccepted() ? "QWEN" : "RULES")
+                    + " goal=" + next.goal() + " resource=" + next.resource()
+                    + " combo=" + next.combo() + " steps=" + next.algorithms().size()
+                    + " plan=" + next.compact());
+        }
+        // A model proposal is one-shot. The next planner pulse starts from AUTO
+        // unless another complete response has arrived.
+        preferredAlgorithmCombo = "AUTO";
+    }
+
+    AlgorithmOrchestrator.Plan activeAlgorithmPlan() {
+        return activeAlgorithmPlan;
+    }
+
     /**
      * Ask the local language model for a strategic proposal at a low frequency.
      * The observation is assembled on the Paper thread; inference runs on the
@@ -1698,13 +1728,15 @@ final class AgentBrain {
         // Let deterministic survival/bootstrap actions run before spending CPU on
         // the first strategic inference. After that, ask the model infrequently.
         if (nextAiDecisionTick == 0) {
-            nextAiDecisionTick = tickCounter + 2400;
+            // Start the first strategic proposal shortly after deterministic
+            // controllers are already moving; never wait for the model to act.
+            nextAiDecisionTick = tickCounter + 800;
             return;
         }
         if (tickCounter < nextAiDecisionTick) return;
         aiDecisionPending = true;
-        int planningInterval = Math.max(12000,
-                plugin.getConfig().getInt("ai.strategic-planning-interval-ticks", 18000));
+        int planningInterval = Math.max(8000,
+                plugin.getConfig().getInt("ai.strategic-planning-interval-ticks", 12000));
         nextAiDecisionTick = tickCounter + planningInterval;
         String observation = localMindStrategicContext();
         mind.chooseGameAction(observation).whenComplete((decision, error) -> {
@@ -1721,10 +1753,12 @@ final class AgentBrain {
                     try {
                         aiSuggestedGoal = GoalPlanner.Goal.valueOf(decision.goal());
                         aiSuggestedResource = decision.resource();
+                        aiSuggestedCombo = decision.combo();
                         aiSuggestedReason = decision.reason();
                         aiSuggestionExpiresTick = tickCounter + 1200;
                         plugin.getLogger().info("[IgrokAI] STRATEGIC_MODEL_DECISION_OK goal="
-                                + aiSuggestedGoal + " resource=" + aiSuggestedResource);
+                                + aiSuggestedGoal + " resource=" + aiSuggestedResource
+                                + " combo=" + aiSuggestedCombo);
                     } catch (IllegalArgumentException ignored) {
                         aiSuggestedGoal = GoalPlanner.Goal.IDLE;
                     }
@@ -1901,6 +1935,7 @@ final class AgentBrain {
         if (threatDistance < 7.0) return chosen;
         GoalPlanner.Goal proposal = aiSuggestedGoal;
         String selectedResource = aiSuggestedResource;
+        preferredAlgorithmCombo = aiSuggestedCombo == null ? "AUTO" : aiSuggestedCombo;
         String projectDeficit = projectDeficitResource(plugin.controller().bukkitPlayer());
         // Qwen chooses the plan, but an exact blueprint bill is a hard fact:
         // do not wander away while the next settlement project lacks gatherable materials.
