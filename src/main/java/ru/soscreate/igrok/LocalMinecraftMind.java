@@ -187,22 +187,20 @@ final class LocalMinecraftMind implements AutoCloseable {
         if (!enabled()) return CompletableFuture.completedFuture(null);
         String prompt = """
                 <|im_start|>system
-                Ты стратег автономного игрока Minecraft. Выбирай цель и КОНКРЕТНУЮ комбинацию алгоритмов, а не клавиши.
-                Учитывай опасность/голод, дефицит проекта, видимые ресурсы, инвентарь и инструменты.
-                НИКОГДА не выбирай IDLE: если точной задачи нет, отправляйся на разведку.
-                Дерево: MINE+WOOD+TREE_HARVEST; камень: MINE+STONE+STONE_TUNNEL; руда: MINE+IRON/COAL/REDSTONE+ORE_STAIRCASE.
-                Несколько ресурсов: MINE+BEST+SMART_RESOURCE_SEARCH; разведка/сомнения: EXPLORE+NONE+SAFE_EXPLORE.
-                Еда: HUNT+FOOD+HUNT_AND_COOK; ночь и доступная кровать: SLEEP+NONE+NIGHT_REST.
-                Не выдумывай ресурсы. Каждый GOAL обязан иметь только указанную для него пару RESOURCE+COMBO.
-                GOAL: EXPLORE, MINE, HUNT, SLEEP.
-                RESOURCE: WOOD, STONE, COAL, IRON, REDSTONE, BEST, FOOD, NONE.
-                COMBO: SAFE_EXPLORE, TREE_HARVEST, STONE_TUNNEL, ORE_STAIRCASE, SMART_RESOURCE_SEARCH, HUNT_AND_COOK, NIGHT_REST.
-                Примеры: EXPLORE/NONE/SAFE_EXPLORE; MINE/WOOD/TREE_HARVEST; HUNT/FOOD/HUNT_AND_COOK.
-                Ответь ровно четырьмя строками:
-                GOAL=...
-                RESOURCE=...
-                COMBO=...
-                REASON=коротко по-русски
+                Ты выбираешь ОДИН план автономного игрока Minecraft по состоянию мира. Не пиши команды и координаты.
+                План — это готовая согласованная комбинация алгоритмов; выбери только один код.
+                TREE_HARVEST: если нужна древесина — выбрать лучшее дерево, подойти A* и рубить топором.
+                STONE_TUNNEL: если нужен камень — короткий поддерживаемый проход на одном уровне.
+                ORE_STAIRCASE: если нужны руды — проверить кирку, искать жилы и спускаться безопасной лестницей.
+                SMART_RESOURCE_SEARCH: если выгодно сравнить разные ресурсы по запасам, инструментам и пользе.
+                SAFE_EXPLORE: если нет конкретной цели — выбрать безопасную точку и пройти к ней по A*.
+                HUNT_AND_COOK: если нужна еда — найти пищу, безопасно приблизиться и добыть.
+                NIGHT_REST: только если наступила ночь и нужен сон.
+                IDLE: только если действительно нет полезной доступной работы.
+                Учитывай опасность, голод, точный дефицит проекта, что видно вокруг, инвентарь и инструменты.
+                Не выбирай IDLE, если есть дефицит ресурсов или безопасная полезная работа.
+                Верни ровно одну строку вида PLAN=SAFE_EXPLORE. Никаких других строк.
+                Допустимые коды: TREE_HARVEST, STONE_TUNNEL, ORE_STAIRCASE, SMART_RESOURCE_SEARCH, SAFE_EXPLORE, HUNT_AND_COOK, NIGHT_REST, IDLE.
                 <|im_end|>
                 <|im_start|>user
                 Состояние Minecraft:
@@ -482,74 +480,54 @@ final class LocalMinecraftMind implements AutoCloseable {
 
     private static GameDecision parseDecision(String output) {
         if (output == null || output.isBlank()) return null;
-        java.util.regex.Matcher goalMatcher = java.util.regex.Pattern.compile(
-                "(?i)\\bGOAL\\s*(?:=|:)\\s*(EXPLORE|MINE|HUNT|SLEEP)\\b")
+        java.util.regex.Matcher planMatcher = java.util.regex.Pattern.compile(
+                "(?i)\\bPLAN\\s*(?:=|:)\\s*(TREE_HARVEST|STONE_TUNNEL|ORE_STAIRCASE|SMART_RESOURCE_SEARCH|SAFE_EXPLORE|HUNT_AND_COOK|NIGHT_REST|IDLE)\\b")
                 .matcher(output);
-        if (!goalMatcher.find()) return null;
-        String goal = goalMatcher.group(1).toUpperCase(Locale.ROOT);
-
-        java.util.regex.Matcher resourceMatcher = java.util.regex.Pattern.compile(
-                "(?i)\\bRESOURCE\\s*(?:=|:)\\s*(WOOD|STONE|COAL|IRON|REDSTONE|BEST|FOOD|NONE)\\b")
-                .matcher(output);
-        if (!resourceMatcher.find()) return null;
-        String resource = resourceMatcher.group(1).toUpperCase(Locale.ROOT);
-
-        java.util.regex.Matcher comboMatcher = java.util.regex.Pattern.compile(
-                "(?i)\\bCOMBO\\s*(?:=|:)\\s*(SAFE_EXPLORE|TREE_HARVEST|STONE_TUNNEL|ORE_STAIRCASE|SMART_RESOURCE_SEARCH|HUNT_AND_COOK|NIGHT_REST)\\b")
-                .matcher(output);
-        if (!comboMatcher.find()) return null;
-        String combo = comboMatcher.group(1).toUpperCase(Locale.ROOT);
-
-        boolean compatible = switch (goal) {
-            case "EXPLORE" -> "NONE".equals(resource) && "SAFE_EXPLORE".equals(combo);
-            case "MINE" -> switch (resource) {
-                case "WOOD" -> "TREE_HARVEST".equals(combo);
-                case "STONE" -> "STONE_TUNNEL".equals(combo);
-                case "COAL", "IRON", "REDSTONE" -> "ORE_STAIRCASE".equals(combo);
-                case "BEST" -> "SMART_RESOURCE_SEARCH".equals(combo);
-                default -> false;
-            };
-            case "HUNT" -> "FOOD".equals(resource) && "HUNT_AND_COOK".equals(combo);
-            case "SLEEP" -> "NONE".equals(resource) && "NIGHT_REST".equals(combo);
-            default -> false;
+        if (!planMatcher.find()) return null;
+        String plan = planMatcher.group(1).toUpperCase(Locale.ROOT);
+        return switch (plan) {
+            case "TREE_HARVEST" -> new GameDecision("MINE", "WOOD", "TREE_HARVEST",
+                    "Qwen выбрала добычу наиболее полезной древесины.");
+            case "STONE_TUNNEL" -> new GameDecision("MINE", "STONE", "STONE_TUNNEL",
+                    "Qwen выбрала добычу камня ровным поддерживаемым проходом.");
+            case "ORE_STAIRCASE" -> new GameDecision("MINE", "BEST", "ORE_STAIRCASE",
+                    "Qwen выбрала поиск руды с безопасным лестничным спуском.");
+            case "SMART_RESOURCE_SEARCH" -> new GameDecision("MINE", "BEST", "SMART_RESOURCE_SEARCH",
+                    "Qwen выбрала сравнение видимых ресурсов по полезности.");
+            case "SAFE_EXPLORE" -> new GameDecision("EXPLORE", "NONE", "SAFE_EXPLORE",
+                    "Qwen выбрала безопасную разведку по A* маршруту.");
+            case "HUNT_AND_COOK" -> new GameDecision("HUNT", "FOOD", "HUNT_AND_COOK",
+                    "Qwen выбрала поиск еды.");
+            case "NIGHT_REST" -> new GameDecision("SLEEP", "NONE", "NIGHT_REST",
+                    "Qwen выбрала ночной отдых.");
+            case "IDLE" -> new GameDecision("IDLE", "NONE", "AUTO",
+                    "Qwen не нашла полезной доступной работы.");
+            default -> null;
         };
-        if (!compatible) return null;
-
-        java.util.regex.Matcher reasonMatcher = java.util.regex.Pattern.compile(
-                "(?is)\\bREASON\\s*(?:=|:)\\s*(.*)$").matcher(output);
-        String reason = reasonMatcher.find() ? safe(reasonMatcher.group(1), 180) : "";
-        return new GameDecision(goal, resource, combo, reason);
     }
 
     static boolean strategicComboParserSelfTest() {
-        GameDecision explore = parseDecision(
-                "GOAL=EXPLORE RESOURCE=NONE COMBO=SAFE_EXPLORE");
-        GameDecision tree = parseDecision(
-                "GOAL=MINE RESOURCE=WOOD COMBO=TREE_HARVEST");
-        GameDecision ore = parseDecision(
-                "GOAL=MINE RESOURCE=IRON COMBO=ORE_STAIRCASE");
-        GameDecision smart = parseDecision(
-                "GOAL=MINE RESOURCE=BEST COMBO=SMART_RESOURCE_SEARCH");
-        GameDecision hunt = parseDecision(
-                "GOAL=HUNT RESOURCE=FOOD COMBO=HUNT_AND_COOK");
-        GameDecision sleep = parseDecision(
-                "GOAL=SLEEP RESOURCE=NONE COMBO=NIGHT_REST");
-        GameDecision idle = parseDecision(
-                "GOAL=IDLE RESOURCE=NONE COMBO=AUTO");
-        GameDecision wrongResource = parseDecision(
-                "GOAL=EXPLORE RESOURCE=WOOD COMBO=SAFE_EXPLORE");
-        GameDecision wrongCombo = parseDecision(
-                "GOAL=MINE RESOURCE=IRON COMBO=TREE_HARVEST");
-        GameDecision missingCombo = parseDecision(
-                "GOAL=MINE RESOURCE=IRON");
-        return explore != null && "SAFE_EXPLORE".equals(explore.combo())
-                && tree != null && "TREE_HARVEST".equals(tree.combo())
-                && ore != null && "ORE_STAIRCASE".equals(ore.combo())
+        GameDecision explore = parseDecision("PLAN=SAFE_EXPLORE");
+        GameDecision tree = parseDecision("PLAN=TREE_HARVEST");
+        GameDecision ore = parseDecision("PLAN=ORE_STAIRCASE");
+        GameDecision stone = parseDecision("PLAN=STONE_TUNNEL");
+        GameDecision smart = parseDecision("PLAN=SMART_RESOURCE_SEARCH");
+        GameDecision hunt = parseDecision("PLAN=HUNT_AND_COOK");
+        GameDecision rest = parseDecision("PLAN=NIGHT_REST");
+        GameDecision idle = parseDecision("PLAN=IDLE");
+        GameDecision invalid = parseDecision("GOAL=IDLE RESOURCE=STONE COMBO=SAFE_EXPLORE");
+        return explore != null && "EXPLORE".equals(explore.goal())
+                && "SAFE_EXPLORE".equals(explore.combo())
+                && tree != null && "WOOD".equals(tree.resource())
+                && "TREE_HARVEST".equals(tree.combo())
+                && ore != null && "BEST".equals(ore.resource())
+                && "ORE_STAIRCASE".equals(ore.combo())
+                && stone != null && "STONE_TUNNEL".equals(stone.combo())
                 && smart != null && "SMART_RESOURCE_SEARCH".equals(smart.combo())
-                && hunt != null && "HUNT_AND_COOK".equals(hunt.combo())
-                && sleep != null && "NIGHT_REST".equals(sleep.combo())
-                && idle == null && wrongResource == null && wrongCombo == null
-                && missingCombo == null;
+                && hunt != null && "HUNT".equals(hunt.goal())
+                && rest != null && "SLEEP".equals(rest.goal())
+                && idle != null && "IDLE".equals(idle.goal())
+                && invalid == null;
     }
 
     private static String cleanAnswer(String value) {
