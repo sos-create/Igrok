@@ -171,6 +171,20 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
             throw new IllegalStateException("Igrok practical-order parser self-test failed");
         }
         getLogger().info("[IgrokAI] PRACTICAL_ORDER_SELF_TEST_OK");
+        if (!AgentBrain.resourceTargetRankingSelfTest()) {
+            throw new IllegalStateException("Igrok resource target ranking self-test failed");
+        }
+        getLogger().info("[IgrokAI] RESOURCE_TARGET_RANKING_SELF_TEST_OK");
+        if (!AgentBrain.prospectingStaircaseSelfTest()) {
+            throw new IllegalStateException("Igrok ore staircase self-test failed");
+        }
+        getLogger().info("[IgrokAI] PROSPECTING_STAIRCASE_SELF_TEST_OK");
+        if (!HouseBuilder.homeSiteSelectionSelfTest()
+                || !HouseBuilder.shelterBlueprintSelfTest()) {
+            throw new IllegalStateException("Igrok home site/shelter design self-test failed");
+        }
+        getLogger().info("[IgrokAI] HOME_SITE_SELECTION_SELF_TEST_OK");
+        getLogger().info("[IgrokAI] SHELTER_BLUEPRINT_SELF_TEST_OK");
         localMind = new LocalMinecraftMind(this);
         localMind.start();
         brain.loadState(stateData);
@@ -187,6 +201,10 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
             throw new IllegalStateException("Igrok route/risk A* policy self-test failed");
         }
         getLogger().info("[IgrokAI] ROUTE_RISK_ASTAR_SELF_TEST_OK");
+        if (!AgentNavigator.singleGapJumpSelfTest()) {
+            throw new IllegalStateException("Igrok single-gap jump planning self-test failed");
+        }
+        getLogger().info("[IgrokAI] SINGLE_GAP_JUMP_SELF_TEST_OK");
         if (!AgentNavigator.segmentedRouteSelfTest()) {
             throw new IllegalStateException("Igrok segmented route planner self-test failed");
         }
