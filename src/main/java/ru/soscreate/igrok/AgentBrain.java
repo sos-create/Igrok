@@ -2485,7 +2485,8 @@ final class AgentBrain {
             prospectingZ += prospectingDz;
             // Iron/coal/redstone prospecting descends as a safe 1-block staircase.
             // Stone gathering stays level; no new chunks are loaded by this routine.
-            if (miningMode.equals("iron") || miningMode.equals("coal") || miningMode.equals("redstone")) {
+            if (miningMode.equals("iron") || miningMode.equals("coal")
+                    || miningMode.equals("redstone") || miningMode.equals("best")) {
                 prospectingY = Math.max(bot.getWorld().getMinHeight() + 2, prospectingY - 1);
             }
             prospectingStage = 0;
