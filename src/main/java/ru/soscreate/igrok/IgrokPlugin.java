@@ -844,6 +844,9 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         }
         for (int x = startX; x <= startX + 18; x++) {
             if (x != startX + 8) world.getBlockAt(x, floorY, laneZ).setType(Material.STONE, false);
+            else world.getBlockAt(x, floorY - 2, laneZ).setType(Material.STONE, false);
+            // The test gap is one block deep with a solid bottom: a failed
+            // jump is recoverable, unlike a route that sends Igrok over a ravine.
             // Two-block-high side rails make the one-block-wide test lane
             // physically bounded without placing any block in the jump arc.
             for (int side : new int[]{-1, 1}) {
