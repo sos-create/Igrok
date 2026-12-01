@@ -73,7 +73,10 @@ final class AlgorithmOrchestrator {
         GoalPlanner.Goal safeGoal = goal == null ? GoalPlanner.Goal.IDLE : goal;
         String mode = resource == null ? "NONE" : resource.toUpperCase(Locale.ROOT);
         Combo requested = parseCombo(requestedCombo);
-        Combo selected = compatible(safeGoal, mode, requested) ? requested : defaultCombo(safeGoal, mode);
+        boolean housePlanAuthorized = shelterOrder || builderActive;
+        boolean requestedIsCompatible = compatible(safeGoal, mode, requested)
+                && (requested != Combo.HOUSE_BUILD || housePlanAuthorized);
+        Combo selected = requestedIsCompatible ? requested : defaultCombo(safeGoal, mode);
         boolean accepted = requested == selected && requested != Combo.AUTO;
         List<Algorithm> steps = new ArrayList<>();
 
@@ -243,6 +246,7 @@ final class AlgorithmOrchestrator {
         Plan explore = compose(GoalPlanner.Goal.EXPLORE, "NONE", "SAFE_EXPLORE", false, false, false);
         Plan invalid = compose(GoalPlanner.Goal.MINE, "WOOD", "ORE_STAIRCASE", false, false, false);
         Plan build = compose(GoalPlanner.Goal.IDLE, "NONE", "HOUSE_BUILD", true, true, false);
+        Plan unsolicitedBuild = compose(GoalPlanner.Goal.EXPLORE, "NONE", "HOUSE_BUILD", false, false, false);
         Plan flee = compose(GoalPlanner.Goal.FLEE, "NONE", "TREE_HARVEST", false, false, false);
         return tree.combo() == Combo.TREE_HARVEST
                 && tree.contains(Algorithm.SELECT_VISIBLE_TREE_CLUSTER)
@@ -255,6 +259,8 @@ final class AlgorithmOrchestrator {
                 && explore.contains(Algorithm.JUMP_SINGLE_SAFE_GAP)
                 && invalid.combo() == Combo.TREE_HARVEST && !invalid.neuralComboAccepted()
                 && build.contains(Algorithm.PLACE_BLUEPRINT_BLOCKS)
+                && unsolicitedBuild.combo() == Combo.SAFE_EXPLORE
+                && !unsolicitedBuild.neuralComboAccepted()
                 && flee.combo() == Combo.SURVIVAL_RECOVERY
                 && flee.contains(Algorithm.RETREAT_FROM_THREAT)
                 && parseCombo("not-a-real-algorithm") == Combo.AUTO;
