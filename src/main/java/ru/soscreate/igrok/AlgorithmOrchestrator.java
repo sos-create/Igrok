@@ -270,6 +270,7 @@ final class AlgorithmOrchestrator {
     static boolean selfTest() {
         Plan tree = compose(GoalPlanner.Goal.MINE, "WOOD", "TREE_HARVEST", false, false, false);
         Plan ore = compose(GoalPlanner.Goal.MINE, "IRON", "ORE_STAIRCASE", false, false, false);
+        Plan oreTargetKnown = compose(GoalPlanner.Goal.MINE, "IRON", "ORE_STAIRCASE", false, false, true);
         Plan broadOre = compose(GoalPlanner.Goal.MINE, "BEST", "ORE_STAIRCASE", false, false, false);
         Plan stone = compose(GoalPlanner.Goal.MINE, "STONE", "STONE_TUNNEL", false, false, false);
         Plan smart = compose(GoalPlanner.Goal.MINE, "BEST", "SMART_RESOURCE_SEARCH", false, false, false);
@@ -285,6 +286,8 @@ final class AlgorithmOrchestrator {
                 && tree.contains(Algorithm.EQUIP_MATCHING_TOOL)
                 && ore.combo() == Combo.ORE_STAIRCASE
                 && ore.contains(Algorithm.DIG_SUPPORTED_STAIRCASE)
+                && !oreTargetKnown.contains(Algorithm.DIG_SUPPORTED_STAIRCASE)
+                && oreTargetKnown.contains(Algorithm.SELECT_VISIBLE_ORE_BY_TOOL)
                 && broadOre.combo() == Combo.ORE_STAIRCASE
                 && broadOre.contains(Algorithm.SELECT_VISIBLE_ORE_BY_TOOL)
                 && stone.combo() == Combo.STONE_TUNNEL
