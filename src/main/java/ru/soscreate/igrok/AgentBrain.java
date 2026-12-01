@@ -2327,11 +2327,12 @@ final class AgentBrain {
         }
 
         navigator.stop();
-        survival.equipBestTool(bot, miningMode.equals("wood") ? "AXE" : "PICKAXE");
+        boolean woodTarget = isWoodResource(miningTarget.getType());
+        survival.equipBestTool(bot, woodTarget ? "AXE" : "PICKAXE");
         face(bot, blockLocation);
         int baseTicks = Math.max(12, plugin.getConfig().getInt("brain.mining.break-ticks", 28));
         int requiredTicks = survival.breakTicks(bot, miningTarget.getType(),
-                miningMode.equals("wood") ? baseTicks : baseTicks * 2);
+                woodTarget ? baseTicks : baseTicks * 2);
         miningTicks++;
         float progress = Math.min(0.95F, miningTicks / (float) requiredTicks);
         if (tickCounter % 4 == 0) {
@@ -2353,7 +2354,7 @@ final class AgentBrain {
                 if (!wasProspecting || actualResource || miningMode.equals("stone")) {
                     minedThisTask++;
                 }
-                if (miningMode.equals("wood") && actualResource) {
+                if (woodTarget && actualResource) {
                     plugin.getLogger().info("[IgrokAI] WOOD_BLOCK_MINED block="
                             + brokenType.name() + " total=" + minedThisTask);
                 }
@@ -2417,7 +2418,7 @@ final class AgentBrain {
      */
     private Block findProspectingTarget(Player bot) {
         if (!plugin.getConfig().getBoolean("brain.mining.prospecting.enabled", true)
-                || !java.util.Set.of("stone", "coal", "iron", "redstone").contains(miningMode)) return null;
+                || !java.util.Set.of("stone", "coal", "iron", "redstone", "best").contains(miningMode)) return null;
         if (miningMode.equals("iron") && survivalToolTier(bot, "PICKAXE") < 3) return null;
         if (miningMode.equals("redstone") && survivalToolTier(bot, "PICKAXE") < 4) return null;
         if (!prospectingActive && !beginProspecting(bot)) return null;
@@ -2522,7 +2523,7 @@ final class AgentBrain {
         Location location = bot.getLocation();
         World world = bot.getWorld();
         boolean descendingOreTunnel = miningMode.equals("iron") || miningMode.equals("coal")
-                || miningMode.equals("redstone");
+                || miningMode.equals("redstone") || miningMode.equals("best");
         int y = location.getBlockY();
         int tunnelY = descendingOreTunnel ? y - 1 : y;
         int[][] directions = {{0, 1}, {-1, 0}, {0, -1}, {1, 0}};
@@ -2587,7 +2588,10 @@ final class AgentBrain {
                 || material == Material.MOSS_BLOCK || material == Material.GRAVEL
                 || material == Material.CLAY
                 || name.endsWith("_COAL_ORE") || name.endsWith("_IRON_ORE")
-                || name.endsWith("_REDSTONE_ORE");
+                || name.endsWith("_REDSTONE_ORE") || name.endsWith("_COPPER_ORE")
+                || name.endsWith("_GOLD_ORE") || name.endsWith("_LAPIS_ORE")
+                || name.endsWith("_DIAMOND_ORE") || name.endsWith("_EMERALD_ORE")
+                || name.equals("ANCIENT_DEBRIS");
     }
 
     private boolean isProspectingHazard(Material material) {
@@ -2718,7 +2722,7 @@ final class AgentBrain {
                                          double heightAboveTreeBase, double verticalOffset) {
         return Math.max(0.0, distance) * 1.15
                 - Math.max(0.0, utility) * 1.7
-                - Math.min(20, Math.max(0, clusterSize)) * 0.48
+                - Math.min(20, Math.max(0, clusterSize)) * 0.75
                 + Math.max(0.0, heightAboveTreeBase) * 1.35
                 + Math.max(0.0, verticalOffset) * 0.12;
     }
@@ -2839,9 +2843,8 @@ final class AgentBrain {
     private boolean isWantedResource(Material type) {
         String name = type.name();
         return switch (miningMode) {
-            case "wood" -> (name.endsWith("_LOG") || name.endsWith("_WOOD")
-                    || name.endsWith("_STEM") || name.endsWith("_HYPHAE")
-                    || name.equals("BAMBOO_BLOCK")) && !name.startsWith("STRIPPED_");
+            case "wood" -> isWoodResource(type);
+            case "best" -> isBestMiningMaterial(type);
             case "coal" -> name.endsWith("_COAL_ORE");
             case "iron" -> name.endsWith("_IRON_ORE");
             case "redstone" -> name.endsWith("_REDSTONE_ORE");
@@ -3114,7 +3117,7 @@ final class AgentBrain {
 
     boolean requestMining(String mode) {
         String value = mode == null ? "wood" : mode.toLowerCase(Locale.ROOT);
-        if (!java.util.Set.of("wood", "stone", "coal", "iron", "redstone").contains(value)) return false;
+        if (!java.util.Set.of("wood", "stone", "coal", "iron", "redstone", "best").contains(value)) return false;
         survival.cancelRequestedPlanks();
         pausedByPlayer = false;
         shelterBuildOrderActive = false;
