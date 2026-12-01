@@ -1,4 +1,4 @@
-# Igrok 1.4.0 configuration
+# Igrok 1.4.1 configuration
 # Restore the original NewCart/CustomWorldHeight Overworld bounds before
 # Paper reads saved chunk data. Keep these values for this existing world.
 world-height:
@@ -58,7 +58,7 @@ building:
   search-radius: 16
   # The bot may complete up to this many resource-paid decorative projects
   # after its shelter and workshop. Hard-capped by code at 16 to prevent clutter.
-  max-decorative-projects: 6
+  max-decorative-projects: 8
   chat-trigger: true
 
 brain:
