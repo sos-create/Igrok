@@ -199,7 +199,7 @@ final class LocalMinecraftMind implements AutoCloseable {
                 <|im_end|>
                 <|im_start|>user
                 Состояние Minecraft:
-                """ + safe(context, 360) + """
+                """ + safe(context, 3600) + """
                 <|im_end|>
                 <|im_start|>assistant
                 """;
@@ -268,7 +268,7 @@ final class LocalMinecraftMind implements AutoCloseable {
         if (model == null || closed.get()) return "";
         int contextSize = Math.max(1024, Math.min(3072,
                 plugin.getConfig().getInt("ai.context-size", 2048)));
-        int maxPromptTokens = Math.max(384, Math.min(768, contextSize - 64));
+        int maxPromptTokens = Math.max(384, Math.min(900, contextSize - 64));
         String fittedPrompt = prompt;
         int promptTokens = model.encode(fittedPrompt).length;
         if (promptTokens > maxPromptTokens) {
