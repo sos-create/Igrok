@@ -1721,6 +1721,22 @@ final class AgentBrain {
         return activeAlgorithmPlan;
     }
 
+    private void ensureAlgorithmPlanFor(GoalPlanner.Goal selectedGoal, boolean builderActive) {
+        String resource = selectedGoal == GoalPlanner.Goal.MINE ? miningMode : "NONE";
+        if (activeAlgorithmPlan == null || activeAlgorithmPlan.goal() != selectedGoal
+                || !activeAlgorithmPlan.resource().equalsIgnoreCase(resource)
+                || (builderActive && activeAlgorithmPlan.combo() != AlgorithmOrchestrator.Combo.HOUSE_BUILD)) {
+            activeAlgorithmPlan = AlgorithmOrchestrator.compose(selectedGoal, resource, "AUTO",
+                    shelterBuildOrderActive || persistentResourceSearchOrder,
+                    builderActive, miningTarget != null);
+        }
+    }
+
+    String algorithmPlanSummary() {
+        return activeAlgorithmPlan == null ? "Алгоритмический план ещё не выбран."
+                : activeAlgorithmPlan.compact();
+    }
+
     /**
      * Ask the local language model for a strategic proposal at a low frequency.
      * The observation is assembled on the Paper thread; inference runs on the
@@ -1960,6 +1976,7 @@ final class AgentBrain {
                 case "STONE" -> "stone";
                 case "COAL" -> "coal";
                 case "IRON" -> "iron";
+                case "BEST" -> "best";
                 default -> "wood";
             };
             miningRequested = true;
@@ -2147,6 +2164,7 @@ final class AgentBrain {
     }
 
     private void followTarget(Player bot) {
+        ensureAlgorithmPlanFor(GoalPlanner.Goal.FOLLOW, false);
         Player target = followTarget == null ? null : Bukkit.getPlayer(followTarget);
         if (target == null || !target.isOnline() || target.getWorld() != bot.getWorld()) {
             navigator.stop();
@@ -2255,6 +2273,7 @@ final class AgentBrain {
     }
 
     private void mine(Player bot) {
+        ensureAlgorithmPlanFor(GoalPlanner.Goal.MINE, false);
         if (!miningRequested) {
             goal = GoalPlanner.Goal.IDLE;
             navigator.stop();
@@ -2962,6 +2981,7 @@ final class AgentBrain {
     }
 
     private void explore(Player bot) {
+        ensureAlgorithmPlanFor(GoalPlanner.Goal.EXPLORE, false);
         if (segmentedRouteSmokeTestActive && exploreTarget != null
                 && bot.getLocation().distanceSquared(exploreTarget) <= 2.0) {
             if (completedRouteSmokeDiagnostics.isBlank()) {
