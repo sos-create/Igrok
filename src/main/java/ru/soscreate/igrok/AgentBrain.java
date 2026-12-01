@@ -1977,6 +1977,7 @@ final class AgentBrain {
                 case "STONE" -> "stone";
                 case "COAL" -> "coal";
                 case "IRON" -> "iron";
+                case "REDSTONE" -> "redstone";
                 case "BEST" -> "best";
                 default -> "wood";
             };
@@ -2299,7 +2300,8 @@ final class AgentBrain {
                 miningTarget = findMiningTarget(bot);
                 miningTargetProspecting = false;
                 if (miningTarget == null && activeAlgorithmPlan != null
-                        && activeAlgorithmPlan.contains(AlgorithmOrchestrator.Algorithm.DIG_SUPPORTED_STAIRCASE)) {
+                        && (activeAlgorithmPlan.contains(AlgorithmOrchestrator.Algorithm.DIG_SUPPORTED_STAIRCASE)
+                            || activeAlgorithmPlan.contains(AlgorithmOrchestrator.Algorithm.DIG_LEVEL_PASSAGE))) {
                     miningTarget = findProspectingTarget(bot);
                     miningTargetProspecting = miningTarget != null;
                 }
