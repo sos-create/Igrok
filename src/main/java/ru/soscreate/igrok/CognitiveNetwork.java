@@ -134,6 +134,8 @@ final class CognitiveNetwork {
                 && "build".equals(recognizeAction("чего стоишь иди строить дом например"))
                 && "build".equals(recognizeAction("иди строить красивый дом"))
                 && "build".equals(recognizeAction("строй дом"))
+                && "build".equals(recognizeAction("сделай красивый дом"))
+                && "build".equals(recognizeAction("возведи мне жильё"))
                 && "build".equals(recognizeAction("ну добудь дерево пожалуйста и построй дом"))
                 && think("добудь дерево пожалуйста", "", 0).directOrder()
                 && think("чего стоишь иди строить дом например", "", 0).directOrder()
@@ -222,7 +224,8 @@ final class CognitiveNetwork {
         boolean woodGatherRequest = containsAny(text, "дерев", "бревн", "лес", "wood", "tree", "log")
                 && containsAny(text, "добу", "сруб", "наруб", "руб", "коп", "собер",
                         "принес", "найд", "ищи");
-        boolean buildRequest = containsAny(text, "постро", "строи", "строй", "build");
+        boolean buildRequest = containsAny(text, "постро", "строи", "строй", "возвед", "созда", "build")
+                || (containsAny(text, "сдела") && containsAny(text, "дом", "хиж", "жиль", "убежищ", "house"));
         boolean imperative = p.command() || politeRequest || movementRequest
                 || resourceGatherRequest || woodGatherRequest || buildRequest;
         if (!imperative) return null;
