@@ -947,11 +947,16 @@ final class AgentNavigator {
         Block gapHead = world.getBlockAt(gapX, from.y() + 1, gapZ);
         Block gapAbove = world.getBlockAt(gapX, from.y() + 2, gapZ);
         Block gapFloor = world.getBlockAt(gapX, from.y() - 1, gapZ);
+        Block gapBottom = world.getBlockAt(gapX, from.y() - 2, gapZ);
         return gapFeet.isPassable() && gapHead.isPassable() && gapAbove.isPassable()
                 && !gapFeet.isLiquid() && !gapHead.isLiquid() && !gapAbove.isLiquid()
                 && !isHazard(gapFeet.getType()) && !isHazard(gapHead.getType())
                 && !gapFloor.isLiquid() && !isHazard(gapFloor.getType())
-                && (gapFloor.isPassable() || !gapFloor.getType().isSolid());
+                && (gapFloor.isPassable() || !gapFloor.getType().isSolid())
+                // A failed jump must only drop into a one-block-deep, supported
+                // pocket; never create a route over a deep pit or ravine.
+                && gapBottom.getType().isSolid() && !gapBottom.isLiquid()
+                && !isHazard(gapBottom.getType());
     }
 
     private boolean hasGapJumpClearance(World world, Location current, Node landing) {
