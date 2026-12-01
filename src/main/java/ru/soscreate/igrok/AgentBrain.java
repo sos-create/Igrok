@@ -1507,7 +1507,8 @@ final class AgentBrain {
 
         // Autonomous survival goals are considered only when no player directive is active.
         // Immediate combat and fleeing from a critical threat always retain priority.
-        if (!manualOrderActive && chosen != GoalPlanner.Goal.FLEE
+        boolean urgentFoodInterrupt = bot.getFoodLevel() <= 8 && !survival.hasFood(bot);
+        if ((!manualOrderActive || urgentFoodInterrupt) && chosen != GoalPlanner.Goal.FLEE
                 && chosen != GoalPlanner.Goal.DEFEND) {
             SurvivalController.AutonomyDecision autonomous =
                     survival.chooseAutonomousGoal(bot, personality, goal, tickCounter);
