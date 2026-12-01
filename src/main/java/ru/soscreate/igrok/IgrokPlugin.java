@@ -574,6 +574,31 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
             return;
         }
         getLogger().info("[IgrokAI] MINING_SMOKE_TEST_FIXTURE_OK exposedFaces=" + preparedFaces);
+
+        // Verify player-like vision independently of mining: the exposed face is
+        // visible, but an identical stone block directly behind an opaque wall is not.
+        int visionX = start.getBlockX() + 1;
+        int visionY = start.getBlockY();
+        int visionZ = start.getBlockZ();
+        if (!start.getWorld().isChunkLoaded((visionX + 1) >> 4, visionZ >> 4)) {
+            getLogger().severe("[IgrokAI] VISION_SMOKE_TEST_FAILED: hidden-block test column is not loaded.");
+            return;
+        }
+        org.bukkit.block.Block exposedWall = start.getWorld().getBlockAt(visionX, visionY, visionZ);
+        org.bukkit.block.Block exposedUpper = start.getWorld().getBlockAt(visionX, visionY + 1, visionZ);
+        org.bukkit.block.Block hiddenBlock = start.getWorld().getBlockAt(visionX + 1, visionY, visionZ);
+        exposedWall.setType(Material.STONE, false);
+        exposedUpper.setType(Material.STONE, false);
+        hiddenBlock.setType(Material.STONE, false);
+        boolean seesExposed = BlockPerception.canSee(bot.getEyeLocation(), exposedWall, 4.5);
+        boolean seesThroughWall = BlockPerception.canSee(bot.getEyeLocation(), hiddenBlock, 4.5);
+        if (!seesExposed || seesThroughWall) {
+            getLogger().severe("[IgrokAI] VISION_SMOKE_TEST_FAILED: exposed="
+                    + seesExposed + " hiddenThroughWall=" + seesThroughWall);
+            return;
+        }
+        getLogger().info("[IgrokAI] VISION_LINE_OF_SIGHT_SMOKE_TEST_OK exposed=true hiddenThroughWall=false");
+
         if (!brain.requestMining("stone")) {
             getLogger().severe("[IgrokAI] MINING_SMOKE_TEST_FAILED: could not start mining task.");
             return;
