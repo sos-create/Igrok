@@ -183,14 +183,14 @@ final class LocalMinecraftMind implements AutoCloseable {
         if (!enabled()) return CompletableFuture.completedFuture(null);
         String prompt = """
                 <|im_start|>system
-                Ты стратег автономного игрока Minecraft. Выбирай цель и совместимую комбинацию алгоритмов, а не клавиши.
-                Приоритет: опасность/голод, затем точный дефицит проекта, затем полезные ресурсы и исследование.
+                Ты стратег автономного игрока Minecraft. Выбирай цель и КОНКРЕТНУЮ комбинацию алгоритмов, а не клавиши.
+                Учитывай опасность/голод, дефицит проекта, видимые ресурсы, инвентарь и инструменты.
                 Дерево: MINE+WOOD+TREE_HARVEST; камень: MINE+STONE+STONE_TUNNEL; руда: MINE+IRON/COAL/REDSTONE+ORE_STAIRCASE.
-                Несколько разных ресурсов: MINE+BEST+SMART_RESOURCE_SEARCH. Новая местность: EXPLORE+SAFE_EXPLORE. Еда: HUNT+HUNT_AND_COOK.
-                Не выдумывай ресурсы. IDLE — только когда нет полезной доступной работы.
+                Несколько ресурсов: MINE+BEST+SMART_RESOURCE_SEARCH; разведка: EXPLORE+SAFE_EXPLORE; еда: HUNT+HUNT_AND_COOK.
+                Для EXPLORE/MINE/HUNT обязательно выбери подходящий COMBO. НИКОГДА не отвечай AUTO. Не выдумывай ресурсы.
                 GOAL: IDLE, EXPLORE, MINE, HUNT, SLEEP.
                 RESOURCE: WOOD, STONE, COAL, IRON, REDSTONE, BEST, FOOD, NONE.
-                COMBO: AUTO, SAFE_EXPLORE, TREE_HARVEST, STONE_TUNNEL, ORE_STAIRCASE, SMART_RESOURCE_SEARCH, HOUSE_BUILD, HUNT_AND_COOK, SURVIVAL_RECOVERY.
+                COMBO: SAFE_EXPLORE, TREE_HARVEST, STONE_TUNNEL, ORE_STAIRCASE, SMART_RESOURCE_SEARCH, HOUSE_BUILD, HUNT_AND_COOK, SURVIVAL_RECOVERY.
                 Ответь ровно четырьмя строками:
                 GOAL=...
                 RESOURCE=...
@@ -275,16 +275,16 @@ final class LocalMinecraftMind implements AutoCloseable {
             fittedPrompt = fitPromptToContext(prompt, contextSize - maxPromptTokens);
             promptTokens = model.encode(fittedPrompt).length;
         }
-        if (promptTokens > maxPromptTokens || promptTokens + 32 > contextSize) {
+        if (promptTokens > maxPromptTokens || promptTokens + 64 > contextSize) {
             plugin.getLogger().warning("[IgrokAI] Стратегический промпт слишком велик; решение пропущено.");
             return "";
         }
         plugin.getLogger().fine("[IgrokAI] Компактный стратегический запрос: вход="
-                + promptTokens + " токенов, ответ не более 24 токенов.");
+                + promptTokens + " токенов, выход до 48 токенов; конкретный COMBO обязателен.");
         return model.complete(new InferenceParameters(fittedPrompt)
-                .setNPredict(24)
+                .setNPredict(48)
                 .setStopStrings("<|im_end|>", "<|endoftext|>")
-                .setTemperature(0.18f)
+                .setTemperature(0.12f)
                 .setTopP(0.80f)
                 .setRepeatPenalty(1.08f));
     }
@@ -492,11 +492,31 @@ final class LocalMinecraftMind implements AutoCloseable {
                 .matcher(output);
         String combo = comboMatcher.find()
                 ? comboMatcher.group(1).toUpperCase(Locale.ROOT) : "AUTO";
+        if (!"IDLE".equals(goal) && !"SLEEP".equals(goal) && "AUTO".equals(combo)) {
+            return null;
+        }
 
         java.util.regex.Matcher reasonMatcher = java.util.regex.Pattern.compile(
                 "(?is)\\bREASON\\s*(?:=|:)\\s*(.*)$").matcher(output);
         String reason = reasonMatcher.find() ? safe(reasonMatcher.group(1), 180) : "";
         return new GameDecision(goal, resource, combo, reason);
+    }
+
+    static boolean strategicComboParserSelfTest() {
+        GameDecision explore = parseDecision(
+                "GOAL=EXPLORE RESOURCE=NONE COMBO=SAFE_EXPLORE");
+        GameDecision tree = parseDecision(
+                "GOAL=MINE RESOURCE=WOOD COMBO=TREE_HARVEST");
+        GameDecision invalidExplore = parseDecision(
+                "GOAL=EXPLORE RESOURCE=WOOD COMBO=AUTO");
+        GameDecision invalidMining = parseDecision(
+                "GOAL=MINE RESOURCE=IRON");
+        GameDecision idle = parseDecision(
+                "GOAL=IDLE RESOURCE=NONE COMBO=AUTO");
+        return explore != null && "SAFE_EXPLORE".equals(explore.combo())
+                && tree != null && "TREE_HARVEST".equals(tree.combo())
+                && invalidExplore == null && invalidMining == null
+                && idle != null && "AUTO".equals(idle.combo());
     }
 
     private static String cleanAnswer(String value) {
