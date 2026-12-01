@@ -126,6 +126,7 @@ final class AgentBrain {
     private int aiSuggestionExpiresTick;
     private int nextAiDecisionTick;
     private boolean aiDecisionPending;
+    private boolean segmentedRouteSmokeTestActive;
 
     AgentBrain(IgrokPlugin plugin, AgentMemory memory) {
         this.plugin = plugin;
@@ -2180,6 +2181,7 @@ final class AgentBrain {
         manualOrderActive = true;
         explorationRequested = true;
         exploreTarget = destination.clone();
+        segmentedRouteSmokeTestActive = true;
         goal = GoalPlanner.Goal.EXPLORE;
         state = "Проверяю дальний маршрут с промежуточными точками";
         decisionReason = "Тестирую последовательные A*-участки с обходом препятствия.";
@@ -2187,6 +2189,7 @@ final class AgentBrain {
     }
 
     void finishSegmentedRouteSmokeTest() {
+        segmentedRouteSmokeTestActive = false;
         if (navigator != null) navigator.stop();
         manualOrderActive = false;
         explorationRequested = false;
@@ -2731,6 +2734,13 @@ final class AgentBrain {
     }
 
     private void explore(Player bot) {
+        if (segmentedRouteSmokeTestActive && exploreTarget != null
+                && bot.getLocation().distanceSquared(exploreTarget) <= 2.0) {
+            navigator.stop();
+            state = "Достиг дальней цели через промежуточные A*-участки";
+            decisionReason = "Фактические координаты достигли тестовой цели; сегментированный маршрут завершён.";
+            return;
+        }
         if (exploreTarget == null && tickCounter < nextExploreSearchTick) {
             state = "Ищу безопасный участок для продолжения разведки";
             return;
