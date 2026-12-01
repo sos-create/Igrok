@@ -86,7 +86,6 @@ final class AgentNavigator {
         plannedDestination = null;
         cachedGoal = null;
         finalGoal = null;
-        plannedDestination = null;
         goalLookupCooldown = 0;
     }
 
@@ -770,6 +769,10 @@ final class AgentNavigator {
             lastPathFailure = "no-safe-start-node";
             return false;
         }
+        // Never leave stale nodes from a failed previous search executable.
+        path.clear();
+        pathIndex = 0;
+        plannedDestination = null;
         if (start.equals(requestedGoal)) {
             path.clear();
             plannedDestination = requestedGoal;
