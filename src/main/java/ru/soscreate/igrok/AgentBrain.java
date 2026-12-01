@@ -13,12 +13,15 @@ import org.bukkit.util.Vector;
 import org.bukkit.configuration.file.YamlConfiguration;
 
 import java.io.File;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -27,6 +30,8 @@ import java.util.concurrent.ThreadLocalRandom;
  * movement and ongoing mining are updated every tick.
  */
 final class AgentBrain {
+    private record TreeCluster(int connectedLogs, int lowestY) { }
+
     private final IgrokPlugin plugin;
     private final AgentPersonality personality;
     private final AgentMemory memory;
@@ -123,6 +128,9 @@ final class AgentBrain {
     private GoalPlanner.Goal aiSuggestedGoal = GoalPlanner.Goal.IDLE;
     private String aiSuggestedResource = "NONE";
     private String aiSuggestedReason = "";
+    private String aiSuggestedCombo = "AUTO";
+    private String preferredAlgorithmCombo = "AUTO";
+    private AlgorithmOrchestrator.Plan activeAlgorithmPlan;
     private int aiSuggestionExpiresTick;
     private int nextAiDecisionTick;
     private boolean aiDecisionPending;
@@ -311,6 +319,7 @@ final class AgentBrain {
                             Math.sqrt(entity.getLocation().distanceSquared(position))))
                     .append(" блока.");
         }
+        report.append(" Активный план алгоритмов: ").append(algorithmPlanSummary()).append(". ");
         report.append(" За сплошными стенами блоки не распознаю; стекло и деревянные заборы не закрывают обзор.");
         return report.toString();
     }
@@ -629,6 +638,8 @@ final class AgentBrain {
 
         HouseBuilder builder = plugin.houseBuilder();
         if (builder.isBuilding()) {
+            activeAlgorithmPlan = AlgorithmOrchestrator.compose(goal, "NONE", "HOUSE_BUILD",
+                    shelterBuildOrderActive, true, false);
             if (builder.isPausedForCombat()) {
                 boolean nearbyMonsterThreat = threat != null && threat.isValid() && !threat.isDead()
                         && threat.getWorld() == bot.getWorld()
@@ -1640,6 +1651,7 @@ final class AgentBrain {
                     navigator.stop();
                     goal = GoalPlanner.Goal.IDLE;
                     state = "Строю собственное убежище";
+                    updateAlgorithmPlan(GoalPlanner.Goal.IDLE, true);
                     decisionReason = "Материалы собраны, место проверено: начинаю строить своё первое убежище.";
                     decisionConfidence = 0.96;
                     return;
@@ -1650,6 +1662,7 @@ final class AgentBrain {
                     navigator.stop();
                     goal = GoalPlanner.Goal.IDLE;
                     state = "Строю новый проект: " + project;
+                    updateAlgorithmPlan(GoalPlanner.Goal.IDLE, true);
                     decisionReason = "Первое убежище готово, а строительный опыт вырос. Теперь пробую новый проект из собственных материалов.";
                     decisionConfidence = 0.94;
                     return;
@@ -1658,6 +1671,7 @@ final class AgentBrain {
         }
 
         chosen = applyAiStrategicAdvice(chosen, followed, threatDistance);
+        updateAlgorithmPlan(chosen, false);
         if (chosen != goal) {
             plugin.getLogger().fine("[Igrok AI] " + goal + " -> " + chosen
                     + " | " + decisionReason);
@@ -1682,6 +1696,58 @@ final class AgentBrain {
     }
 
 
+    private void updateAlgorithmPlan(GoalPlanner.Goal selectedGoal, boolean builderActive) {
+        String resource = selectedGoal == GoalPlanner.Goal.MINE ? miningMode : "NONE";
+        boolean housePlanReady = selectedGoal == GoalPlanner.Goal.IDLE
+                && "HOUSE_BUILD".equals(preferredAlgorithmCombo)
+                && hasReadyConstructionProject(plugin.controller().bukkitPlayer());
+        boolean authorizedBuild = shelterBuildOrderActive || persistentResourceSearchOrder
+                || builderActive || housePlanReady;
+        AlgorithmOrchestrator.Plan next = AlgorithmOrchestrator.compose(selectedGoal, resource,
+                preferredAlgorithmCombo, authorizedBuild, builderActive, miningTarget != null);
+        boolean changed = activeAlgorithmPlan == null
+                || activeAlgorithmPlan.goal() != next.goal()
+                || activeAlgorithmPlan.combo() != next.combo()
+                || !activeAlgorithmPlan.algorithms().equals(next.algorithms());
+        activeAlgorithmPlan = next;
+        if (changed) {
+            plugin.getLogger().info("[IgrokAI] ALGORITHM_PLAN_SELECTED source="
+                    + (next.neuralComboAccepted() ? "QWEN" : "RULES")
+                    + " goal=" + next.goal() + " resource=" + next.resource()
+                    + " combo=" + next.combo() + " steps=" + next.algorithms().size()
+                    + " plan=" + next.compact());
+        }
+        // A model proposal is one-shot. The next planner pulse starts from AUTO
+        // unless another complete response has arrived.
+        preferredAlgorithmCombo = "AUTO";
+    }
+
+    AlgorithmOrchestrator.Plan activeAlgorithmPlan() {
+        return activeAlgorithmPlan;
+    }
+
+    private boolean hasReadyConstructionProject(Player bot) {
+        if (bot == null || !bot.isOnline() || plugin.houseBuilder().isBuilding()) return false;
+        HouseBuilder builder = plugin.houseBuilder();
+        return builder.hasCompleted() ? builder.canBuildProject(bot) : builder.canBuild(bot);
+    }
+
+    private void ensureAlgorithmPlanFor(GoalPlanner.Goal selectedGoal, boolean builderActive) {
+        String resource = selectedGoal == GoalPlanner.Goal.MINE ? miningMode : "NONE";
+        if (activeAlgorithmPlan == null || activeAlgorithmPlan.goal() != selectedGoal
+                || !activeAlgorithmPlan.resource().equalsIgnoreCase(resource)
+                || (builderActive && activeAlgorithmPlan.combo() != AlgorithmOrchestrator.Combo.HOUSE_BUILD)) {
+            activeAlgorithmPlan = AlgorithmOrchestrator.compose(selectedGoal, resource, "AUTO",
+                    shelterBuildOrderActive || persistentResourceSearchOrder,
+                    builderActive, miningTarget != null);
+        }
+    }
+
+    String algorithmPlanSummary() {
+        return activeAlgorithmPlan == null ? "Алгоритмический план ещё не выбран."
+                : activeAlgorithmPlan.compact();
+    }
+
     /**
      * Ask the local language model for a strategic proposal at a low frequency.
      * The observation is assembled on the Paper thread; inference runs on the
@@ -1693,13 +1759,15 @@ final class AgentBrain {
         // Let deterministic survival/bootstrap actions run before spending CPU on
         // the first strategic inference. After that, ask the model infrequently.
         if (nextAiDecisionTick == 0) {
-            nextAiDecisionTick = tickCounter + 2400;
+            // Start the first strategic proposal shortly after deterministic
+            // controllers are already moving; never wait for the model to act.
+            nextAiDecisionTick = tickCounter + 800;
             return;
         }
         if (tickCounter < nextAiDecisionTick) return;
         aiDecisionPending = true;
-        int planningInterval = Math.max(12000,
-                plugin.getConfig().getInt("ai.strategic-planning-interval-ticks", 18000));
+        int planningInterval = Math.max(8000,
+                plugin.getConfig().getInt("ai.strategic-planning-interval-ticks", 12000));
         nextAiDecisionTick = tickCounter + planningInterval;
         String observation = localMindStrategicContext();
         mind.chooseGameAction(observation).whenComplete((decision, error) -> {
@@ -1709,17 +1777,23 @@ final class AgentBrain {
                     aiDecisionPending = false;
                     nextAiDecisionTick = tickCounter + planningInterval;
                     if (error != null || decision == null) {
+                        // A malformed or incompatible model reply is not a five-minute
+                        // dead end. Retry soon while the deterministic executor keeps acting.
+                        nextAiDecisionTick = tickCounter + 400;
                         plugin.getLogger().warning("[IgrokAI] STRATEGIC_MODEL_DECISION_FAILED: "
-                                + (error == null ? "invalid model response" : error.getClass().getSimpleName()));
+                                + (error == null ? "invalid model response" : error.getClass().getSimpleName())
+                                + "; retryTicks=400");
                         return;
                     }
                     try {
                         aiSuggestedGoal = GoalPlanner.Goal.valueOf(decision.goal());
                         aiSuggestedResource = decision.resource();
+                        aiSuggestedCombo = decision.combo();
                         aiSuggestedReason = decision.reason();
                         aiSuggestionExpiresTick = tickCounter + 1200;
                         plugin.getLogger().info("[IgrokAI] STRATEGIC_MODEL_DECISION_OK goal="
-                                + aiSuggestedGoal + " resource=" + aiSuggestedResource);
+                                + aiSuggestedGoal + " resource=" + aiSuggestedResource
+                                + " combo=" + aiSuggestedCombo);
                     } catch (IllegalArgumentException ignored) {
                         aiSuggestedGoal = GoalPlanner.Goal.IDLE;
                     }
@@ -1832,6 +1906,9 @@ final class AgentBrain {
                             Math.max(0, learnedFailedRoutes.size() - 3), learnedFailedRoutes.size()));
         }
         appendMindContext(context, "УРОКИ ПОСЛЕ ОШИБОК И ДОЛГОВРЕМЕННЫЙ ОПЫТ: ", lessons, 420);
+        appendMindContext(context, "АКТИВНЫЙ АЛГОРИТМИЧЕСКИЙ ПЛАН: ",
+                activeAlgorithmPlan == null ? "ещё не выбран; выбери только совместимую комбинацию"
+                        : activeAlgorithmPlan.compact(), 280);
         appendMindContext(context, "НАВЫКИ И ХАРАКТЕР: ",
                 personalityDescription() + "; " + skillSummary(), 200);
         String result = context.toString();
@@ -1887,15 +1964,19 @@ final class AgentBrain {
                 || (chosen == GoalPlanner.Goal.EXPLORE && exploreTarget == null && !explorationRequested)
                 || (chosen == GoalPlanner.Goal.MINE && miningTarget == null && minedThisTask == 0)
                 || (chosen == GoalPlanner.Goal.HUNT && foodTarget == null);
+        boolean idleHousePlanReady = "HOUSE_BUILD".equals(aiSuggestedCombo)
+                && hasReadyConstructionProject(plugin.controller().bukkitPlayer());
+        boolean idleProposalRejected = aiSuggestedGoal == GoalPlanner.Goal.IDLE && !idleHousePlanReady;
         if (!replaceableGoal || manualOrderActive || followed != null
                 || threat != null || tickCounter > aiSuggestionExpiresTick
-                || aiSuggestedGoal == null || aiSuggestedGoal == GoalPlanner.Goal.IDLE
+                || aiSuggestedGoal == null || idleProposalRejected
                 || aiSuggestedGoal == GoalPlanner.Goal.FLEE
                 || aiSuggestedGoal == GoalPlanner.Goal.DEFEND
                 || aiSuggestedGoal == GoalPlanner.Goal.FOLLOW) return chosen;
         if (threatDistance < 7.0) return chosen;
         GoalPlanner.Goal proposal = aiSuggestedGoal;
         String selectedResource = aiSuggestedResource;
+        preferredAlgorithmCombo = aiSuggestedCombo == null ? "AUTO" : aiSuggestedCombo;
         String projectDeficit = projectDeficitResource(plugin.controller().bukkitPlayer());
         // Qwen chooses the plan, but an exact blueprint bill is a hard fact:
         // do not wander away while the next settlement project lacks gatherable materials.
@@ -1913,13 +1994,28 @@ final class AgentBrain {
                 case "STONE" -> "stone";
                 case "COAL" -> "coal";
                 case "IRON" -> "iron";
+                case "REDSTONE" -> "redstone";
+                case "BEST" -> "best";
                 default -> "wood";
             };
             miningRequested = true;
             miningTarget = null;
             miningTicks = 0;
+            minedThisTask = 0;
+            miningTargetProspecting = false;
+            persistentResourceSearchOrder = false;
+            explorationRequested = false;
+            exploreTarget = null;
+            nextSearchTick = tickCounter;
             resetProspectingForNewOrder();
         } else if (proposal == GoalPlanner.Goal.EXPLORE) {
+            miningRequested = false;
+            miningTarget = null;
+            miningTicks = 0;
+            miningTargetProspecting = false;
+            persistentResourceSearchOrder = false;
+            resetProspectingForNewOrder();
+            nextSearchTick = tickCounter;
             explorationRequested = true;
             exploreTarget = null;
         }
@@ -2100,6 +2196,7 @@ final class AgentBrain {
     }
 
     private void followTarget(Player bot) {
+        ensureAlgorithmPlanFor(GoalPlanner.Goal.FOLLOW, false);
         Player target = followTarget == null ? null : Bukkit.getPlayer(followTarget);
         if (target == null || !target.isOnline() || target.getWorld() != bot.getWorld()) {
             navigator.stop();
@@ -2208,6 +2305,7 @@ final class AgentBrain {
     }
 
     private void mine(Player bot) {
+        ensureAlgorithmPlanFor(GoalPlanner.Goal.MINE, false);
         if (!miningRequested) {
             goal = GoalPlanner.Goal.IDLE;
             navigator.stop();
@@ -2231,14 +2329,18 @@ final class AgentBrain {
                 // one, the same physical tunnel route resumes.
                 miningTarget = findMiningTarget(bot);
                 miningTargetProspecting = false;
-                if (miningTarget == null) {
+                if (miningTarget == null && activeAlgorithmPlan != null
+                        && (activeAlgorithmPlan.contains(AlgorithmOrchestrator.Algorithm.DIG_SUPPORTED_STAIRCASE)
+                            || activeAlgorithmPlan.contains(AlgorithmOrchestrator.Algorithm.DIG_LEVEL_PASSAGE))) {
                     miningTarget = findProspectingTarget(bot);
                     miningTargetProspecting = miningTarget != null;
                 }
             } else {
                 miningTarget = findMiningTarget(bot);
                 miningTargetProspecting = false;
-                if (miningTarget == null) {
+                if (miningTarget == null && activeAlgorithmPlan != null
+                        && (activeAlgorithmPlan.contains(AlgorithmOrchestrator.Algorithm.DIG_SUPPORTED_STAIRCASE)
+                            || activeAlgorithmPlan.contains(AlgorithmOrchestrator.Algorithm.DIG_LEVEL_PASSAGE))) {
                     miningTarget = findProspectingTarget(bot);
                     miningTargetProspecting = miningTarget != null;
                 }
@@ -2322,11 +2424,12 @@ final class AgentBrain {
         }
 
         navigator.stop();
-        survival.equipBestTool(bot, miningMode.equals("wood") ? "AXE" : "PICKAXE");
+        boolean woodTarget = isWoodResource(miningTarget.getType());
+        survival.equipBestTool(bot, woodTarget ? "AXE" : "PICKAXE");
         face(bot, blockLocation);
         int baseTicks = Math.max(12, plugin.getConfig().getInt("brain.mining.break-ticks", 28));
         int requiredTicks = survival.breakTicks(bot, miningTarget.getType(),
-                miningMode.equals("wood") ? baseTicks : baseTicks * 2);
+                woodTarget ? baseTicks : baseTicks * 2);
         miningTicks++;
         float progress = Math.min(0.95F, miningTicks / (float) requiredTicks);
         if (tickCounter % 4 == 0) {
@@ -2348,7 +2451,7 @@ final class AgentBrain {
                 if (!wasProspecting || actualResource || miningMode.equals("stone")) {
                     minedThisTask++;
                 }
-                if (miningMode.equals("wood") && actualResource) {
+                if (woodTarget && actualResource) {
                     plugin.getLogger().info("[IgrokAI] WOOD_BLOCK_MINED block="
                             + brokenType.name() + " total=" + minedThisTask);
                 }
@@ -2412,7 +2515,7 @@ final class AgentBrain {
      */
     private Block findProspectingTarget(Player bot) {
         if (!plugin.getConfig().getBoolean("brain.mining.prospecting.enabled", true)
-                || !java.util.Set.of("stone", "coal", "iron", "redstone").contains(miningMode)) return null;
+                || !java.util.Set.of("stone", "coal", "iron", "redstone", "best").contains(miningMode)) return null;
         if (miningMode.equals("iron") && survivalToolTier(bot, "PICKAXE") < 3) return null;
         if (miningMode.equals("redstone") && survivalToolTier(bot, "PICKAXE") < 4) return null;
         if (!prospectingActive && !beginProspecting(bot)) return null;
@@ -2454,6 +2557,13 @@ final class AgentBrain {
                 endProspectingPass();
                 return null;
             }
+            if (miningMode.equals("best") && isBestMiningMaterial(target.getType())
+                    && !isWoodResource(target.getType())
+                    && survivalToolTier(bot, "PICKAXE") < requiredPickaxeTier(target.getType())) {
+                endProspectingPass();
+                state = "Для этой руды нужна кирка лучше; выбираю другой доступный ресурс";
+                return null;
+            }
             if (!BlockPerception.canSee(bot.getEyeLocation(), target, 4.5)) {
                 // Do not leave prospectingActive latched when the selected block
                 // has no actually visible face. Abandon this direction and let the
@@ -2479,8 +2589,12 @@ final class AgentBrain {
             prospectingZ += prospectingDz;
             // Iron/coal/redstone prospecting descends as a safe 1-block staircase.
             // Stone gathering stays level; no new chunks are loaded by this routine.
-            if (miningMode.equals("iron") || miningMode.equals("coal") || miningMode.equals("redstone")) {
-                prospectingY = Math.max(bot.getWorld().getMinHeight() + 2, prospectingY - 1);
+            if (miningMode.equals("iron") || miningMode.equals("coal")
+                    || miningMode.equals("redstone") || miningMode.equals("best")) {
+                int previousY = prospectingY;
+                prospectingY = nextProspectingStairY(prospectingY, bot.getWorld().getMinHeight(), true);
+                plugin.getLogger().fine("[IgrokAI] MINING_STAIR_STEP x=" + prospectingX
+                        + " z=" + prospectingZ + " y=" + previousY + "->" + prospectingY);
             }
             prospectingStage = 0;
             prospectingSteps++;
@@ -2493,6 +2607,25 @@ final class AgentBrain {
         }
         state = "Прокладываю безопасный проход и проверяю породу";
         return null;
+    }
+
+    /** One horizontal cell per one-block descent; the tunnel always retains floor depth. */
+    static int nextProspectingStairY(int currentY, int minHeight, boolean descend) {
+        return descend ? Math.max(minHeight + 2, currentY - 1) : currentY;
+    }
+
+    static boolean prospectingStaircaseSelfTest() {
+        int y = 70;
+        int previous = y;
+        for (int step = 0; step < 20; step++) {
+            y = nextProspectingStairY(y, -64, true);
+            if (y != previous - 1) return false;
+            previous = y;
+        }
+        int bottom = nextProspectingStairY(-65, -64, true);
+        int repeated = nextProspectingStairY(bottom, -64, true);
+        int levelStone = nextProspectingStairY(70, -64, false);
+        return bottom == -62 && repeated == bottom && levelStone == 70;
     }
 
     private int maxProspectingAttempts() {
@@ -2517,7 +2650,7 @@ final class AgentBrain {
         Location location = bot.getLocation();
         World world = bot.getWorld();
         boolean descendingOreTunnel = miningMode.equals("iron") || miningMode.equals("coal")
-                || miningMode.equals("redstone");
+                || miningMode.equals("redstone") || miningMode.equals("best");
         int y = location.getBlockY();
         int tunnelY = descendingOreTunnel ? y - 1 : y;
         int[][] directions = {{0, 1}, {-1, 0}, {0, -1}, {1, 0}};
@@ -2582,7 +2715,10 @@ final class AgentBrain {
                 || material == Material.MOSS_BLOCK || material == Material.GRAVEL
                 || material == Material.CLAY
                 || name.endsWith("_COAL_ORE") || name.endsWith("_IRON_ORE")
-                || name.endsWith("_REDSTONE_ORE");
+                || name.endsWith("_REDSTONE_ORE") || name.endsWith("_COPPER_ORE")
+                || name.endsWith("_GOLD_ORE") || name.endsWith("_LAPIS_ORE")
+                || name.endsWith("_DIAMOND_ORE") || name.endsWith("_EMERALD_ORE")
+                || name.equals("ANCIENT_DEBRIS");
     }
 
     private boolean isProspectingHazard(Material material) {
@@ -2627,10 +2763,11 @@ final class AgentBrain {
         int configuredRadius = Math.max(6, Math.min(12,
                 plugin.getConfig().getInt("brain.mining.search-radius", 10)
                         + Math.min(2, miningSkill / 4)));
-        int radius = (miningMode.equals("coal") || miningMode.equals("iron")
-                || miningMode.equals("redstone"))
-                ? Math.min(14, configuredRadius + 2 + awarenessSkill / 6)
-                : configuredRadius;
+        int radius = switch (miningMode) {
+            case "coal", "iron", "redstone" -> Math.min(14, configuredRadius + 2 + awarenessSkill / 6);
+            case "best" -> Math.min(16, configuredRadius + 4 + awarenessSkill / 5);
+            default -> configuredRadius;
+        };
         if (activeBehaviorVariant != null) {
             radius += switch (activeBehaviorVariant.routeStyle()) {
                 case WIDE_SCOUT, UNSEEN_TERRITORY -> 3;
@@ -2638,7 +2775,7 @@ final class AgentBrain {
                 case FASTEST_PATH, SAFE_GROUND -> -1;
                 case HIGH_GROUND, KNOWN_CORRIDOR -> 0;
             };
-            radius = Math.max(6, Math.min(miningMode.equals("wood") ? 18 : 16, radius));
+            radius = Math.max(6, Math.min(miningMode.equals("wood") ? 18 : 18, radius));
         }
 
         if (miningMode.equals("wood") && manualOrderActive) {
@@ -2651,17 +2788,27 @@ final class AgentBrain {
             manualWoodLastSearchWasWide = false;
         }
 
-        int minimumToolTier = miningMode.equals("redstone") ? 4 : miningMode.equals("iron") ? 3 : 1;
-        if (!miningMode.equals("wood") && survivalToolTier(bot, "PICKAXE") < minimumToolTier) {
-            return null;
+        if (!miningMode.equals("wood") && !miningMode.equals("best")) {
+            int minimumToolTier = miningMode.equals("redstone") ? 4 : miningMode.equals("iron") ? 3 : 1;
+            if (survivalToolTier(bot, "PICKAXE") < minimumToolTier) return null;
         }
 
-        // nearbyVisible checks a short local volume, then ray-traces each useful
-        // candidate. No x-ray scan, chunk loads, or long stationary scan is used.
+        // All candidates are genuinely visible; best-mode ranks several types
+        // by current survival/crafting value rather than the first block in scan order.
         List<BlockPerception.Observation> visible =
-                BlockPerception.nearbyVisible(bot, radius, 64, miningMode.equals("wood"));
+                BlockPerception.nearbyVisible(bot, radius, 128, miningMode.equals("wood") || miningMode.equals("best"));
+        Block best = null;
+        double bestScore = Double.POSITIVE_INFINITY;
         for (BlockPerception.Observation observation : visible) {
-            if (!isWantedResource(observation.material())) continue;
+            Material material = observation.material();
+            boolean wood = isWoodResource(material);
+            if (miningMode.equals("best")) {
+                if (!isBestMiningMaterial(material)
+                        || (!wood && survivalToolTier(bot, "PICKAXE") < requiredPickaxeTier(material))) continue;
+            } else if (!isWantedResource(material)) {
+                continue;
+            }
+
             Location location = observation.location();
             if (location == null || location.getWorld() != bot.getWorld()) continue;
             if (tickCounter < failedMiningTargetUntilTick && failedMiningTarget != null
@@ -2669,10 +2816,144 @@ final class AgentBrain {
                     && failedMiningTarget.getBlockX() == location.getBlockX()
                     && failedMiningTarget.getBlockY() == location.getBlockY()
                     && failedMiningTarget.getBlockZ() == location.getBlockZ()) continue;
-            if (miningMode.equals("wood") && !hasNearbyLeaves(bot.getWorld().getBlockAt(location))) continue;
-            return bot.getWorld().getBlockAt(location);
+
+            Block candidate = bot.getWorld().getBlockAt(location);
+            TreeCluster tree = new TreeCluster(0, candidate.getY());
+            if (wood) {
+                tree = connectedTreeCluster(candidate);
+                // Lower trunk blocks can be several blocks away from the canopy.
+                // A connected multi-log trunk is enough evidence of a tree even
+                // when the nearest leaf is outside the short local leaf radius.
+                if (tree.connectedLogs() < 2 && !hasNearbyLeaves(candidate)) continue;
+            }
+            double utility = miningMode.equals("best")
+                    ? bestResourceValue(material, bot) : (wood ? 4.0 : 2.0);
+            if (utility <= 0.0) continue;
+            double aboveTreeBase = wood ? Math.max(0, candidate.getY() - tree.lowestY()) : 0.0;
+            double verticalOffset = Math.abs(candidate.getY() - bot.getLocation().getBlockY());
+            double score = resourceCandidateScore(observation.distance(), utility,
+                    tree.connectedLogs(), aboveTreeBase, verticalOffset);
+            if (score < bestScore) {
+                bestScore = score;
+                best = candidate;
+            }
+        }
+        if (best != null) {
+            plugin.getLogger().fine("[IgrokAI] RESOURCE_TARGET_SELECTED mode=" + miningMode
+                    + " block=" + best.getType().name() + " at="
+                    + best.getX() + "," + best.getY() + "," + best.getZ()
+                    + " score=" + String.format(Locale.ROOT, "%.2f", bestScore));
+        }
+        return best;
+    }
+
+    /** Lower is better: utility and a productive tree cluster offset a longer walk. */
+    static double resourceCandidateScore(double distance, double utility, int clusterSize,
+                                         double heightAboveTreeBase, double verticalOffset) {
+        return Math.max(0.0, distance) * 1.15
+                - Math.max(0.0, utility) * 1.7
+                - Math.min(20, Math.max(0, clusterSize)) * 0.75
+                + Math.max(0.0, heightAboveTreeBase) * 1.35
+                + Math.max(0.0, verticalOffset) * 0.12;
+    }
+
+    static boolean resourceTargetRankingSelfTest() {
+        double nearbySmallTree = resourceCandidateScore(3.0, 4.0, 2, 0.0, 0.0);
+        double distantLargeTreeBase = resourceCandidateScore(7.0, 4.0, 9, 0.0, 0.0);
+        double distantTreeTop = resourceCandidateScore(7.0, 4.0, 9, 5.0, 0.0);
+        double usefulIron = resourceCandidateScore(7.0, 14.0, 0, 0.0, 0.0);
+        double lowValueStone = resourceCandidateScore(3.0, 1.0, 0, 0.0, 0.0);
+        return distantLargeTreeBase < nearbySmallTree
+                && distantTreeTop > distantLargeTreeBase
+                && usefulIron < lowValueStone;
+    }
+
+    private TreeCluster connectedTreeCluster(Block start) {
+        String family = woodFamilyId(start.getType());
+        if (family == null) return new TreeCluster(1, start.getY());
+        ArrayDeque<Block> queue = new ArrayDeque<>();
+        Set<String> visited = new HashSet<>();
+        queue.add(start);
+        int count = 0;
+        int lowestY = start.getY();
+        int[][] offsets = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+        while (!queue.isEmpty() && count < 24) {
+            Block current = queue.removeFirst();
+            String key = current.getX() + ":" + current.getY() + ":" + current.getZ();
+            if (!visited.add(key) || !current.getWorld().isChunkLoaded(
+                    current.getX() >> 4, current.getZ() >> 4)) continue;
+            if (!family.equals(woodFamilyId(current.getType()))) continue;
+            count++;
+            lowestY = Math.min(lowestY, current.getY());
+            for (int[] offset : offsets) {
+                int x = current.getX() + offset[0];
+                int y = current.getY() + offset[1];
+                int z = current.getZ() + offset[2];
+                if (y < current.getWorld().getMinHeight() || y >= current.getWorld().getMaxHeight()
+                        || !current.getWorld().isChunkLoaded(x >> 4, z >> 4)) continue;
+                Block neighbor = current.getWorld().getBlockAt(x, y, z);
+                if (family.equals(woodFamilyId(neighbor.getType()))) queue.addLast(neighbor);
+            }
+        }
+        return new TreeCluster(Math.max(1, count), lowestY);
+    }
+
+    private static String woodFamilyId(Material material) {
+        String name = material.name();
+        if (name.startsWith("STRIPPED_")) return null;
+        if (name.equals("BAMBOO_BLOCK")) return "BAMBOO";
+        for (String suffix : new String[]{"_LOG", "_WOOD", "_STEM", "_HYPHAE"}) {
+            if (name.endsWith(suffix)) return name.substring(0, name.length() - suffix.length());
         }
         return null;
+    }
+
+    private boolean isWoodResource(Material material) {
+        String name = material.name();
+        return (name.endsWith("_LOG") || name.endsWith("_WOOD")
+                || name.endsWith("_STEM") || name.endsWith("_HYPHAE")
+                || name.equals("BAMBOO_BLOCK")) && !name.startsWith("STRIPPED_");
+    }
+
+    private boolean isBestMiningMaterial(Material material) {
+        return isWoodResource(material) || material.name().endsWith("_ORE")
+                || material == Material.ANCIENT_DEBRIS;
+    }
+
+    private int requiredPickaxeTier(Material material) {
+        String name = material.name();
+        if (name.endsWith("_COAL_ORE")) return 1;
+        if (name.endsWith("_IRON_ORE") || name.endsWith("_COPPER_ORE")
+                || name.endsWith("_LAPIS_ORE")) return 3;
+        if (name.endsWith("_REDSTONE_ORE") || name.endsWith("_GOLD_ORE")
+                || name.endsWith("_DIAMOND_ORE") || name.endsWith("_EMERALD_ORE")) return 4;
+        if (name.equals("ANCIENT_DEBRIS")) return 5;
+        return 99;
+    }
+
+    private double bestResourceValue(Material material, Player bot) {
+        String name = material.name();
+        if (isWoodResource(material)) {
+            int logs = countAnyWoodInputs(bot);
+            return logs < 8 ? 12.0 : logs < 20 ? 8.0 : logs < 40 ? 4.0 : 1.0;
+        }
+        if (name.endsWith("_COAL_ORE")) {
+            int fuel = countStack(bot, Material.COAL) + countStack(bot, Material.CHARCOAL);
+            int torches = countStack(bot, Material.TORCH);
+            return torches < 8 || fuel < 8 ? 11.0 : fuel < 24 ? 7.0 : 2.0;
+        }
+        if (name.endsWith("_IRON_ORE")) {
+            int iron = countStack(bot, Material.IRON_INGOT) + countStack(bot, Material.RAW_IRON);
+            return survivalToolTier(bot, "PICKAXE") < 4 || iron < 12 ? 15.0 : iron < 32 ? 10.0 : 3.0;
+        }
+        if (name.endsWith("_DIAMOND_ORE")) return countStack(bot, Material.DIAMOND) < 8 ? 18.0 : 6.0;
+        if (name.endsWith("_EMERALD_ORE")) return 7.0;
+        if (name.endsWith("_GOLD_ORE")) return countStack(bot, Material.GOLD_INGOT) < 8 ? 7.0 : 3.0;
+        if (name.endsWith("_LAPIS_ORE")) return countStack(bot, Material.LAPIS_LAZULI) < 32 ? 6.0 : 2.5;
+        if (name.endsWith("_REDSTONE_ORE")) return countStack(bot, Material.REDSTONE) < 32 ? 6.0 : 2.5;
+        if (name.endsWith("_COPPER_ORE")) return countStack(bot, Material.COPPER_INGOT) < 32 ? 5.0 : 2.0;
+        if (material == Material.ANCIENT_DEBRIS) return 9.0;
+        return 0.0;
     }
 
     /**
@@ -2692,9 +2973,8 @@ final class AgentBrain {
     private boolean isWantedResource(Material type) {
         String name = type.name();
         return switch (miningMode) {
-            case "wood" -> (name.endsWith("_LOG") || name.endsWith("_WOOD")
-                    || name.endsWith("_STEM") || name.endsWith("_HYPHAE")
-                    || name.equals("BAMBOO_BLOCK")) && !name.startsWith("STRIPPED_");
+            case "wood" -> isWoodResource(type);
+            case "best" -> isBestMiningMaterial(type);
             case "coal" -> name.endsWith("_COAL_ORE");
             case "iron" -> name.endsWith("_IRON_ORE");
             case "redstone" -> name.endsWith("_REDSTONE_ORE");
@@ -2737,6 +3017,7 @@ final class AgentBrain {
     }
 
     private void explore(Player bot) {
+        ensureAlgorithmPlanFor(GoalPlanner.Goal.EXPLORE, false);
         if (segmentedRouteSmokeTestActive && exploreTarget != null
                 && bot.getLocation().distanceSquared(exploreTarget) <= 2.0) {
             if (completedRouteSmokeDiagnostics.isBlank()) {
@@ -2967,7 +3248,7 @@ final class AgentBrain {
 
     boolean requestMining(String mode) {
         String value = mode == null ? "wood" : mode.toLowerCase(Locale.ROOT);
-        if (!java.util.Set.of("wood", "stone", "coal", "iron", "redstone").contains(value)) return false;
+        if (!java.util.Set.of("wood", "stone", "coal", "iron", "redstone", "best").contains(value)) return false;
         survival.cancelRequestedPlanks();
         pausedByPlayer = false;
         shelterBuildOrderActive = false;
@@ -3051,6 +3332,7 @@ final class AgentBrain {
                     if (navigator != null) navigator.stop();
                     goal = GoalPlanner.Goal.IDLE;
                     state = "Строю собственное убежище";
+                    updateAlgorithmPlan(GoalPlanner.Goal.IDLE, true);
                     decisionReason = "Все материалы для заказанного дома готовы; начинаю строительство по чертежу.";
                     decisionConfidence = 1.0;
                     plugin.getLogger().info("[IgrokAI] SHELTER_BUILD_ORDER_STARTED");

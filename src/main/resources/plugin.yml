@@ -1,5 +1,5 @@
 name: Igrok
-version: 1.4.3
+version: 1.4.4
 main: ru.soscreate.igrok.IgrokPlugin
 api-version: '1.21'
 load: STARTUP

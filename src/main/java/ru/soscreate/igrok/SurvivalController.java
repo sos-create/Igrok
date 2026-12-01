@@ -531,6 +531,7 @@ final class SurvivalController {
             case "coal" -> { nextCoalGoalTick = Math.max(nextCoalGoalTick, tick + 1800); cooldownMillis = 90_000L; }
             case "iron" -> { nextIronGoalTick = Math.max(nextIronGoalTick, tick + 2400); cooldownMillis = 120_000L; }
             case "redstone" -> { nextRedstoneGoalTick = Math.max(nextRedstoneGoalTick, tick + 2400); cooldownMillis = 120_000L; }
+            case "best" -> { resource = "stone"; nextStoneGoalTick = Math.max(nextStoneGoalTick, tick + 1800); cooldownMillis = 100_000L; }
             default -> { resource = "stone"; nextStoneGoalTick = Math.max(nextStoneGoalTick, tick + 1600); cooldownMillis = 80_000L; }
         }
         miningCooldownUntilMillis.put(resource, System.currentTimeMillis() + cooldownMillis);
@@ -550,13 +551,14 @@ final class SurvivalController {
             case "coal" -> nextCoalGoalTick;
             case "iron" -> nextIronGoalTick;
             case "redstone" -> nextRedstoneGoalTick;
-            case "stone" -> nextStoneGoalTick;
+            case "stone", "best" -> nextStoneGoalTick;
             default -> 0;
         };
-        if (!List.of("wood", "stone", "coal", "iron", "redstone").contains(resource)) return true;
-        long until = miningCooldownUntilMillis.getOrDefault(resource, 0L);
+        if (!List.of("wood", "stone", "coal", "iron", "redstone", "best").contains(resource)) return true;
+        String cooldownKey = resource.equals("best") ? "stone" : resource;
+        long until = miningCooldownUntilMillis.getOrDefault(cooldownKey, 0L);
         boolean ready = miningSearchReady(tick, nextTick, System.currentTimeMillis(), until);
-        if (ready && until > 0L) miningCooldownUntilMillis.remove(resource);
+        if (ready && until > 0L) miningCooldownUntilMillis.remove(cooldownKey);
         return ready;
     }
 

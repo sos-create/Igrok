@@ -32,7 +32,7 @@ import java.util.logging.Level;
  */
 final class LocalMinecraftMind implements AutoCloseable {
     record Answer(String reply) { }
-    record GameDecision(String goal, String resource, String reason) { }
+    record GameDecision(String goal, String resource, String combo, String reason) { }
     private record DialogueExample(String normalized, String original) { }
 
     private static final String MODEL_FILE = "qwen2.5-1.5b-instruct-q3_k_m.gguf";
@@ -103,13 +103,18 @@ final class LocalMinecraftMind implements AutoCloseable {
                     if (runtimeProbe == null || !runtimeProbe.toUpperCase(Locale.ROOT).contains("AI_RUNTIME_OK")) {
                         throw new IllegalStateException("llama.cpp returned an empty runtime self-test");
                     }
-                    GameDecision parserProbe = parseDecision(
-                            "GOAL=HUNT RESOURCE=stone REASON=Найти древесину и вернуться.");
-                    if (parserProbe == null || !"HUNT".equals(parserProbe.goal())
-                            || !"STONE".equals(parserProbe.resource())) {
+                    GameDecision parserProbe = parseDecision("PLAN=SMART_RESOURCE_SEARCH");
+                    if (parserProbe == null || !"MINE".equals(parserProbe.goal())
+                            || !"BEST".equals(parserProbe.resource())
+                            || !"SMART_RESOURCE_SEARCH".equals(parserProbe.combo())
+                            || !strategicComboParserSelfTest()) {
                         throw new IllegalStateException("Strategic response parser self-test failed");
                     }
                     plugin.getLogger().info("[IgrokAI] STRATEGIC_PARSER_SELF_TEST_OK");
+                    if (!strategicComboParserSelfTest()) {
+                        throw new IllegalStateException("Strategic combo parser self-test failed");
+                    }
+                    plugin.getLogger().info("[IgrokAI] STRATEGIC_COMBO_PARSER_SELF_TEST_OK");
                     retryAttempts.set(0);
                     ready = true;
                     plugin.getLogger().info("[IgrokAI] AI_RUNTIME_SELF_TEST_OK output="
@@ -182,22 +187,24 @@ final class LocalMinecraftMind implements AutoCloseable {
         if (!enabled()) return CompletableFuture.completedFuture(null);
         String prompt = """
                 <|im_start|>system
-                Ты — стратегический помощник автономного игрока Minecraft.
-                Сначала безопасность. Затем точный дефицит активного дома/проекта и рецепты.
-                Не хватает дерева — MINE + WOOD; камня — MINE + STONE; угля — MINE + COAL;
-                железа — MINE + IRON. Если нужного ресурса нет поблизости, выбери EXPLORE.
-                Не повторяй опасные маршруты и не выдумывай ресурсы.
-                IDLE выбирай только для крафта, сна или готового к строительству проекта.
-                GOAL: IDLE, EXPLORE, MINE, HUNT, SLEEP.
-                RESOURCE: WOOD, STONE, COAL, IRON, FOOD, NONE.
-                Выведи ровно три короткие строки:
-                GOAL=...
-                RESOURCE=...
-                REASON=краткая причина по-русски
+                Ты выбираешь ОДИН план автономного игрока Minecraft по состоянию мира. Не пиши команды и координаты.
+                План — это готовая согласованная комбинация алгоритмов; выбери только один код.
+                TREE_HARVEST: если нужна древесина — выбрать лучшее дерево, подойти A* и рубить топором.
+                STONE_TUNNEL: если нужен камень — короткий поддерживаемый проход на одном уровне.
+                ORE_STAIRCASE: если нужны руды — проверить кирку, искать жилы и спускаться безопасной лестницей.
+                SMART_RESOURCE_SEARCH: если выгодно сравнить разные ресурсы по запасам, инструментам и пользе.
+                SAFE_EXPLORE: если нет конкретной цели — выбрать безопасную точку и пройти к ней по A*.
+                HUNT_AND_COOK: если нужна еда — найти пищу, безопасно приблизиться и добыть.
+                HOUSE_BUILD: только если следующий чертёж и все материалы подтверждены снимком состояния.
+                Сон, бой и аварийное отступление контролируют отдельные надёжные правила.
+                Учитывай опасность, голод, точный дефицит проекта, видимые блоки, инвентарь и инструменты.
+                Всегда выбери одну полезную работу; IDLE и ожидание не являются допустимыми планами.
+                Верни ровно одну строку вида PLAN=SAFE_EXPLORE. Никаких других строк.
+                Допустимые коды: TREE_HARVEST, STONE_TUNNEL, ORE_STAIRCASE, SMART_RESOURCE_SEARCH, SAFE_EXPLORE, HUNT_AND_COOK, HOUSE_BUILD.
                 <|im_end|>
                 <|im_start|>user
                 Состояние Minecraft:
-                """ + safe(context, 500) + """
+                """ + safe(context, 3600) + """
                 <|im_end|>
                 <|im_start|>assistant
                 """;
@@ -266,23 +273,23 @@ final class LocalMinecraftMind implements AutoCloseable {
         if (model == null || closed.get()) return "";
         int contextSize = Math.max(1024, Math.min(3072,
                 plugin.getConfig().getInt("ai.context-size", 2048)));
-        int maxPromptTokens = Math.max(384, Math.min(640, contextSize - 32));
+        int maxPromptTokens = Math.max(384, Math.min(900, contextSize - 64));
         String fittedPrompt = prompt;
         int promptTokens = model.encode(fittedPrompt).length;
         if (promptTokens > maxPromptTokens) {
             fittedPrompt = fitPromptToContext(prompt, contextSize - maxPromptTokens);
             promptTokens = model.encode(fittedPrompt).length;
         }
-        if (promptTokens > maxPromptTokens || promptTokens + 32 > contextSize) {
+        if (promptTokens > maxPromptTokens || promptTokens + 64 > contextSize) {
             plugin.getLogger().warning("[IgrokAI] Стратегический промпт слишком велик; решение пропущено.");
             return "";
         }
         plugin.getLogger().fine("[IgrokAI] Компактный стратегический запрос: вход="
-                + promptTokens + " токенов, ответ не более 24 токенов.");
+                + promptTokens + " токенов, выход до 48 токенов; конкретный COMBO обязателен.");
         return model.complete(new InferenceParameters(fittedPrompt)
-                .setNPredict(24)
+                .setNPredict(48)
                 .setStopStrings("<|im_end|>", "<|endoftext|>")
-                .setTemperature(0.18f)
+                .setTemperature(0.12f)
                 .setTopP(0.80f)
                 .setRepeatPenalty(1.08f));
     }
@@ -311,7 +318,7 @@ final class LocalMinecraftMind implements AutoCloseable {
         // The beginning contains health, inventory and the active task; the end
         // contains accumulated lessons and settlement priorities. Preserve both
         // ends so compaction cannot silently remove long-term learning.
-        int tailLength = Math.min(snapshot.length(), Math.min(1000, Math.max(420, snapshot.length() / 3)));
+        int tailLength = Math.min(snapshot.length(), Math.min(512, Math.max(180, snapshot.length() / 5)));
         int headLimit = Math.max(0, snapshot.length() - tailLength);
         String tail = snapshot.substring(headLimit);
         String omission = "\n[Промежуточные подробности сокращены; текущая задача и накопленные уроки сохранены]\n";
@@ -473,22 +480,54 @@ final class LocalMinecraftMind implements AutoCloseable {
 
     private static GameDecision parseDecision(String output) {
         if (output == null || output.isBlank()) return null;
-        java.util.regex.Matcher goalMatcher = java.util.regex.Pattern.compile(
-                "(?i)\\bGOAL\\s*(?:=|:)\\s*(IDLE|EXPLORE|MINE|HUNT|SLEEP)\\b")
+        java.util.regex.Matcher planMatcher = java.util.regex.Pattern.compile(
+                "(?i)\\bPLAN\\s*(?:=|:)\\s*(TREE_HARVEST|STONE_TUNNEL|ORE_STAIRCASE|SMART_RESOURCE_SEARCH|SAFE_EXPLORE|HUNT_AND_COOK|HOUSE_BUILD)\\b")
                 .matcher(output);
-        if (!goalMatcher.find()) return null;
-        String goal = goalMatcher.group(1).toUpperCase(Locale.ROOT);
+        if (!planMatcher.find()) return null;
+        String plan = planMatcher.group(1).toUpperCase(Locale.ROOT);
+        return switch (plan) {
+            case "TREE_HARVEST" -> new GameDecision("MINE", "WOOD", "TREE_HARVEST",
+                    "Qwen выбрала добычу наиболее полезной древесины.");
+            case "STONE_TUNNEL" -> new GameDecision("MINE", "STONE", "STONE_TUNNEL",
+                    "Qwen выбрала добычу камня ровным поддерживаемым проходом.");
+            case "ORE_STAIRCASE" -> new GameDecision("MINE", "BEST", "ORE_STAIRCASE",
+                    "Qwen выбрала поиск руды с безопасным лестничным спуском.");
+            case "SMART_RESOURCE_SEARCH" -> new GameDecision("MINE", "BEST", "SMART_RESOURCE_SEARCH",
+                    "Qwen выбрала сравнение видимых ресурсов по полезности.");
+            case "SAFE_EXPLORE" -> new GameDecision("EXPLORE", "NONE", "SAFE_EXPLORE",
+                    "Qwen выбрала безопасную разведку по A* маршруту.");
+            case "HUNT_AND_COOK" -> new GameDecision("HUNT", "FOOD", "HUNT_AND_COOK",
+                    "Qwen выбрала поиск еды.");
+            case "HOUSE_BUILD" -> new GameDecision("IDLE", "NONE", "HOUSE_BUILD",
+                    "Qwen выбрала строительство готового проекта поселения.");
+            default -> null;
+        };
+    }
 
-        java.util.regex.Matcher resourceMatcher = java.util.regex.Pattern.compile(
-                "(?i)\\bRESOURCE\\s*(?:=|:)\\s*(WOOD|STONE|COAL|IRON|FOOD|NONE)\\b")
-                .matcher(output);
-        String resource = resourceMatcher.find()
-                ? resourceMatcher.group(1).toUpperCase(Locale.ROOT) : "NONE";
-
-        java.util.regex.Matcher reasonMatcher = java.util.regex.Pattern.compile(
-                "(?is)\\bREASON\\s*(?:=|:)\\s*(.*)$").matcher(output);
-        String reason = reasonMatcher.find() ? safe(reasonMatcher.group(1), 180) : "";
-        return new GameDecision(goal, resource, reason);
+    static boolean strategicComboParserSelfTest() {
+        GameDecision explore = parseDecision("PLAN=SAFE_EXPLORE");
+        GameDecision tree = parseDecision("PLAN=TREE_HARVEST");
+        GameDecision ore = parseDecision("PLAN=ORE_STAIRCASE");
+        GameDecision stone = parseDecision("PLAN=STONE_TUNNEL");
+        GameDecision smart = parseDecision("PLAN=SMART_RESOURCE_SEARCH");
+        GameDecision hunt = parseDecision("PLAN=HUNT_AND_COOK");
+        GameDecision house = parseDecision("PLAN=HOUSE_BUILD");
+        GameDecision invalidIdle = parseDecision("PLAN=IDLE");
+        GameDecision invalidRest = parseDecision("PLAN=NIGHT_REST");
+        GameDecision invalid = parseDecision("GOAL=IDLE RESOURCE=STONE COMBO=SAFE_EXPLORE");
+        return explore != null && "EXPLORE".equals(explore.goal())
+                && "SAFE_EXPLORE".equals(explore.combo())
+                && tree != null && "WOOD".equals(tree.resource())
+                && "TREE_HARVEST".equals(tree.combo())
+                && ore != null && "BEST".equals(ore.resource())
+                && "ORE_STAIRCASE".equals(ore.combo())
+                && stone != null && "STONE_TUNNEL".equals(stone.combo())
+                && smart != null && "SMART_RESOURCE_SEARCH".equals(smart.combo())
+                && hunt != null && "HUNT".equals(hunt.goal())
+                && house != null && "IDLE".equals(house.goal())
+                && "HOUSE_BUILD".equals(house.combo())
+                && invalidIdle == null && invalidRest == null
+                && invalid == null;
     }
 
     private static String cleanAnswer(String value) {

@@ -68,6 +68,8 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
     private boolean explorationSmokeTestStarted;
     private BukkitTask routeSegmentSmokeTestTask;
     private boolean routeSegmentSmokeTestStarted;
+    private BukkitTask gapJumpSmokeTestTask;
+    private boolean gapJumpSmokeTestStarted;
     private BukkitTask decorationSmokeTestTask;
     private boolean decorationSmokeTestStarted;
     private BukkitTask brainTask;
@@ -171,6 +173,24 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
             throw new IllegalStateException("Igrok practical-order parser self-test failed");
         }
         getLogger().info("[IgrokAI] PRACTICAL_ORDER_SELF_TEST_OK");
+        if (!AgentBrain.resourceTargetRankingSelfTest()) {
+            throw new IllegalStateException("Igrok resource target ranking self-test failed");
+        }
+        getLogger().info("[IgrokAI] RESOURCE_TARGET_RANKING_SELF_TEST_OK");
+        if (!AgentBrain.prospectingStaircaseSelfTest()) {
+            throw new IllegalStateException("Igrok ore staircase self-test failed");
+        }
+        getLogger().info("[IgrokAI] PROSPECTING_STAIRCASE_SELF_TEST_OK");
+        if (!HouseBuilder.homeSiteSelectionSelfTest()
+                || !HouseBuilder.shelterBlueprintSelfTest()) {
+            throw new IllegalStateException("Igrok home site/shelter design self-test failed");
+        }
+        getLogger().info("[IgrokAI] HOME_SITE_SELECTION_SELF_TEST_OK");
+        getLogger().info("[IgrokAI] SHELTER_BLUEPRINT_SELF_TEST_OK");
+        if (!AlgorithmOrchestrator.selfTest()) {
+            throw new IllegalStateException("Igrok algorithm orchestrator self-test failed");
+        }
+        getLogger().info("[IgrokAI] ALGORITHM_ORCHESTRATOR_SELF_TEST_OK");
         localMind = new LocalMinecraftMind(this);
         localMind.start();
         brain.loadState(stateData);
@@ -187,6 +207,10 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
             throw new IllegalStateException("Igrok route/risk A* policy self-test failed");
         }
         getLogger().info("[IgrokAI] ROUTE_RISK_ASTAR_SELF_TEST_OK");
+        if (!AgentNavigator.singleGapJumpSelfTest()) {
+            throw new IllegalStateException("Igrok single-gap jump planning self-test failed");
+        }
+        getLogger().info("[IgrokAI] SINGLE_GAP_JUMP_SELF_TEST_OK");
         if (!AgentNavigator.segmentedRouteSelfTest()) {
             throw new IllegalStateException("Igrok segmented route planner self-test failed");
         }
@@ -226,6 +250,7 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         if (miningSmokeTestTask != null) miningSmokeTestTask.cancel();
         if (explorationSmokeTestTask != null) explorationSmokeTestTask.cancel();
         if (routeSegmentSmokeTestTask != null) routeSegmentSmokeTestTask.cancel();
+        if (gapJumpSmokeTestTask != null) gapJumpSmokeTestTask.cancel();
         if (decorationSmokeTestTask != null) decorationSmokeTestTask.cancel();
         if (chunkAreaManager != null) chunkAreaManager.stop();
         if (skinFallbackTask != null) skinFallbackTask.cancel();
@@ -766,13 +791,117 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
                         + String.format(java.util.Locale.ROOT, "%.2f", Math.sqrt(travelled))
                         + " remaining=" + String.format(java.util.Locale.ROOT, "%.2f", Math.sqrt(remaining))
                         + " legs=" + completedLegs + " navigation=" + navigation);
-                startDecorationSmokeTestIfRequested(current);
+                startGapJumpSmokeTestIfRequested(current);
                 return;
             }
             if (waitedTicks[0] >= 1600) {
                 routeSegmentSmokeTestTask.cancel();
                 routeSegmentSmokeTestTask = null;
                 getLogger().severe("[IgrokAI] SEGMENTED_ROUTE_SMOKE_TEST_FAILED: did not reach target. travelled="
+                        + String.format(java.util.Locale.ROOT, "%.2f", Math.sqrt(travelled))
+                        + " remaining=" + String.format(java.util.Locale.ROOT, "%.2f", Math.sqrt(remaining))
+                        + " state=" + brain.state() + " navigation=" + brain.navigationStatus());
+                brain.finishSegmentedRouteSmokeTest();
+            }
+        }, 10L, 10L);
+    }
+
+    /**
+     * CI-only real movement test: a narrow lane with one unsupported cell has
+     * no walk-around path. Igrok must plan a jump and land beyond the gap.
+     */
+    private void startGapJumpSmokeTestIfRequested(Player bot) {
+        if (!Boolean.getBoolean("igrok.test.gap-jump") || gapJumpSmokeTestStarted
+                || bot == null || !bot.isOnline() || bot.isDead() || brain == null) return;
+        gapJumpSmokeTestStarted = true;
+        World world = bot.getWorld();
+        Location anchor = bot.getLocation().clone();
+        int startX = anchor.getBlockX() - 10;
+        int laneZ = anchor.getBlockZ() + 5;
+        int floorY = anchor.getBlockY() - 1;
+        int minX = startX - 1;
+        int maxX = startX + 19;
+        int minZ = laneZ - 2;
+        int maxZ = laneZ + 2;
+
+        for (int x = minX; x <= maxX; x++) {
+            for (int z = minZ; z <= maxZ; z++) {
+                if (!world.isChunkLoaded(x >> 4, z >> 4)
+                        || !world.getWorldBorder().isInside(new Location(world, x + 0.5, floorY, z + 0.5))) {
+                    getLogger().severe("[IgrokAI] GAP_JUMP_SMOKE_TEST_FAILED: lane is not already loaded.");
+                    return;
+                }
+            }
+        }
+        if (floorY <= world.getMinHeight() || floorY + 4 >= world.getMaxHeight()) {
+            getLogger().severe("[IgrokAI] GAP_JUMP_SMOKE_TEST_FAILED: invalid test height.");
+            return;
+        }
+
+        // Remove all nearby support so the NPC cannot walk around the obstacle.
+        for (int x = minX; x <= maxX; x++) {
+            for (int z = minZ; z <= maxZ; z++) {
+                for (int y = floorY; y <= floorY + 3; y++) {
+                    world.getBlockAt(x, y, z).setType(Material.AIR, false);
+                }
+            }
+        }
+        for (int x = startX; x <= startX + 18; x++) {
+            if (x != startX + 8) world.getBlockAt(x, floorY, laneZ).setType(Material.STONE, false);
+            else world.getBlockAt(x, floorY - 1, laneZ).setType(Material.STONE, false);
+            // The test gap is one block deep with a solid bottom: a failed
+            // jump is recoverable, unlike a route that sends Igrok over a ravine.
+            // Two-block-high side rails make the one-block-wide test lane
+            // physically bounded without placing any block in the jump arc.
+            for (int side : new int[]{-1, 1}) {
+                world.getBlockAt(x, floorY + 1, laneZ + side).setType(Material.COBBLESTONE, false);
+                world.getBlockAt(x, floorY + 2, laneZ + side).setType(Material.COBBLESTONE, false);
+            }
+        }
+
+        Location start = new Location(world, startX + 0.5, floorY + 1.0, laneZ + 0.5);
+        Location target = new Location(world, startX + 17.5, floorY + 1.0, laneZ + 0.5);
+        if (!bot.teleport(start) || !brain.beginSegmentedRouteSmokeTest(bot, target)) {
+            getLogger().severe("[IgrokAI] GAP_JUMP_SMOKE_TEST_FAILED: could not position or start NPC.");
+            return;
+        }
+        getLogger().info("[IgrokAI] GAP_JUMP_SMOKE_TEST_ARMED start="
+                + start.getBlockX() + "," + start.getBlockY() + "," + start.getBlockZ()
+                + " gapX=" + (startX + 8) + " target=" + target.getBlockX());
+        final int[] waitedTicks = {0};
+        gapJumpSmokeTestTask = Bukkit.getScheduler().runTaskTimer(this, () -> {
+            waitedTicks[0] += 10;
+            Player current = controller == null ? null : controller.bukkitPlayer();
+            if (current == null || !current.isOnline() || current.isDead()) return;
+            double remaining = current.getLocation().distanceSquared(target);
+            double travelled = current.getLocation().distanceSquared(start);
+            if (remaining <= 2.0 && travelled >= 196.0) {
+                String navigation = brain.navigationStatus();
+                int jumps = 0;
+                for (String part : navigation.split(",")) {
+                    if (!part.startsWith("gapJumps=")) continue;
+                    try { jumps = Integer.parseInt(part.substring("gapJumps=".length())); }
+                    catch (NumberFormatException ignored) { jumps = 0; }
+                }
+                gapJumpSmokeTestTask.cancel();
+                gapJumpSmokeTestTask = null;
+                brain.finishSegmentedRouteSmokeTest();
+                if (jumps < 1) {
+                    getLogger().severe("[IgrokAI] GAP_JUMP_SMOKE_TEST_FAILED: reached lane end without a recorded gap jump. "
+                            + "travelled=" + String.format(java.util.Locale.ROOT, "%.2f", Math.sqrt(travelled))
+                            + " navigation=" + navigation);
+                    return;
+                }
+                getLogger().info("[IgrokAI] GAP_JUMP_SMOKE_TEST_OK travelled="
+                        + String.format(java.util.Locale.ROOT, "%.2f", Math.sqrt(travelled))
+                        + " gapJumps=" + jumps + " navigation=" + navigation);
+                startDecorationSmokeTestIfRequested(current);
+                return;
+            }
+            if (waitedTicks[0] >= 800) {
+                gapJumpSmokeTestTask.cancel();
+                gapJumpSmokeTestTask = null;
+                getLogger().severe("[IgrokAI] GAP_JUMP_SMOKE_TEST_FAILED: did not reach lane end. travelled="
                         + String.format(java.util.Locale.ROOT, "%.2f", Math.sqrt(travelled))
                         + " remaining=" + String.format(java.util.Locale.ROOT, "%.2f", Math.sqrt(remaining))
                         + " state=" + brain.state() + " navigation=" + brain.navigationStatus());

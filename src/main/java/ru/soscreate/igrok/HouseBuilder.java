@@ -1248,16 +1248,160 @@ final class HouseBuilder {
             }
         }
         offsets.sort(Comparator.comparingInt(offset -> offset[2]));
+
+        Location best = null;
+        double bestScore = Double.POSITIVE_INFINITY;
+        int suitableCandidates = 0;
+        // Examine a small, distance-ordered shortlist. The first open patch is
+        // not automatically the best place for a long-term home.
         for (int[] offset : offsets) {
             int centerX = originX + offset[0];
             int centerZ = originZ + offset[1];
             if (!isAreaLoaded(world, centerX, centerZ)) continue;
             int groundY = world.getHighestBlockYAt(centerX, centerZ);
-            if (isSuitableSite(world, centerX, centerZ, groundY)) {
-                return new Location(world, centerX, groundY + 1, centerZ);
+            if (!isSuitableSite(world, centerX, centerZ, groundY)) continue;
+
+            double distance = Math.sqrt(offset[2]);
+            double roughness = nearbyTerrainRoughness(world, centerX, centerZ, groundY);
+            int nearbyTrees = nearbyTreeColumns(world, centerX, centerZ);
+            double waterDistance = nearestWaterDistance(world, centerX, centerZ);
+            double score = homeSiteScore(distance, Math.abs(groundY - anchor.getBlockY()),
+                    roughness, nearbyTrees, waterDistance);
+            if (score < bestScore) {
+                bestScore = score;
+                best = new Location(world, centerX, groundY + 1, centerZ);
+            }
+            suitableCandidates++;
+            if (suitableCandidates >= 8) break;
+        }
+        if (best != null) {
+            plugin.getLogger().fine("[IgrokAI] HOME_SITE_SELECTED at="
+                    + best.getBlockX() + "," + best.getBlockY() + "," + best.getBlockZ()
+                    + " score=" + String.format(java.util.Locale.ROOT, "%.2f", bestScore));
+        }
+        return best;
+    }
+
+    /** Lower score prefers accessible, level sites with useful surroundings. */
+    static double homeSiteScore(double distance, double heightDelta, double roughness,
+                                int nearbyTrees, double waterDistance) {
+        double waterPenalty;
+        if (!Double.isFinite(waterDistance)) {
+            waterPenalty = 2.0;
+        } else {
+            waterPenalty = Math.abs(waterDistance - 7.0) * 0.22;
+            if (waterDistance < 4.0) waterPenalty += 2.5;
+        }
+        return Math.max(0.0, distance) * 0.22
+                + Math.max(0.0, heightDelta) * 0.65
+                + Math.max(0.0, roughness) * 0.55
+                - Math.min(8, Math.max(0, nearbyTrees)) * 0.45
+                + waterPenalty;
+    }
+
+    static boolean homeSiteSelectionSelfTest() {
+        double nearBare = homeSiteScore(6.0, 0.0, 0.0, 0, Double.POSITIVE_INFINITY);
+        double resourceReady = homeSiteScore(10.0, 0.0, 0.5, 6, 8.0);
+        double steep = homeSiteScore(8.0, 5.0, 6.0, 6, 8.0);
+        double flooded = homeSiteScore(8.0, 0.0, 0.0, 4, 1.0);
+        return resourceReady < nearBare && resourceReady < steep && resourceReady < flooded;
+    }
+
+    static boolean shelterBlueprintSelfTest() {
+        HouseBuilder test = new HouseBuilder(null);
+        test.wallMaterial = Material.OAK_PLANKS;
+        test.glassMaterial = Material.GLASS_PANE;
+        test.doorMaterial = Material.OAK_DOOR;
+        test.plan.clear();
+        test.createProjectPlan("shelter");
+        if (test.plan.size() < 60 || test.plan.size() > 100) return false;
+
+        boolean floor = false;
+        boolean roofLower = false;
+        boolean roofUpper = false;
+        boolean window = false;
+        boolean porch = false;
+        boolean lowerDoor = false;
+        boolean upperDoor = false;
+        Set<String> occupied = new HashSet<>();
+        for (BlockStep step : test.plan) {
+            String key = step.x() + ":" + step.y() + ":" + step.z();
+            if (!occupied.add(key) || test.isForbiddenMaterial(step.material())) return false;
+            if (step.y() == 0 && step.x() == -2 && step.z() == -2
+                    && step.material() == Material.COBBLESTONE) floor = true;
+            if (step.y() == 3 && step.x() == 0 && step.z() == 0) roofLower = true;
+            if (step.y() == 4 && step.x() == 0 && step.z() == 0) roofUpper = true;
+            if (step.material() == Material.GLASS_PANE) window = true;
+            if (step.z() == 4 && step.y() == 1 && Math.abs(step.x()) == 1) porch = true;
+            if (step.x() == 0 && step.z() == 2 && step.material() == Material.OAK_DOOR
+                    && step.data() instanceof Door door && door.getHalf() == Bisected.Half.BOTTOM) lowerDoor = true;
+            if (step.x() == 0 && step.z() == 2 && step.material() == Material.OAK_DOOR
+                    && step.data() instanceof Door door && door.getHalf() == Bisected.Half.TOP) upperDoor = true;
+        }
+        return floor && roofLower && roofUpper && window && porch && lowerDoor && upperDoor;
+    }
+
+    private double nearbyTerrainRoughness(World world, int centerX, int centerZ, int groundY) {
+        int[][] samples = {{-6, 0}, {6, 0}, {0, -6}, {0, 6},
+                {-5, -5}, {-5, 5}, {5, -5}, {5, 5}};
+        double total = 0.0;
+        int measured = 0;
+        for (int[] sample : samples) {
+            int x = centerX + sample[0];
+            int z = centerZ + sample[1];
+            if (!world.isChunkLoaded(x >> 4, z >> 4)) {
+                total += 4.0;
+                measured++;
+                continue;
+            }
+            int y = world.getHighestBlockYAt(x, z);
+            total += Math.min(8, Math.abs(y - groundY));
+            measured++;
+        }
+        return measured == 0 ? 8.0 : total / measured;
+    }
+
+    private int nearbyTreeColumns(World world, int centerX, int centerZ) {
+        int trees = 0;
+        for (int dx = -9; dx <= 9; dx += 2) {
+            for (int dz = -9; dz <= 9; dz += 2) {
+                if (Math.max(Math.abs(dx), Math.abs(dz)) < 5) continue;
+                int x = centerX + dx;
+                int z = centerZ + dz;
+                if (!world.isChunkLoaded(x >> 4, z >> 4)) continue;
+                int y = world.getHighestBlockYAt(x, z);
+                for (int offset = 0; offset <= 4; offset++) {
+                    if (y - offset <= world.getMinHeight()) break;
+                    String name = world.getBlockAt(x, y - offset, z).getType().name();
+                    if (name.endsWith("_LOG") || name.endsWith("_WOOD")
+                            || name.endsWith("_STEM") || name.endsWith("_HYPHAE")) {
+                        trees++;
+                        break;
+                    }
+                }
+                if (trees >= 12) return trees;
             }
         }
-        return null;
+        return trees;
+    }
+
+    private double nearestWaterDistance(World world, int centerX, int centerZ) {
+        double best = Double.POSITIVE_INFINITY;
+        for (int dx = -12; dx <= 12; dx += 2) {
+            for (int dz = -12; dz <= 12; dz += 2) {
+                int distanceSquared = dx * dx + dz * dz;
+                if (distanceSquared < 16 || distanceSquared > 144) continue;
+                int x = centerX + dx;
+                int z = centerZ + dz;
+                if (!world.isChunkLoaded(x >> 4, z >> 4)) continue;
+                int y = world.getHighestBlockYAt(x, z);
+                boolean water = world.getBlockAt(x, y, z).getType() == Material.WATER
+                        || world.getBlockAt(x, y - 1, z).getType() == Material.WATER
+                        || world.getBlockAt(x, y + 1, z).getType() == Material.WATER;
+                if (water) best = Math.min(best, Math.sqrt(distanceSquared));
+            }
+        }
+        return best;
     }
 
     private boolean isAreaLoaded(World world, int centerX, int centerZ) {
