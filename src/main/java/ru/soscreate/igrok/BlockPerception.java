@@ -5,6 +5,7 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
 import org.bukkit.entity.Player;
 import org.bukkit.util.RayTraceResult;
 import org.bukkit.util.Vector;
@@ -86,6 +87,34 @@ final class BlockPerception {
             rayStart = eye.clone().add(direction.clone().multiply(travelled));
         }
         return travelled >= distance - 0.05;
+    }
+
+    /**
+     * Checks whether a player can place a block at an empty target by looking at
+     * the target itself or at a real solid support face (below or beside it).
+     * This mirrors normal Minecraft placement: players aim at the support block,
+     * not at the air cell that will receive the new block.
+     */
+    static boolean canPlaceAt(Location eye, Block target, double maxDistance) {
+        if (eye == null || eye.getWorld() == null || target == null
+                || target.getWorld() != eye.getWorld()) return false;
+        if (canSee(eye, target, maxDistance)) return true;
+
+        BlockFace[] supportFaces = {
+                BlockFace.DOWN, BlockFace.NORTH, BlockFace.SOUTH,
+                BlockFace.EAST, BlockFace.WEST, BlockFace.UP
+        };
+        World world = target.getWorld();
+        for (BlockFace face : supportFaces) {
+            int x = target.getX() + face.getModX();
+            int y = target.getY() + face.getModY();
+            int z = target.getZ() + face.getModZ();
+            if (!world.isChunkLoaded(x >> 4, z >> 4)) continue;
+            Block support = world.getBlockAt(x, y, z);
+            if (!support.getType().isSolid() || support.isLiquid()) continue;
+            if (canSee(eye, support, maxDistance)) return true;
+        }
+        return false;
     }
 
     /**
