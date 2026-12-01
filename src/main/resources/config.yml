@@ -110,7 +110,7 @@ ai:
   cpu-threads: 1
   # 2048-token context gives the 1.5B Q3 model a modest, predictable memory budget.
   context-size: 2048
-  # First strategic prompt is delayed for one minute; later prompts run at most every ten minutes.
-  # Each strategic request is compact and capped at 48 output tokens. Chat keeps its own context budget.
-  strategic-planning-interval-ticks: 12000
+  # First strategic prompt is delayed for two minutes; later prompts run at most every fifteen minutes.
+  # Each strategic request is capped at 256 input and 24 output tokens. Chat keeps its own context budget.
+  strategic-planning-interval-ticks: 18000
   # Answers use the remaining model context, not an arbitrary fixed reply-token count.
