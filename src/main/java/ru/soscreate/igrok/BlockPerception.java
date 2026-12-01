@@ -123,7 +123,7 @@ final class BlockPerception {
                 int y = eyeY + offset;
                 if (y < world.getMinHeight() || y >= world.getMaxHeight()) continue;
                 Material type = world.getBlockAt(x, y, z).getType();
-                if (type.isAir() || (!type.isSolid() && !type.isLiquid())) continue;
+                if (type.isAir() || (!type.isSolid() && type != Material.WATER && type != Material.LAVA)) continue;
                 inspected++;
                 Block block = world.getBlockAt(x, y, z);
                 double distance = Math.sqrt(eye.distanceSquared(
