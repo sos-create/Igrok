@@ -187,6 +187,10 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         }
         getLogger().info("[IgrokAI] HOME_SITE_SELECTION_SELF_TEST_OK");
         getLogger().info("[IgrokAI] SHELTER_BLUEPRINT_SELF_TEST_OK");
+        if (!AlgorithmOrchestrator.selfTest()) {
+            throw new IllegalStateException("Igrok algorithm orchestrator self-test failed");
+        }
+        getLogger().info("[IgrokAI] ALGORITHM_ORCHESTRATOR_SELF_TEST_OK");
         localMind = new LocalMinecraftMind(this);
         localMind.start();
         brain.loadState(stateData);
