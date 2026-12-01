@@ -153,6 +153,7 @@ final class AlgorithmOrchestrator {
                     steps.add(Algorithm.EQUIP_MATCHING_TOOL);
                     steps.add(Algorithm.PLAN_ASTAR_ROUTE);
                     steps.add(Algorithm.WALK_WITH_COLLISION_CHECKS);
+                    addObstacleRecovery(steps);
                     steps.add(Algorithm.BREAK_VISIBLE_BLOCK);
                 } else if ("BEST".equals(mode)) {
                     steps.add(Algorithm.SCORE_RESOURCE_VALUE);
@@ -172,6 +173,7 @@ final class AlgorithmOrchestrator {
                     steps.add(Algorithm.EQUIP_MATCHING_TOOL);
                     steps.add(Algorithm.PLAN_ASTAR_ROUTE);
                     steps.add(Algorithm.WALK_WITH_COLLISION_CHECKS);
+                    addObstacleRecovery(steps);
                     steps.add(Algorithm.JUMP_SINGLE_SAFE_GAP);
                     steps.add(Algorithm.BREAK_VISIBLE_BLOCK);
                 }
@@ -182,6 +184,7 @@ final class AlgorithmOrchestrator {
                 steps.add(Algorithm.SELECT_SAFE_FRONTIER);
                 steps.add(Algorithm.PLAN_ASTAR_ROUTE);
                 steps.add(Algorithm.WALK_WITH_COLLISION_CHECKS);
+                addObstacleRecovery(steps);
                 steps.add(Algorithm.JUMP_SINGLE_SAFE_GAP);
                 steps.add(Algorithm.REPLAN_AFTER_OBSTACLE);
                 if (shelterOrder) {
