@@ -103,11 +103,11 @@ final class LocalMinecraftMind implements AutoCloseable {
                     if (runtimeProbe == null || !runtimeProbe.toUpperCase(Locale.ROOT).contains("AI_RUNTIME_OK")) {
                         throw new IllegalStateException("llama.cpp returned an empty runtime self-test");
                     }
-                    GameDecision parserProbe = parseDecision(
-                            "GOAL=MINE RESOURCE=BEST COMBO=SMART_RESOURCE_SEARCH REASON=Сравнить видимые ресурсы.");
+                    GameDecision parserProbe = parseDecision("PLAN=SMART_RESOURCE_SEARCH");
                     if (parserProbe == null || !"MINE".equals(parserProbe.goal())
                             || !"BEST".equals(parserProbe.resource())
-                            || !"SMART_RESOURCE_SEARCH".equals(parserProbe.combo())) {
+                            || !"SMART_RESOURCE_SEARCH".equals(parserProbe.combo())
+                            || !strategicComboParserSelfTest()) {
                         throw new IllegalStateException("Strategic response parser self-test failed");
                     }
                     plugin.getLogger().info("[IgrokAI] STRATEGIC_PARSER_SELF_TEST_OK");
