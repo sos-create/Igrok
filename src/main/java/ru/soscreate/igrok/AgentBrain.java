@@ -13,12 +13,15 @@ import org.bukkit.util.Vector;
 import org.bukkit.configuration.file.YamlConfiguration;
 
 import java.io.File;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -27,6 +30,8 @@ import java.util.concurrent.ThreadLocalRandom;
  * movement and ongoing mining are updated every tick.
  */
 final class AgentBrain {
+    private record TreeCluster(int connectedLogs, int lowestY) { }
+
     private final IgrokPlugin plugin;
     private final AgentPersonality personality;
     private final AgentMemory memory;
@@ -2627,10 +2632,11 @@ final class AgentBrain {
         int configuredRadius = Math.max(6, Math.min(12,
                 plugin.getConfig().getInt("brain.mining.search-radius", 10)
                         + Math.min(2, miningSkill / 4)));
-        int radius = (miningMode.equals("coal") || miningMode.equals("iron")
-                || miningMode.equals("redstone"))
-                ? Math.min(14, configuredRadius + 2 + awarenessSkill / 6)
-                : configuredRadius;
+        int radius = switch (miningMode) {
+            case "coal", "iron", "redstone" -> Math.min(14, configuredRadius + 2 + awarenessSkill / 6);
+            case "best" -> Math.min(16, configuredRadius + 4 + awarenessSkill / 5);
+            default -> configuredRadius;
+        };
         if (activeBehaviorVariant != null) {
             radius += switch (activeBehaviorVariant.routeStyle()) {
                 case WIDE_SCOUT, UNSEEN_TERRITORY -> 3;
@@ -2638,7 +2644,7 @@ final class AgentBrain {
                 case FASTEST_PATH, SAFE_GROUND -> -1;
                 case HIGH_GROUND, KNOWN_CORRIDOR -> 0;
             };
-            radius = Math.max(6, Math.min(miningMode.equals("wood") ? 18 : 16, radius));
+            radius = Math.max(6, Math.min(miningMode.equals("wood") ? 18 : 18, radius));
         }
 
         if (miningMode.equals("wood") && manualOrderActive) {
@@ -2651,17 +2657,27 @@ final class AgentBrain {
             manualWoodLastSearchWasWide = false;
         }
 
-        int minimumToolTier = miningMode.equals("redstone") ? 4 : miningMode.equals("iron") ? 3 : 1;
-        if (!miningMode.equals("wood") && survivalToolTier(bot, "PICKAXE") < minimumToolTier) {
-            return null;
+        if (!miningMode.equals("wood") && !miningMode.equals("best")) {
+            int minimumToolTier = miningMode.equals("redstone") ? 4 : miningMode.equals("iron") ? 3 : 1;
+            if (survivalToolTier(bot, "PICKAXE") < minimumToolTier) return null;
         }
 
-        // nearbyVisible checks a short local volume, then ray-traces each useful
-        // candidate. No x-ray scan, chunk loads, or long stationary scan is used.
+        // All candidates are genuinely visible; best-mode ranks several types
+        // by current survival/crafting value rather than the first block in scan order.
         List<BlockPerception.Observation> visible =
-                BlockPerception.nearbyVisible(bot, radius, 64, miningMode.equals("wood"));
+                BlockPerception.nearbyVisible(bot, radius, 64, miningMode.equals("wood") || miningMode.equals("best"));
+        Block best = null;
+        double bestScore = Double.POSITIVE_INFINITY;
         for (BlockPerception.Observation observation : visible) {
-            if (!isWantedResource(observation.material())) continue;
+            Material material = observation.material();
+            boolean wood = isWoodResource(material);
+            if (miningMode.equals("best")) {
+                if (!isBestMiningMaterial(material)
+                        || (!wood && survivalToolTier(bot, "PICKAXE") < requiredPickaxeTier(material))) continue;
+            } else if (!isWantedResource(material)) {
+                continue;
+            }
+
             Location location = observation.location();
             if (location == null || location.getWorld() != bot.getWorld()) continue;
             if (tickCounter < failedMiningTargetUntilTick && failedMiningTarget != null
@@ -2669,10 +2685,141 @@ final class AgentBrain {
                     && failedMiningTarget.getBlockX() == location.getBlockX()
                     && failedMiningTarget.getBlockY() == location.getBlockY()
                     && failedMiningTarget.getBlockZ() == location.getBlockZ()) continue;
-            if (miningMode.equals("wood") && !hasNearbyLeaves(bot.getWorld().getBlockAt(location))) continue;
-            return bot.getWorld().getBlockAt(location);
+
+            Block candidate = bot.getWorld().getBlockAt(location);
+            TreeCluster tree = new TreeCluster(0, candidate.getY());
+            if (wood) {
+                if (!hasNearbyLeaves(candidate)) continue;
+                tree = connectedTreeCluster(candidate);
+            }
+            double utility = miningMode.equals("best")
+                    ? bestResourceValue(material, bot) : (wood ? 4.0 : 2.0);
+            if (utility <= 0.0) continue;
+            double aboveTreeBase = wood ? Math.max(0, candidate.getY() - tree.lowestY()) : 0.0;
+            double verticalOffset = Math.abs(candidate.getY() - bot.getLocation().getBlockY());
+            double score = resourceCandidateScore(observation.distance(), utility,
+                    tree.connectedLogs(), aboveTreeBase, verticalOffset);
+            if (score < bestScore) {
+                bestScore = score;
+                best = candidate;
+            }
+        }
+        if (best != null) {
+            plugin.getLogger().fine("[IgrokAI] RESOURCE_TARGET_SELECTED mode=" + miningMode
+                    + " block=" + best.getType().name() + " at="
+                    + best.getX() + "," + best.getY() + "," + best.getZ()
+                    + " score=" + String.format(Locale.ROOT, "%.2f", bestScore));
+        }
+        return best;
+    }
+
+    /** Lower is better: utility and a productive tree cluster offset a longer walk. */
+    static double resourceCandidateScore(double distance, double utility, int clusterSize,
+                                         double heightAboveTreeBase, double verticalOffset) {
+        return Math.max(0.0, distance) * 1.15
+                - Math.max(0.0, utility) * 1.7
+                - Math.min(20, Math.max(0, clusterSize)) * 0.48
+                + Math.max(0.0, heightAboveTreeBase) * 1.35
+                + Math.max(0.0, verticalOffset) * 0.12;
+    }
+
+    static boolean resourceTargetRankingSelfTest() {
+        double nearbySmallTree = resourceCandidateScore(3.0, 4.0, 2, 0.0, 0.0);
+        double distantLargeTreeBase = resourceCandidateScore(7.0, 4.0, 9, 0.0, 0.0);
+        double distantTreeTop = resourceCandidateScore(7.0, 4.0, 9, 5.0, 0.0);
+        double usefulIron = resourceCandidateScore(7.0, 14.0, 0, 0.0, 0.0);
+        double lowValueStone = resourceCandidateScore(3.0, 1.0, 0, 0.0, 0.0);
+        return distantLargeTreeBase < nearbySmallTree
+                && distantTreeTop > distantLargeTreeBase
+                && usefulIron < lowValueStone;
+    }
+
+    private TreeCluster connectedTreeCluster(Block start) {
+        String family = woodFamilyId(start.getType());
+        if (family == null) return new TreeCluster(1, start.getY());
+        ArrayDeque<Block> queue = new ArrayDeque<>();
+        Set<String> visited = new HashSet<>();
+        queue.add(start);
+        int count = 0;
+        int lowestY = start.getY();
+        int[][] offsets = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+        while (!queue.isEmpty() && count < 24) {
+            Block current = queue.removeFirst();
+            String key = current.getX() + ":" + current.getY() + ":" + current.getZ();
+            if (!visited.add(key) || !current.getWorld().isChunkLoaded(
+                    current.getX() >> 4, current.getZ() >> 4)) continue;
+            if (!family.equals(woodFamilyId(current.getType()))) continue;
+            count++;
+            lowestY = Math.min(lowestY, current.getY());
+            for (int[] offset : offsets) {
+                int x = current.getX() + offset[0];
+                int y = current.getY() + offset[1];
+                int z = current.getZ() + offset[2];
+                if (y < current.getWorld().getMinHeight() || y >= current.getWorld().getMaxHeight()
+                        || !current.getWorld().isChunkLoaded(x >> 4, z >> 4)) continue;
+                Block neighbor = current.getWorld().getBlockAt(x, y, z);
+                if (family.equals(woodFamilyId(neighbor.getType()))) queue.addLast(neighbor);
+            }
+        }
+        return new TreeCluster(Math.max(1, count), lowestY);
+    }
+
+    private static String woodFamilyId(Material material) {
+        String name = material.name();
+        if (name.startsWith("STRIPPED_")) return null;
+        if (name.equals("BAMBOO_BLOCK")) return "BAMBOO";
+        for (String suffix : new String[]{"_LOG", "_WOOD", "_STEM", "_HYPHAE"}) {
+            if (name.endsWith(suffix)) return name.substring(0, name.length() - suffix.length());
         }
         return null;
+    }
+
+    private boolean isWoodResource(Material material) {
+        String name = material.name();
+        return (name.endsWith("_LOG") || name.endsWith("_WOOD")
+                || name.endsWith("_STEM") || name.endsWith("_HYPHAE")
+                || name.equals("BAMBOO_BLOCK")) && !name.startsWith("STRIPPED_");
+    }
+
+    private boolean isBestMiningMaterial(Material material) {
+        return isWoodResource(material) || material.name().endsWith("_ORE")
+                || material == Material.ANCIENT_DEBRIS;
+    }
+
+    private int requiredPickaxeTier(Material material) {
+        String name = material.name();
+        if (name.endsWith("_COAL_ORE")) return 1;
+        if (name.endsWith("_IRON_ORE") || name.endsWith("_COPPER_ORE")
+                || name.endsWith("_LAPIS_ORE")) return 3;
+        if (name.endsWith("_REDSTONE_ORE") || name.endsWith("_GOLD_ORE")
+                || name.endsWith("_DIAMOND_ORE") || name.endsWith("_EMERALD_ORE")) return 4;
+        if (name.equals("ANCIENT_DEBRIS")) return 5;
+        return 99;
+    }
+
+    private double bestResourceValue(Material material, Player bot) {
+        String name = material.name();
+        if (isWoodResource(material)) {
+            int logs = countAnyWoodInputs(bot);
+            return logs < 8 ? 12.0 : logs < 20 ? 8.0 : logs < 40 ? 4.0 : 1.0;
+        }
+        if (name.endsWith("_COAL_ORE")) {
+            int fuel = countStack(bot, Material.COAL) + countStack(bot, Material.CHARCOAL);
+            int torches = countStack(bot, Material.TORCH);
+            return torches < 8 || fuel < 8 ? 11.0 : fuel < 24 ? 7.0 : 2.0;
+        }
+        if (name.endsWith("_IRON_ORE")) {
+            int iron = countStack(bot, Material.IRON_INGOT) + countStack(bot, Material.RAW_IRON);
+            return survivalToolTier(bot, "PICKAXE") < 4 || iron < 12 ? 15.0 : iron < 32 ? 10.0 : 3.0;
+        }
+        if (name.endsWith("_DIAMOND_ORE")) return countStack(bot, Material.DIAMOND) < 8 ? 18.0 : 6.0;
+        if (name.endsWith("_EMERALD_ORE")) return 7.0;
+        if (name.endsWith("_GOLD_ORE")) return countStack(bot, Material.GOLD_INGOT) < 8 ? 7.0 : 3.0;
+        if (name.endsWith("_LAPIS_ORE")) return countStack(bot, Material.LAPIS_LAZULI) < 32 ? 6.0 : 2.5;
+        if (name.endsWith("_REDSTONE_ORE")) return countStack(bot, Material.REDSTONE) < 32 ? 6.0 : 2.5;
+        if (name.endsWith("_COPPER_ORE")) return countStack(bot, Material.COPPER_INGOT) < 32 ? 5.0 : 2.0;
+        if (material == Material.ANCIENT_DEBRIS) return 9.0;
+        return 0.0;
     }
 
     /**
