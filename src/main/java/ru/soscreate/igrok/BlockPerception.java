@@ -37,13 +37,35 @@ final class BlockPerception {
         World world = eye.getWorld();
         if (!world.isChunkLoaded(target.getX() >> 4, target.getZ() >> 4)) return false;
 
-        Location center = target.getLocation().add(0.5, 0.5, 0.5);
-        Vector direction = center.toVector().subtract(eye.toVector());
+        // A player can see a block's exposed side even when its centre is hidden
+        // by the block directly above it. Test the centre first, then six points
+        // just inside its faces. Every accepted point still needs a real ray hit
+        // on this exact block; solid walls and terrain are never looked through.
+        double x = target.getX();
+        double y = target.getY();
+        double z = target.getZ();
+        double[][] samples = {
+                {0.50, 0.50, 0.50},
+                {0.50, 0.06, 0.50}, {0.50, 0.94, 0.50},
+                {0.06, 0.50, 0.50}, {0.94, 0.50, 0.50},
+                {0.50, 0.50, 0.06}, {0.50, 0.50, 0.94}
+        };
+        for (double[] sample : samples) {
+            Location point = new Location(world, x + sample[0], y + sample[1], z + sample[2]);
+            if (canSeePoint(eye, target, point, maxDistance, leavesTransparent)) return true;
+        }
+        return false;
+    }
+
+    private static boolean canSeePoint(Location eye, Block target, Location point,
+                                       double maxDistance, boolean leavesTransparent) {
+        Vector direction = point.toVector().subtract(eye.toVector());
         double distance = direction.length();
         if (distance < 0.01) return true;
         if (distance > maxDistance) return false;
         direction.normalize();
 
+        World world = eye.getWorld();
         Location rayStart = eye.clone();
         double travelled = 0.0;
         for (int pass = 0; pass < 8 && travelled < distance; pass++) {
@@ -64,6 +86,67 @@ final class BlockPerception {
             rayStart = eye.clone().add(direction.clone().multiply(travelled));
         }
         return travelled >= distance - 0.05;
+    }
+
+    /**
+     * Nearby solid surfaces visible from the bot's eye position. Unlike a local
+     * block census, this never reports blocks hidden behind another block.
+     * Columns are inspected nearest-first and only already-loaded chunks are used.
+     */
+    static List<Observation> nearbyVisibleBlocks(Player player, int radius, int limit) {
+        List<Observation> visible = new ArrayList<>();
+        if (player == null || !player.isOnline() || radius < 1 || limit < 1) return visible;
+        World world = player.getWorld();
+        Location origin = player.getLocation();
+        Location eye = player.getEyeLocation();
+
+        List<int[]> columns = new ArrayList<>();
+        for (int dx = -radius; dx <= radius; dx++) {
+            for (int dz = -radius; dz <= radius; dz++) {
+                if (dx * dx + dz * dz > radius * radius) continue;
+                columns.add(new int[]{origin.getBlockX() + dx, origin.getBlockZ() + dz,
+                        dx * dx + dz * dz});
+            }
+        }
+        columns.sort(Comparator.comparingInt(column -> column[2]));
+
+        int eyeY = origin.getBlockY();
+        int[] verticalOffsets = {0, -1, 1, -2, 2, -3, 3, 4, -4, 5};
+        int inspected = 0;
+        final int inspectionBudget = Math.max(240, Math.min(480, radius * radius * 6));
+        for (int[] column : columns) {
+            int x = column[0];
+            int z = column[1];
+            if (!world.isChunkLoaded(x >> 4, z >> 4)) continue;
+            for (int offset : verticalOffsets) {
+                if (inspected >= inspectionBudget || visible.size() >= limit) break;
+                int y = eyeY + offset;
+                if (y < world.getMinHeight() || y >= world.getMaxHeight()) continue;
+                Material type = world.getBlockAt(x, y, z).getType();
+                if (type.isAir() || (!type.isSolid() && !type.isLiquid())) continue;
+                inspected++;
+                Block block = world.getBlockAt(x, y, z);
+                double distance = Math.sqrt(eye.distanceSquared(
+                        new Location(world, x + 0.5, y + 0.5, z + 0.5)));
+                if (distance <= radius && canSee(eye, block, radius, false)) {
+                    visible.add(new Observation(type, block.getLocation(), distance));
+                }
+            }
+            if (inspected >= inspectionBudget || visible.size() >= limit) break;
+        }
+        visible.sort(Comparator.comparingDouble(Observation::distance));
+        return visible;
+    }
+
+    static String visibleBlockSummary(Player player, int radius, int limit) {
+        List<Observation> visible = nearbyVisibleBlocks(player, radius, limit);
+        if (visible.isEmpty()) return "в прямой видимости нет различимых твёрдых блоков";
+        return "видимые блоки (без обзора сквозь стены): " + visible.stream()
+                .map(item -> russianName(item.material()) + " в "
+                        + item.location().getBlockX() + ","
+                        + item.location().getBlockY() + ","
+                        + item.location().getBlockZ())
+                .collect(java.util.stream.Collectors.joining("; "));
     }
 
     static List<Observation> nearbyVisible(Player player, int radius, int limit) {
