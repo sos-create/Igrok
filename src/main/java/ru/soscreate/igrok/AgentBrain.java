@@ -319,6 +319,7 @@ final class AgentBrain {
                             Math.sqrt(entity.getLocation().distanceSquared(position))))
                     .append(" блока.");
         }
+        report.append(" Активный план алгоритмов: ").append(algorithmPlanSummary()).append(". ");
         report.append(" За сплошными стенами блоки не распознаю; стекло и деревянные заборы не закрывают обзор.");
         return report.toString();
     }
