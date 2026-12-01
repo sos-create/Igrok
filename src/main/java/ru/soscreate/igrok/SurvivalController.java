@@ -892,6 +892,20 @@ final class SurvivalController {
                 && planksBeyondProjectReserve(bot, projectRequirements) < pistonPlankReserve;
         if (pistonNeedsPlanks && logs > 0 && craftAnyPlanksFromLogs(bot)) return;
 
+        boolean projectNeedsMinedStone = projectNeeds.keySet().stream().anyMatch(material ->
+                material == Material.COBBLESTONE || material == Material.STONE
+                        || material == Material.COBBLED_DEEPSLATE || material == Material.DEEPSLATE
+                        || material == Material.STONE_BRICKS || material == Material.DEEPSLATE_BRICKS);
+        // A house blueprint may reserve every plank for walls and roof. The bot
+        // still needs a wooden pickaxe to gather its stone foundation. Borrow the
+        // minimum planks for this prerequisite; the exact blueprint deficit is
+        // recalculated on the next pass and the missing planks are gathered later.
+        boolean needsProjectPickaxe = projectNeedsMinedStone && pickTier < 1;
+        if (needsProjectPickaxe && count(bot, Material.STICK) < 2 && planks >= 2
+                && craftResult(bot, Material.STICK)) return;
+        if (needsProjectPickaxe && count(bot, Material.STICK) >= 2 && planks >= 3
+                && craftResult(bot, Material.WOODEN_PICKAXE)) return;
+
         boolean needsSticks = pickTier < 1 || axeTier < 1;
         if (needsSticks && count(bot, Material.STICK) < 2
                 && planksBeyondProject >= 2) {

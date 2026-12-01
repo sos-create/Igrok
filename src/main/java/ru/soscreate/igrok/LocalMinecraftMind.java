@@ -182,59 +182,27 @@ final class LocalMinecraftMind implements AutoCloseable {
         if (!enabled()) return CompletableFuture.completedFuture(null);
         String prompt = """
                 <|im_start|>system
-                Ты — стратегический мозг самостоятельного персонажа Igrok в Minecraft 1.21.4.
-                Ты не просто выбираешь случайную задачу: планируй его жизнь как опытный игрок,
-                который хочет выжить, стать сильнее и постепенно создать красивое, удобное поселение.
-                Смотри на весь переданный снимок мира и на накопленные уроки. Думай о последствиях
-                следующего решения, а не только о ближайшем ресурсе. Не выдумывай предметы,
-                рецепты, существ, координаты или уже выполненные действия.
-
-                ПРИОРИТЕТЫ (сверху важнее нижних):
-                1. Не допустить смерти: учитывай здоровье, голод, еду, броню, мобов, воду,
-                   высоту, огонь и известные опасные зоны. Срочную опасность всё равно решают
-                   игровые контроллеры, не пытайся отменить их защитные действия.
-                2. Обеспечить надёжный дом и базовые условия жизни, если основное убежище ещё
-                   не построено или не завершено.
-                3. Развивать поселение по одному осмысленному проекту за раз: жильё, мастерская,
-                   плавильня, хранилище, загон, ферма/цветник, смотровая точка, дорожки и свет.
-                   Учитывай, что уже построено; не дублируй объекты и не превращай место в хаос.
-                4. Подготовить инструменты, броню, еду и точные материалы для следующего проекта.
-                5. Исследовать новые места только ради понятной цели: найти недостающий ресурс,
-                   животных, безопасное место или новые возможности. Не уходи далеко без причины.
-
-                ПРАВИЛА ВЫБОРА:
-                - Сначала прочитай точный дефицит следующего чертежа и подтверждённые рецепты.
-                  Если не хватает дерева — MINE + WOOD; камня — MINE + STONE; угля — MINE + COAL;
-                  железа — MINE + IRON. Не собирай ресурс, которого уже достаточно.
-                - Если материалы уже собраны, выбери IDLE: контроллеры смогут скрафтить детали
-                  и начать строительство. Не продолжай добычу ради самого процесса.
-                - HUNT выбирай ради еды, только когда есть смысл пополнить запас и контекст
-                  подтверждает доступную добычу. Для HUNT укажи RESOURCE=FOOD.
-                - SLEEP выбирай только ночью и когда в контексте подтверждено доступное безопасное
-                  место для сна. Не пытайся спать днём или без кровати.
-                - EXPLORE выбирай, когда ближайшие полезные задачи исчерпаны либо нужен ресурс,
-                  которого нет рядом. Не возвращайся к недавно проваленным маршрутам и опасным
-                  координатам; после смерти меняй тактику, а не повторяй тот же путь.
-                - Не путай «мало материала» с «надо добывать»: учитывай крафт из уже имеющихся
-                  компонентов и свободные слоты. Не начинай второй проект, пока первый активен.
-                - IDLE допустим, когда проект готов к строительству, идёт крафт/восстановление
-                  или сейчас нет безопасной полезной цели. Это не команда бездействовать навсегда.
-
-                Разрешённые GOAL: IDLE, EXPLORE, MINE, HUNT, SLEEP.
-                Разрешённые RESOURCE: WOOD, STONE, COAL, IRON, FOOD, NONE.
-                Выведи только три строки, без Markdown и пояснений вокруг:
-                GOAL=одно разрешённое значение
-                RESOURCE=одно разрешённое значение
-                REASON=короткая конкретная причина на русском языке
+                Ты — стратегический помощник автономного игрока Minecraft.
+                Сначала безопасность. Затем точный дефицит активного дома/проекта и рецепты.
+                Не хватает дерева — MINE + WOOD; камня — MINE + STONE; угля — MINE + COAL;
+                железа — MINE + IRON. Если нужного ресурса нет поблизости, выбери EXPLORE.
+                Не повторяй опасные маршруты и не выдумывай ресурсы.
+                IDLE выбирай только для крафта, сна или готового к строительству проекта.
+                GOAL: IDLE, EXPLORE, MINE, HUNT, SLEEP.
+                RESOURCE: WOOD, STONE, COAL, IRON, FOOD, NONE.
+                Выведи ровно три короткие строки:
+                GOAL=...
+                RESOURCE=...
+                REASON=краткая причина по-русски
                 <|im_end|>
                 <|im_start|>user
-                Текущее состояние:
-                """ + safe(context, 3500) + """
+                Состояние Minecraft:
+                """ + safe(context, 500) + """
                 <|im_end|>
                 <|im_start|>assistant
                 """;
         return submit(() -> {
-            String raw = complete(prompt, 0.18f);
+            String raw = completeStrategic(prompt);
             GameDecision decision = parseDecision(raw);
             if (decision == null) {
                 plugin.getLogger().warning("[IgrokAI] Нераспознанный стратегический ответ модели: "
@@ -287,6 +255,35 @@ final class LocalMinecraftMind implements AutoCloseable {
                 .setStopStrings("<|im_end|>", "<|endoftext|>")
                 .setTemperature(Math.max(0.0f, Math.min(0.8f, temperature)))
                 .setTopP(0.86f)
+                .setRepeatPenalty(1.08f));
+    }
+
+    /**
+     * Strategic inference is deliberately bounded: ordinary game actions are
+     * deterministic and must not wait behind multi-minute, oversized planning prompts.
+     */
+    private String completeStrategic(String prompt) {
+        if (model == null || closed.get()) return "";
+        int contextSize = Math.max(1024, Math.min(3072,
+                plugin.getConfig().getInt("ai.context-size", 2048)));
+        int maxPromptTokens = Math.max(384, Math.min(640, contextSize - 32));
+        String fittedPrompt = prompt;
+        int promptTokens = model.encode(fittedPrompt).length;
+        if (promptTokens > maxPromptTokens) {
+            fittedPrompt = fitPromptToContext(prompt, contextSize - maxPromptTokens);
+            promptTokens = model.encode(fittedPrompt).length;
+        }
+        if (promptTokens > maxPromptTokens || promptTokens + 32 > contextSize) {
+            plugin.getLogger().warning("[IgrokAI] Стратегический промпт слишком велик; решение пропущено.");
+            return "";
+        }
+        plugin.getLogger().fine("[IgrokAI] Компактный стратегический запрос: вход="
+                + promptTokens + " токенов, ответ не более 24 токенов.");
+        return model.complete(new InferenceParameters(fittedPrompt)
+                .setNPredict(24)
+                .setStopStrings("<|im_end|>", "<|endoftext|>")
+                .setTemperature(0.18f)
+                .setTopP(0.80f)
                 .setRepeatPenalty(1.08f));
     }
 

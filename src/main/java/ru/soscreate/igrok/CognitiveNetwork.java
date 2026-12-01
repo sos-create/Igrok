@@ -113,13 +113,10 @@ final class CognitiveNetwork {
         if (winner == null || best < 0.20) winner = Intent.GENERAL;
         double confidence = Math.max(0.0, Math.min(1.0, best / 1.55));
         String speech = parsed.cleaned().replace('ё', 'е');
-        boolean courteous = containsAny(speech, "пожалуйста", "можешь", "можете",
-                "мог бы", "могла бы", "не мог бы", "не могла бы", "прошу",
-                "будьте добры", "если можешь", "если не сложно", "не против",
-                "could you", "would you", "please");
         boolean suggestion = containsAny(speech, "давай", "давайте", "предлагаю",
                 "может попробуем", "как насчет", "что если");
-        boolean directOrder = parsed.command() && !courteous && !suggestion && !parsed.question();
+        // Polite imperative orders remain orders; only suggestions and questions soften intent.
+        boolean directOrder = !suggestion && (parsed.command() || (action != null && !parsed.question()));
         return new Analysis(parsed, winner, action, confidence, activation, directOrder);
     }
 
@@ -133,7 +130,17 @@ final class CognitiveNetwork {
     boolean practicalOrderParserSelfTest() {
         return "wood_planks".equals(recognizeAction(
                 "добуть блоки дерева потом переделай в дости"))
-                && "wood".equals(recognizeAction("добудь дерево"));
+                && "wood".equals(recognizeAction("добудь дерево"))
+                && "build".equals(recognizeAction("чего стоишь иди строить дом например"))
+                && "build".equals(recognizeAction("иди строить красивый дом"))
+                && "build".equals(recognizeAction("строй дом"))
+                && "build".equals(recognizeAction("сделай красивый дом"))
+                && "build".equals(recognizeAction("возведи мне жильё"))
+                && "build".equals(recognizeAction("ну добудь дерево пожалуйста и построй дом"))
+                && think("добудь дерево пожалуйста", "", 0).directOrder()
+                && think("чего стоишь иди строить дом например", "", 0).directOrder()
+                && think("строй дом", "", 0).directOrder()
+                && !think("можешь построить дом?", "", 0).directOrder();
     }
 
     private void boostPlayerBehavior(double[] activation, int[] counts) {
@@ -213,11 +220,19 @@ final class CognitiveNetwork {
                 "come here", "come to me", "approach");
         // Also accept common infinitive/colloquial forms such as "добуть дерево".
         boolean resourceGatherRequest = containsAny(text, "добу", "сруб", "наруб",
-                "рубить", "собрать", "копать");
-        boolean imperative = p.command() || politeRequest || movementRequest || resourceGatherRequest;
+                "рубить", "собрать", "копать", "найд", "ищи");
+        boolean woodGatherRequest = containsAny(text, "дерев", "бревн", "лес", "wood", "tree", "log")
+                && containsAny(text, "добу", "сруб", "наруб", "руб", "коп", "собер",
+                        "принес", "найд", "ищи");
+        boolean buildRequest = containsAny(text, "постро", "строи", "строй", "возвед", "созда", "build")
+                || (containsAny(text, "сдела") && containsAny(text, "дом", "хиж", "жиль", "убежищ", "house"));
+        boolean imperative = p.command() || politeRequest || movementRequest
+                || resourceGatherRequest || woodGatherRequest || buildRequest;
         if (!imperative) return null;
 
-        if (containsAny(text, "постро", "дом", "строй", "build", "house")) return "build";
+        // A combined gather-and-build request starts the complete construction workflow.
+        if (woodGatherRequest && buildRequest) return "build";
+        if (buildRequest) return "build";
         // Clear "come here" variants must resume the bot after an explicit stop.
         if (containsAny(text, "след", "иди за", "иди ко мне", "иди сюда", "пойдем", "пойдём",
                 "подойди", "подойти", "подходи", "приходи", "ко мне", "сюда", "рядом",
@@ -225,8 +240,7 @@ final class CognitiveNetwork {
         if (containsAny(text, "останов", "стой", "прекрат", "stop", "halt")) return "stop";
         if (containsAny(text, "атак", "напад", "защит", "убей", "attack", "fight")) return "attack";
         if (containsAny(text, "исслед", "развед", "прогуля", "осмотр", "explore")) return "explore";
-        if (containsAny(text, "дерев", "бревн", "лес", "wood", "tree", "log")
-                && containsAny(text, "добу", "сруб", "наруб", "руб", "коп", "собер", "принес")) {
+        if (woodGatherRequest) {
             boolean wantsPlanks = containsAny(text, "доск", "планк", "plank",
                     "передел", "переработ", "скрафт", "крафт");
             return wantsPlanks ? "wood_planks" : "wood";

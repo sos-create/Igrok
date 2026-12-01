@@ -116,6 +116,10 @@ final class AgentBrain {
     // Mining perception is limited to blocks the bot can actually see.
     private boolean manualWoodWideSearchRequired;
     private boolean manualWoodLastSearchWasWide;
+    private boolean shelterBuildOrderActive;
+    private boolean persistentResourceSearchOrder;
+    private String persistentResourceMode = "wood";
+    private int nextPersistentResourceSearchTick;
     private GoalPlanner.Goal aiSuggestedGoal = GoalPlanner.Goal.IDLE;
     private String aiSuggestedResource = "NONE";
     private String aiSuggestedReason = "";
@@ -266,7 +270,7 @@ final class AgentBrain {
                 .append(", ")
                 .append(headroom ? "над головой достаточно места" : "сверху или на уровне тела есть препятствие")
                 .append(". ");
-        report.append(BlockPerception.nearbyBlockCounts(bot, 4, 2, 3, 5)).append(". ");
+        report.append(BlockPerception.visibleBlockSummary(bot, 8, 18)).append(". ");
         List<BlockPerception.Observation> visible = BlockPerception.nearbyVisible(
                 bot, 10 + Math.min(4, plugin.skills().level("awareness")), 5);
         if (visible.isEmpty()) {
@@ -1231,7 +1235,9 @@ final class AgentBrain {
                 || plugin.houseBuilder().isBuilding()) return false;
 
         Player requester = Bukkit.getPlayer(playerId);
-        if (directOrder && requester != null && requester.hasPermission("igrok.control")) return true;
+        boolean authorizedOrder = requester != null && (requester.hasPermission("igrok.control")
+                || ("build".equals(normalized) && requester.hasPermission("igrok.build")));
+        if (directOrder && authorizedOrder) return true;
 
         int trust = memory.trust(playerId);
         // Every request is evaluated, including gathering wood and stone. Personality,
@@ -1470,6 +1476,30 @@ final class AgentBrain {
             decisionConfidence = 0.97;
         }
 
+        // A requested first home is a multi-stage task: gather its exact materials,
+        // craft its components, and only then hand the blueprint to HouseBuilder.
+        if ((shelterBuildOrderActive || persistentResourceSearchOrder)
+                && chosen != GoalPlanner.Goal.FLEE && chosen != GoalPlanner.Goal.DEFEND) {
+            manualOrderActive = true;
+            if (persistentResourceSearchOrder) {
+                chosen = miningRequested ? GoalPlanner.Goal.MINE : GoalPlanner.Goal.EXPLORE;
+                decisionReason = miningRequested
+                        ? "Продолжаю собирать материалы для заказанного дома."
+                        : "Ищу новый участок с нужным ресурсом для заказанного дома.";
+                decisionConfidence = 0.98;
+            } else if (miningRequested) {
+                chosen = GoalPlanner.Goal.MINE;
+                decisionReason = "Продолжаю добывать недостающий материал для дома.";
+                decisionConfidence = 0.98;
+            } else {
+                GoalPlanner.Goal buildGoal = advanceShelterBuildOrder(bot);
+                if (buildGoal == null) return; // HouseBuilder has started the blueprint.
+                chosen = buildGoal;
+                decisionReason = state;
+                decisionConfidence = 0.96;
+            }
+        }
+
         // Resource-driven exploration is a real work task, not optional wandering.
         // It must be allowed to run even while the casual exploration cooldown is active.
         boolean autonomousResourceExploration = false;
@@ -1477,7 +1507,8 @@ final class AgentBrain {
 
         // Autonomous survival goals are considered only when no player directive is active.
         // Immediate combat and fleeing from a critical threat always retain priority.
-        if (!manualOrderActive && chosen != GoalPlanner.Goal.FLEE
+        boolean urgentFoodInterrupt = bot.getFoodLevel() <= 8 && !survival.hasFood(bot);
+        if ((!manualOrderActive || urgentFoodInterrupt) && chosen != GoalPlanner.Goal.FLEE
                 && chosen != GoalPlanner.Goal.DEFEND) {
             SurvivalController.AutonomyDecision autonomous =
                     survival.chooseAutonomousGoal(bot, personality, goal, tickCounter);
@@ -1656,10 +1687,17 @@ final class AgentBrain {
      */
     private void requestAiStrategicAdvice() {
         LocalMinecraftMind mind = plugin.localMind();
-        if (mind == null || !mind.enabled() || aiDecisionPending || tickCounter < nextAiDecisionTick) return;
+        if (mind == null || !mind.enabled() || aiDecisionPending) return;
+        // Let deterministic survival/bootstrap actions run before spending CPU on
+        // the first strategic inference. After that, ask the model infrequently.
+        if (nextAiDecisionTick == 0) {
+            nextAiDecisionTick = tickCounter + 2400;
+            return;
+        }
+        if (tickCounter < nextAiDecisionTick) return;
         aiDecisionPending = true;
-        int planningInterval = Math.max(1200,
-                plugin.getConfig().getInt("ai.strategic-planning-interval-ticks", 1200));
+        int planningInterval = Math.max(12000,
+                plugin.getConfig().getInt("ai.strategic-planning-interval-ticks", 18000));
         nextAiDecisionTick = tickCounter + planningInterval;
         String observation = localMindStrategicContext();
         mind.chooseGameAction(observation).whenComplete((decision, error) -> {
@@ -2090,8 +2128,8 @@ final class AgentBrain {
 
     private void beginExplorationAfterEmptyResourceSearch() {
         miningRequested = false;
-        manualOrderActive = false;
-        minedThisTask = 0;
+        manualOrderActive = persistentResourceSearchOrder || shelterBuildOrderActive;
+        if (!persistentResourceSearchOrder) minedThisTask = 0;
         miningTarget = null;
         miningTicks = 0;
         miningTargetProspecting = false;
@@ -2100,9 +2138,12 @@ final class AgentBrain {
         explorationRequested = true;
         exploreTarget = null;
         nextExploreSearchTick = tickCounter;
+        nextPersistentResourceSearchTick = tickCounter;
         navigator.stop();
         state = "Ресурс рядом не найден; ухожу исследовать новый участок";
-        decisionReason = "Пустой поиск завершён. Отхожу в другой район и не повторяю добычу до окончания паузы.";
+        decisionReason = persistentResourceSearchOrder
+                ? "Ресурс не найден в этой точке. Продолжаю разведку и повторю поиск в следующем безопасном месте."
+                : "Пустой поиск завершён. Отхожу в другой район и не повторяю добычу до окончания паузы.";
         plugin.getLogger().fine("[IgrokAI] RESOURCE_SEARCH_RECOVERY action=EXPLORE resource=" + miningMode);
     }
 
@@ -2114,6 +2155,8 @@ final class AgentBrain {
         miningMode = "wood";
         miningRequested = true;
         manualOrderActive = true;
+        shelterBuildOrderActive = false;
+        persistentResourceSearchOrder = false;
         survival.deferMining("wood", tickCounter);
         beginExplorationAfterEmptyResourceSearch();
         return goal == GoalPlanner.Goal.EXPLORE && !miningRequested
@@ -2170,6 +2213,16 @@ final class AgentBrain {
             }
             if (prospectingAttempts >= maxProspectingAttempts()
                     || prospectingTotalBlocks >= maxProspectingBlocks()) {
+                if (persistentResourceSearchOrder) {
+                    // Bound each tunnel/scan, then move to another safe area instead of
+                    // abandoning an explicit resource-gathering or house-building order.
+                    endProspectingPass();
+                    prospectingAttempts = 0;
+                    prospectingTotalBlocks = 0;
+                    beginExplorationAfterEmptyResourceSearch();
+                    state = "В этом месте ресурс не найден; переношу поиск в другой район";
+                    return;
+                }
                 survival.deferMining(miningMode, tickCounter);
                 miningRequested = false;
                 manualOrderActive = false;
@@ -2182,6 +2235,11 @@ final class AgentBrain {
                 return;
             }
             if (manualOrderActive || tickCounter % 100 == 0) {
+                if (persistentResourceSearchOrder) {
+                    rewardDecision(-0.12);
+                    beginExplorationAfterEmptyResourceSearch();
+                    return;
+                }
                 if (miningMode.equals("wood") && manualOrderActive && !manualWoodLastSearchWasWide) {
                     // Local scan is empty: schedule one wider pass for the next tree
                     // instead of repeating the same 8-block search forever.
@@ -2265,6 +2323,7 @@ final class AgentBrain {
                 if (minedThisTask >= limit) {
                     rewardDecision(0.25);
                     if (miningMode.equals("wood")) survival.finishRequestedWood();
+                    persistentResourceSearchOrder = false;
                     miningRequested = false;
                     manualOrderActive = false;
                     minedThisTask = 0;
@@ -2351,7 +2410,16 @@ final class AgentBrain {
                 endProspectingPass();
                 return null;
             }
-            if (!BlockPerception.canSee(bot.getEyeLocation(), target, 4.5)) return null;
+            if (!BlockPerception.canSee(bot.getEyeLocation(), target, 4.5)) {
+                // Do not leave prospectingActive latched when the selected block
+                // has no actually visible face. Abandon this direction and let the
+                // persistent resource task move to another safe waypoint.
+                plugin.getLogger().fine("[IgrokAI] MINING_FACE_NOT_VISIBLE block="
+                        + target.getType().name() + " at=" + target.getX() + ","
+                        + target.getY() + "," + target.getZ());
+                endProspectingPass();
+                return null;
+            }
             miningTargetProspecting = true;
             return target;
         }
@@ -2629,11 +2697,12 @@ final class AgentBrain {
             state = "Ищу безопасный участок для продолжения разведки";
             return;
         }
+        if (tryResumePersistentResourceSearch(bot)) return;
         if (exploreTarget == null || bot.getLocation().distanceSquared(exploreTarget) < 2.0) {
             if (exploreTarget != null) {
                 rewardDecision(0.18);
             }
-            if (!explorationRequested) {
+            if (!explorationRequested && !persistentResourceSearchOrder) {
                 exploreTarget = null;
                 manualOrderActive = false;
                 goal = GoalPlanner.Goal.IDLE;
@@ -2756,7 +2825,7 @@ final class AgentBrain {
             rememberFailedRoute(exploreTarget);
             exploreTarget = null;
             explorationRequested = true;
-            manualOrderActive = false;
+            manualOrderActive = persistentResourceSearchOrder || shelterBuildOrderActive;
             nextExploreSearchTick = tickCounter + 20;
             navigator.stop();
             state = "Маршрут не найден; выбираю другую точку разведки";
@@ -2824,6 +2893,8 @@ final class AgentBrain {
     void follow(Player player) {
         if (player == null) return;
         pausedByPlayer = false;
+        shelterBuildOrderActive = false;
+        persistentResourceSearchOrder = false;
         followTarget = player.getUniqueId();
         manualOrderActive = true;
         miningRequested = false;
@@ -2845,6 +2916,10 @@ final class AgentBrain {
         if (!java.util.Set.of("wood", "stone", "coal", "iron", "redstone").contains(value)) return false;
         survival.cancelRequestedPlanks();
         pausedByPlayer = false;
+        shelterBuildOrderActive = false;
+        persistentResourceSearchOrder = true;
+        persistentResourceMode = value;
+        nextPersistentResourceSearchTick = tickCounter;
         miningMode = value;
         manualWoodWideSearchRequired = value.equals("wood");
         manualWoodLastSearchWasWide = false;
@@ -2870,8 +2945,236 @@ final class AgentBrain {
         return true;
     }
 
+    /** Queue a complete first-home task instead of failing when the inventory is empty. */
+    boolean requestShelterBuild() {
+        Player bot = plugin.controller() == null ? null : plugin.controller().bukkitPlayer();
+        if (bot == null || !bot.isOnline()
+                || !plugin.getConfig().getBoolean("building.enabled", true)) return false;
+        HouseBuilder builder = plugin.houseBuilder();
+        if (builder.isBuilding()) return true;
+        if (builder.hasCompleted()) return builder.startProject(bot.getLocation());
+
+        pausedByPlayer = false;
+        survival.cancelRequestedPlanks();
+        shelterBuildOrderActive = true;
+        persistentResourceSearchOrder = false;
+        manualOrderActive = true;
+        miningRequested = false;
+        miningTarget = null;
+        miningTicks = 0;
+        minedThisTask = 0;
+        followTarget = null;
+        attackRequested = false;
+        explorationRequested = false;
+        exploreTarget = null;
+        goal = GoalPlanner.Goal.IDLE;
+        nextBuildAttemptTick = 0;
+        if (navigator != null) navigator.stop();
+        state = "Подготавливаю материалы для первого дома";
+        decisionReason = "Принят заказ на строительство: проверяю чертёж и собираю точный список ресурсов.";
+        return true;
+    }
+
+    private GoalPlanner.Goal advanceShelterBuildOrder(Player bot) {
+        HouseBuilder builder = plugin.houseBuilder();
+        if (builder.hasCompleted()) {
+            shelterBuildOrderActive = false;
+            persistentResourceSearchOrder = false;
+            manualOrderActive = false;
+            return GoalPlanner.Goal.IDLE;
+        }
+        if (builder.isBuilding()) return GoalPlanner.Goal.IDLE;
+
+        if (builder.canBuild(bot)) {
+            if (tickCounter >= nextBuildAttemptTick) {
+                nextBuildAttemptTick = tickCounter + 100;
+                if (builder.start(bot.getLocation(), bot)) {
+                    shelterBuildOrderActive = false;
+                    persistentResourceSearchOrder = false;
+                    manualOrderActive = false;
+                    explorationRequested = false;
+                    exploreTarget = null;
+                    if (navigator != null) navigator.stop();
+                    goal = GoalPlanner.Goal.IDLE;
+                    state = "Строю собственное убежище";
+                    decisionReason = "Все материалы для заказанного дома готовы; начинаю строительство по чертежу.";
+                    decisionConfidence = 1.0;
+                    plugin.getLogger().info("[IgrokAI] SHELTER_BUILD_ORDER_STARTED");
+                    return null;
+                }
+                // Materials are ready, but no suitable flat footprint is loaded nearby.
+                // Keep moving through safe waypoints and retry from each new position.
+                explorationRequested = true;
+                exploreTarget = null;
+                state = "Материалы готовы; исследую местность в поисках ровной площадки";
+                decisionReason = "Ресурсы собраны, но возле текущей точки нет безопасной площадки 9x9; ищу другую.";
+                return GoalPlanner.Goal.EXPLORE;
+            }
+            return explorationRequested ? GoalPlanner.Goal.EXPLORE : GoalPlanner.Goal.IDLE;
+        }
+
+        Map<Material, Integer> missing = builder.missingMaterials(bot);
+        int woodMissing = 0;
+        int stoneMissing = 0;
+        for (Map.Entry<Material, Integer> entry : missing.entrySet()) {
+            Material material = entry.getKey();
+            String name = material.name();
+            int amount = entry.getValue();
+            if (name.endsWith("_PLANKS")) {
+                String logName = name.substring(0, name.length() - "_PLANKS".length()) + "_LOG";
+                Material matchingLog = Material.matchMaterial(logName);
+                int craftable = matchingLog == null ? 0 : countStack(bot, matchingLog) * 4;
+                woodMissing += Math.max(0, amount - craftable);
+            } else if (isBuildWoodMaterial(material)) {
+                if (countAnyWoodInputs(bot) == 0) woodMissing += amount;
+            } else if (material == Material.FURNACE) {
+                stoneMissing += Math.max(0, 8 - countStack(bot, Material.COBBLESTONE));
+            } else if (isBuildStoneMaterial(material)) {
+                stoneMissing += amount;
+            }
+        }
+
+        if (woodMissing > 0) return beginBuildResourceGathering("wood");
+        if (stoneMissing > 0 && survivalToolTier(bot, "PICKAXE") >= 1) {
+            return beginBuildResourceGathering("stone");
+        }
+        if (stoneMissing > 0 && countAnyWoodInputs(bot) == 0) {
+            return beginBuildResourceGathering("wood");
+        }
+
+        // The normal survival queue crafts a table, tools and blueprint details
+        // from the existing inventory. Keep the order alive while it catches up.
+        miningRequested = false;
+        miningTarget = null;
+        explorationRequested = false;
+        exploreTarget = null;
+        manualOrderActive = true;
+        if (navigator != null) navigator.stop();
+        state = missing.isEmpty()
+                ? "Материалы проверены; подбираю безопасную площадку для дома"
+                : "Готовлю инструменты и детали для дома";
+        return GoalPlanner.Goal.IDLE;
+    }
+
+    private GoalPlanner.Goal beginBuildResourceGathering(String mode) {
+        if (!miningRequested || !mode.equals(miningMode)) {
+            miningMode = mode;
+            miningRequested = true;
+            miningTarget = null;
+            miningTicks = 0;
+            minedThisTask = 0;
+            miningTargetProspecting = false;
+            resetProspectingForNewOrder();
+            nextSearchTick = tickCounter;
+        }
+        persistentResourceSearchOrder = true;
+        persistentResourceMode = mode;
+        nextPersistentResourceSearchTick = tickCounter;
+        manualWoodWideSearchRequired = mode.equals("wood");
+        manualWoodLastSearchWasWide = false;
+        explorationRequested = false;
+        exploreTarget = null;
+        manualOrderActive = true;
+        goal = GoalPlanner.Goal.MINE;
+        return GoalPlanner.Goal.MINE;
+    }
+
+    private boolean tryResumePersistentResourceSearch(Player bot) {
+        if (!persistentResourceSearchOrder || miningRequested) return false;
+        boolean woodSearch = "wood".equals(persistentResourceMode);
+        // Scan only when a waypoint is reached, not every second while travelling.
+        // This keeps persistent gathering from turning into a large main-thread
+        // perception scan that competes with Paper's tick loop.
+        if (exploreTarget != null && bot.getLocation().distanceSquared(exploreTarget) > 2.25) {
+            return false;
+        }
+        if (tickCounter < nextPersistentResourceSearchTick) return false;
+
+        nextPersistentResourceSearchTick = tickCounter + 20;
+        Block visibleResource;
+        boolean prospectingRouteStarted = false;
+        if (woodSearch) {
+            manualWoodWideSearchRequired = true;
+            visibleResource = findMiningTarget(bot);
+            if (visibleResource == null) return false;
+        } else {
+            visibleResource = findMiningTarget(bot);
+            if (visibleResource == null) {
+                // Ore and stone are often hidden behind terrain. Start a bounded,
+                // real tunnel only when the current position has a safe supported
+                // rock face. If there is no such face, return to EXPLORE so a new
+                // waypoint is selected; never latch MINE with an empty target.
+                visibleResource = findProspectingTarget(bot);
+                prospectingRouteStarted = visibleResource != null || prospectingActive;
+                if (visibleResource == null && !prospectingRouteStarted) {
+                    state = "Здесь нет доступной породы; выбираю другой участок";
+                    decisionReason = "Не нашёл видимую жилу или безопасную стену для прохода; продолжаю разведку.";
+                    return false;
+                }
+            }
+        }
+
+        miningMode = persistentResourceMode;
+        miningTarget = visibleResource;
+        miningTargetProspecting = prospectingRouteStarted && visibleResource != null;
+        miningRequested = true;
+        miningTicks = 0;
+        manualOrderActive = true;
+        explorationRequested = false;
+        exploreTarget = null;
+        nextSearchTick = tickCounter;
+        goal = GoalPlanner.Goal.MINE;
+        if (navigator != null) navigator.stop();
+        state = visibleResource == null
+                ? "Прибыл на новый участок; начинаю поиск ресурса"
+                : "Нашёл нужный ресурс; подхожу для добычи";
+        decisionReason = "Продолжаю незавершённый запрос на добычу в новом безопасном месте.";
+        return true;
+    }
+
+    private int countStack(Player bot, Material material) {
+        if (bot == null || material == null) return 0;
+        int total = 0;
+        for (ItemStack item : bot.getInventory().getStorageContents()) {
+            if (item != null && item.getType() == material) total += item.getAmount();
+        }
+        return total;
+    }
+
+    private int countAnyWoodInputs(Player bot) {
+        if (bot == null) return 0;
+        int total = countStack(bot, Material.BAMBOO_BLOCK);
+        for (ItemStack item : bot.getInventory().getStorageContents()) {
+            if (item == null || item.getType().isAir()) continue;
+            String name = item.getType().name();
+            if (name.endsWith("_LOG") || name.endsWith("_WOOD") || name.endsWith("_STEM")
+                    || name.endsWith("_HYPHAE") || name.endsWith("_PLANKS")) total += item.getAmount();
+        }
+        return total;
+    }
+
+    private boolean isBuildWoodMaterial(Material material) {
+        String name = material.name();
+        return name.endsWith("_LOG") || name.endsWith("_WOOD") || name.endsWith("_STEM")
+                || name.endsWith("_HYPHAE") || name.endsWith("_PLANKS")
+                || name.endsWith("_STAIRS") || name.endsWith("_SLAB")
+                || name.endsWith("_FENCE") || name.endsWith("_FENCE_GATE")
+                || name.endsWith("_DOOR") || name.endsWith("_TRAPDOOR")
+                || name.endsWith("_BUTTON") || name.endsWith("_SIGN")
+                || material == Material.STICK || material == Material.CRAFTING_TABLE
+                || material == Material.CHEST || material == Material.BARREL;
+    }
+
+    private boolean isBuildStoneMaterial(Material material) {
+        return material == Material.COBBLESTONE || material == Material.STONE
+                || material == Material.STONE_BRICKS || material == Material.COBBLED_DEEPSLATE
+                || material == Material.DEEPSLATE || material == Material.DEEPSLATE_BRICKS;
+    }
+
     boolean attackNearest() {
         pausedByPlayer = false;
+        shelterBuildOrderActive = false;
+        persistentResourceSearchOrder = false;
         attackRequested = true;
         manualOrderActive = true;
         followTarget = null;
@@ -2900,6 +3203,8 @@ final class AgentBrain {
 
     void exploreNow() {
         pausedByPlayer = false;
+        shelterBuildOrderActive = false;
+        persistentResourceSearchOrder = false;
         manualOrderActive = true;
         explorationRequested = true;
         followTarget = null;
@@ -2925,6 +3230,8 @@ final class AgentBrain {
     void stop() {
         pausedByPlayer = false;
         manualOrderActive = false;
+        shelterBuildOrderActive = false;
+        persistentResourceSearchOrder = false;
         survival.cancelRequestedPlanks();
         manualWoodWideSearchRequired = false;
         manualWoodLastSearchWasWide = false;
