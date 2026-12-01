@@ -653,7 +653,8 @@ final class HouseBuilder {
         // project that normally precedes decoration as already satisfied so new
         // settlement branches cannot change the deterministic test target.
         completedProjects.addAll(Set.of("watchtower", "workshop", "smeltery",
-                "storage_hut", "animal_pen", "flower_garden", "piston_lab"));
+                "storage_hut", "animal_pen", "flower_garden", "piston_lab",
+                "town_hall", "windmill"));
         // Always test the first decorative blueprint, even if a test fixture is
         // reused. The actual settlement progression remains unaffected outside CI.
         completedProjects.remove("decor_1");
