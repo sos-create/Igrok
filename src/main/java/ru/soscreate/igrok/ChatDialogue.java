@@ -404,7 +404,7 @@ final class ChatDialogue implements Listener {
         boolean thoughtDirectOrder = modelDirectOrder || (thought != null && thought.directOrder());
         UUID id = sender.getUniqueId();
         boolean permitted = switch (action) {
-            case "build" -> sender.hasPermission("igrok.build")
+            case "build" -> (sender.hasPermission("igrok.build") || sender.hasPermission("igrok.control"))
                     && plugin.getConfig().getBoolean("building.chat-trigger", true);
             default -> sender.hasPermission("igrok.control");
         };
@@ -421,7 +421,7 @@ final class ChatDialogue implements Listener {
         if (!"stop".equals(action)) plugin.brain().resumeForCommand();
         boolean started;
         switch (action) {
-            case "build" -> started = plugin.houseBuilder().start(sender.getLocation(), sender);
+            case "build" -> started = plugin.brain().requestShelterBuild();
             case "follow" -> { plugin.brain().follow(sender); started = true; }
             case "stop" -> { plugin.brain().pauseByPlayer(); started = true; }
             case "wood" -> started = plugin.brain().requestMining("wood");
@@ -435,8 +435,10 @@ final class ChatDialogue implements Listener {
         if (started && thoughtDirectOrder) {
             plugin.getLogger().info("[IgrokAI] OWNER_ORDER_ACCEPTED action=" + action);
         }
-        String successReply = started && modelDirectOrder && modelReply != null && !modelReply.isBlank()
-                ? modelReply : composer.actionReply(action, true, started, sender);
+        String successReply = started && "build".equals(action)
+                ? "Принял. Сначала соберу точные материалы для дома, при необходимости найду лес и камень, затем начну строительство."
+                : started && modelDirectOrder && modelReply != null && !modelReply.isBlank()
+                    ? modelReply : composer.actionReply(action, true, started, sender);
         sendReply(id, successReply);
     }
     private boolean mentionsBot(String message, String name) {
