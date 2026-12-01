@@ -41,6 +41,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.LinkedHashSet;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.logging.Level;
 import com.destroystokyo.paper.profile.ProfileProperty;
@@ -286,6 +287,9 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         if (memory != null) memory.save();
         if (skills != null) skills.save();
         if (cognition != null) cognition.save();
+        if (!AsyncFileWriter.awaitIdle(20, TimeUnit.SECONDS)) {
+            getLogger().warning("[Igrok] Некоторые фоновые сохранения не успели завершиться за 20 секунд.");
+        }
         // Do not disconnect the embedded ServerPlayer from onDisable().
         // Paper 1.21.4 disables plugins before PlayerList.removeAll() during
         // server shutdown, while Bukkit.isStopping() may still be false here.
