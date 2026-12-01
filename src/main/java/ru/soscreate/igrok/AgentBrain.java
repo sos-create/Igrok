@@ -2739,8 +2739,10 @@ final class AgentBrain {
     private void explore(Player bot) {
         if (segmentedRouteSmokeTestActive && exploreTarget != null
                 && bot.getLocation().distanceSquared(exploreTarget) <= 2.0) {
-            completedRouteSmokeDiagnostics = navigator.diagnosticStatus();
-            navigator.stop();
+            if (completedRouteSmokeDiagnostics.isBlank()) {
+                completedRouteSmokeDiagnostics = navigator.diagnosticStatus();
+                navigator.stop();
+            }
             state = "Достиг дальней цели через промежуточные A*-участки";
             decisionReason = "Фактические координаты достигли тестовой цели; сегментированный маршрут завершён.";
             return;
