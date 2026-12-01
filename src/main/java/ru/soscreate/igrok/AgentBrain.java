@@ -1478,8 +1478,8 @@ final class AgentBrain {
 
         // A requested first home is a multi-stage task: gather its exact materials,
         // craft its components, and only then hand the blueprint to HouseBuilder.
-        if (shelterBuildOrderActive && chosen != GoalPlanner.Goal.FLEE
-                && chosen != GoalPlanner.Goal.DEFEND) {
+        if ((shelterBuildOrderActive || persistentResourceSearchOrder)
+                && chosen != GoalPlanner.Goal.FLEE && chosen != GoalPlanner.Goal.DEFEND) {
             manualOrderActive = true;
             if (persistentResourceSearchOrder) {
                 chosen = miningRequested ? GoalPlanner.Goal.MINE : GoalPlanner.Goal.EXPLORE;
