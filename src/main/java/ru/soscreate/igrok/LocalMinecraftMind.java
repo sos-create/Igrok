@@ -508,7 +508,6 @@ final class LocalMinecraftMind implements AutoCloseable {
         GameDecision stone = parseDecision("PLAN=STONE_TUNNEL");
         GameDecision smart = parseDecision("PLAN=SMART_RESOURCE_SEARCH");
         GameDecision hunt = parseDecision("PLAN=HUNT_AND_COOK");
-        GameDecision hunt = parseDecision("PLAN=HUNT_AND_COOK");
         GameDecision invalidIdle = parseDecision("PLAN=IDLE");
         GameDecision invalidRest = parseDecision("PLAN=NIGHT_REST");
         GameDecision invalid = parseDecision("GOAL=IDLE RESOURCE=STONE COMBO=SAFE_EXPLORE");
