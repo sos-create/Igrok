@@ -1798,6 +1798,48 @@ final class AgentBrain {
         return result.length() <= 3600 ? result : result.substring(0, 3600);
     }
 
+    /**
+     * Translate the prepared settlement blueprint's exact material deficit into
+     * a resource the existing survival controller can actually gather.
+     */
+    private String projectDeficitResource(Player bot) {
+        HouseBuilder builder = plugin.houseBuilder();
+        if (builder == null || bot == null || !bot.isOnline()
+                || !builder.hasCompleted() || builder.isBuilding()) return "NONE";
+        Map<Material, Integer> missing = builder.missingMaterials(bot);
+        int wood = 0, stone = 0, coal = 0, iron = 0;
+        for (Map.Entry<Material, Integer> entry : missing.entrySet()) {
+            String name = entry.getKey().name();
+            int amount = entry.getValue();
+            if (name.endsWith("_LOG") || name.endsWith("_WOOD") || name.endsWith("_STEM")
+                    || name.endsWith("_HYPHAE") || name.endsWith("_PLANKS")
+                    || name.endsWith("_STAIRS") || name.endsWith("_SLAB")
+                    || name.endsWith("_FENCE") || name.endsWith("_FENCE_GATE")
+                    || name.endsWith("_DOOR") || name.endsWith("_TRAPDOOR")
+                    || name.endsWith("_BUTTON") || name.endsWith("_PRESSURE_PLATE")
+                    || name.endsWith("_SIGN") || name.endsWith("_HANGING_SIGN")) {
+                wood += amount;
+            } else if (name.equals("COAL") || name.equals("CHARCOAL") || name.equals("TORCH")) {
+                coal += amount;
+            } else if (name.equals("IRON_INGOT") || name.equals("RAW_IRON")
+                    || name.equals("IRON_BLOCK") || name.equals("CHAIN")) {
+                iron += amount;
+            } else if (name.contains("STONE") || name.contains("COBBLESTONE")
+                    || name.contains("DEEPSLATE") || name.contains("TUFF")
+                    || name.contains("ANDESITE") || name.contains("DIORITE")
+                    || name.contains("GRANITE") || name.endsWith("_BRICKS")
+                    || name.endsWith("_WALL")) {
+                stone += amount;
+            }
+        }
+        int maximum = Math.max(Math.max(wood, stone), Math.max(coal, iron));
+        if (maximum <= 0) return "NONE";
+        if (wood == maximum) return "WOOD";
+        if (stone == maximum) return "STONE";
+        if (coal == maximum) return "COAL";
+        return "IRON";
+    }
+
     private GoalPlanner.Goal applyAiStrategicAdvice(GoalPlanner.Goal chosen,
                                                      Player followed,
                                                      double threatDistance) {
@@ -1813,11 +1855,21 @@ final class AgentBrain {
                 || aiSuggestedGoal == GoalPlanner.Goal.FOLLOW) return chosen;
         if (threatDistance < 7.0) return chosen;
         GoalPlanner.Goal proposal = aiSuggestedGoal;
-        if (proposal == GoalPlanner.Goal.MINE && "FOOD".equals(aiSuggestedResource)) {
+        String selectedResource = aiSuggestedResource;
+        String projectDeficit = projectDeficitResource(plugin.controller().bukkitPlayer());
+        // Qwen chooses the plan, but an exact blueprint bill is a hard fact:
+        // do not wander away while the next settlement project lacks gatherable materials.
+        if (projectDeficit != "NONE" && (proposal == GoalPlanner.Goal.EXPLORE
+                || (proposal == GoalPlanner.Goal.MINE && "NONE".equals(selectedResource)))) {
+            proposal = GoalPlanner.Goal.MINE;
+            selectedResource = projectDeficit;
+            aiSuggestedReason = "сначала добываю точный дефицит материалов следующего проекта поселения";
+        }
+        if (proposal == GoalPlanner.Goal.MINE && "FOOD".equals(selectedResource)) {
             proposal = GoalPlanner.Goal.HUNT;
         }
         if (proposal == GoalPlanner.Goal.MINE) {
-            miningMode = switch (aiSuggestedResource) {
+            miningMode = switch (selectedResource) {
                 case "STONE" -> "stone";
                 case "COAL" -> "coal";
                 case "IRON" -> "iron";
