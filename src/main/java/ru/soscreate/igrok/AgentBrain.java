@@ -1235,7 +1235,9 @@ final class AgentBrain {
                 || plugin.houseBuilder().isBuilding()) return false;
 
         Player requester = Bukkit.getPlayer(playerId);
-        if (directOrder && requester != null && requester.hasPermission("igrok.control")) return true;
+        boolean authorizedOrder = requester != null && (requester.hasPermission("igrok.control")
+                || ("build".equals(normalized) && requester.hasPermission("igrok.build")));
+        if (directOrder && authorizedOrder) return true;
 
         int trust = memory.trust(playerId);
         // Every request is evaluated, including gathering wood and stone. Personality,
