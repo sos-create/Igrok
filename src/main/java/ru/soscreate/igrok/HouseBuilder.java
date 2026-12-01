@@ -1167,6 +1167,7 @@ final class HouseBuilder {
     static boolean decorationBlueprintSelfTest() {
         HouseBuilder test = new HouseBuilder(null);
         test.wallMaterial = Material.OAK_PLANKS;
+        test.flowerMaterial = Material.POPPY;
         for (Material lighting : new Material[]{null, Material.TORCH}) {
             test.decorationLightMaterial = lighting;
             Set<String> distinctBlueprints = new HashSet<>();
@@ -1499,20 +1500,30 @@ final class HouseBuilder {
                 if (decorationLightMaterial != null) add(0, 4, 0, decorationLightMaterial);
             }
             case 5 -> {
-                // Garden gazebo: compact paved floor, corner supports and a canopy.
-                for (int x = -1; x <= 1; x++) {
-                    for (int z = -1; z <= 1; z++) add(x, 0, z, Material.COBBLESTONE);
+                // Four flower beds around a cross-shaped stone path and corner trellises.
+                for (int x = -2; x <= 2; x++) {
+                    for (int z = -2; z <= 2; z++) {
+                        if (x == 0 || z == 0) {
+                            add(x, 0, z, Material.COBBLESTONE);
+                        } else if (Math.abs(x) == 2 || Math.abs(z) == 2) {
+                            add(x, 0, z, wallMaterial);
+                        }
+                    }
                 }
-                for (int x : new int[]{-1, 1}) {
-                    for (int z : new int[]{-1, 1}) {
+                for (int x : new int[]{-2, 2}) {
+                    for (int z : new int[]{-2, 2}) {
                         add(x, 1, z, wallMaterial);
                         add(x, 2, z, wallMaterial);
+                        if (decorationLightMaterial != null) {
+                            add(x, 3, z, decorationLightMaterial);
+                        }
                     }
                 }
-                for (int x = -1; x <= 1; x++) {
-                    for (int z = -1; z <= 1; z++) {
-                        if (Math.abs(x) == 1 || Math.abs(z) == 1) add(x, 3, z, wallMaterial);
-                    }
+                if (flowerMaterial != null) {
+                    add(-1, 0, -1, flowerMaterial);
+                    add(-1, 0, 1, flowerMaterial);
+                    add(1, 0, -1, flowerMaterial);
+                    add(1, 0, 1, flowerMaterial);
                 }
             }
             case 6 -> {
