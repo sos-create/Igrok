@@ -638,9 +638,9 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
 
         // Natural terrain can vary by several blocks and tree leaves can extend
         // above the motion-blocking heightmap. Find the highest surface in the
-        // whole 9x9 footprint before laying a perfectly level test platform.
-        for (int x = centerX - 4; x <= centerX + 4; x++) {
-            for (int z = centerZ - 4; z <= centerZ + 4; z++) {
+        // whole 15x15 footprint before laying a perfectly level test platform.
+        for (int x = centerX - 7; x <= centerX + 7; x++) {
+            for (int z = centerZ - 7; z <= centerZ + 7; z++) {
                 if (!world.isChunkLoaded(x >> 4, z >> 4)
                         || !world.getWorldBorder().isInside(new Location(world, x + 0.5, floorY, z + 0.5))) {
                     getLogger().severe("[IgrokAI] DECORATION_SMOKE_TEST_FAILED: test pad is not in loaded chunks or world border.");
@@ -654,8 +654,8 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
             return;
         }
 
-        for (int x = centerX - 4; x <= centerX + 4; x++) {
-            for (int z = centerZ - 4; z <= centerZ + 4; z++) {
+        for (int x = centerX - 7; x <= centerX + 7; x++) {
+            for (int z = centerZ - 7; z <= centerZ + 7; z++) {
                 // Clear enough vertical space for the blueprint, then place a
                 // common solid floor at the exact same Y in every column.
                 int clearTo = Math.min(world.getMaxHeight() - 1, floorY + 40);
@@ -667,8 +667,8 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         }
 
         // Verify the exact invariant HouseBuilder.findSite/isSuitableSite needs.
-        for (int x = centerX - 4; x <= centerX + 4; x++) {
-            for (int z = centerZ - 4; z <= centerZ + 4; z++) {
+        for (int x = centerX - 7; x <= centerX + 7; x++) {
+            for (int z = centerZ - 7; z <= centerZ + 7; z++) {
                 if (world.getHighestBlockYAt(x, z) != floorY) {
                     getLogger().severe("[IgrokAI] DECORATION_SMOKE_TEST_FAILED: heightmap is not level at "
                             + x + "," + z + " expectedY=" + floorY
