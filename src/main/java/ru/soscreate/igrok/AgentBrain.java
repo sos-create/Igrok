@@ -1698,9 +1698,13 @@ final class AgentBrain {
 
     private void updateAlgorithmPlan(GoalPlanner.Goal selectedGoal, boolean builderActive) {
         String resource = selectedGoal == GoalPlanner.Goal.MINE ? miningMode : "NONE";
+        boolean housePlanReady = selectedGoal == GoalPlanner.Goal.IDLE
+                && "HOUSE_BUILD".equals(preferredAlgorithmCombo)
+                && hasReadyConstructionProject(plugin.controller().bukkitPlayer());
+        boolean authorizedBuild = shelterBuildOrderActive || persistentResourceSearchOrder
+                || builderActive || housePlanReady;
         AlgorithmOrchestrator.Plan next = AlgorithmOrchestrator.compose(selectedGoal, resource,
-                preferredAlgorithmCombo, shelterBuildOrderActive || persistentResourceSearchOrder,
-                builderActive, miningTarget != null);
+                preferredAlgorithmCombo, authorizedBuild, builderActive, miningTarget != null);
         boolean changed = activeAlgorithmPlan == null
                 || activeAlgorithmPlan.goal() != next.goal()
                 || activeAlgorithmPlan.combo() != next.combo()
@@ -1720,6 +1724,12 @@ final class AgentBrain {
 
     AlgorithmOrchestrator.Plan activeAlgorithmPlan() {
         return activeAlgorithmPlan;
+    }
+
+    private boolean hasReadyConstructionProject(Player bot) {
+        if (bot == null || !bot.isOnline() || plugin.houseBuilder().isBuilding()) return false;
+        HouseBuilder builder = plugin.houseBuilder();
+        return builder.hasCompleted() ? builder.canBuildProject(bot) : builder.canBuild(bot);
     }
 
     private void ensureAlgorithmPlanFor(GoalPlanner.Goal selectedGoal, boolean builderActive) {
@@ -1956,7 +1966,10 @@ final class AgentBrain {
                 || (chosen == GoalPlanner.Goal.HUNT && foodTarget == null);
         if (!replaceableGoal || manualOrderActive || followed != null
                 || threat != null || tickCounter > aiSuggestionExpiresTick
-                || aiSuggestedGoal == null || aiSuggestedGoal == GoalPlanner.Goal.IDLE
+                || aiSuggestedGoal == null
+                || (aiSuggestedGoal == GoalPlanner.Goal.IDLE
+                    && !("HOUSE_BUILD".equals(aiSuggestedCombo)
+                        && hasReadyConstructionProject(plugin.controller().bukkitPlayer()))
                 || aiSuggestedGoal == GoalPlanner.Goal.FLEE
                 || aiSuggestedGoal == GoalPlanner.Goal.DEFEND
                 || aiSuggestedGoal == GoalPlanner.Goal.FOLLOW) return chosen;
