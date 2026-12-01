@@ -1984,8 +1984,21 @@ final class AgentBrain {
             miningRequested = true;
             miningTarget = null;
             miningTicks = 0;
+            minedThisTask = 0;
+            miningTargetProspecting = false;
+            persistentResourceSearchOrder = false;
+            explorationRequested = false;
+            exploreTarget = null;
+            nextSearchTick = tickCounter;
             resetProspectingForNewOrder();
         } else if (proposal == GoalPlanner.Goal.EXPLORE) {
+            miningRequested = false;
+            miningTarget = null;
+            miningTicks = 0;
+            miningTargetProspecting = false;
+            persistentResourceSearchOrder = false;
+            resetProspectingForNewOrder();
+            nextSearchTick = tickCounter;
             explorationRequested = true;
             exploreTarget = null;
         }
