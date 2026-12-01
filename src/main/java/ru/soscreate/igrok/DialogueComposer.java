@@ -4,6 +4,8 @@ import org.bukkit.entity.Player;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -13,6 +15,9 @@ final class DialogueComposer {
     private final CompanionDialogue companion;
     private final Map<UUID, String> previousReplyBases = new LinkedHashMap<>(16, 0.75F, true);
     private final Map<UUID, Integer> repeatedReplyCounts = new LinkedHashMap<>(16, 0.75F, true);
+    // When a curated personality answer matches, keep the local answer rather
+    // than allowing the asynchronous language model to overwrite it.
+    private final Set<UUID> companionReplies = new HashSet<>();
 
     DialogueComposer(IgrokPlugin plugin) {
         this.plugin = plugin;
@@ -21,6 +26,7 @@ final class DialogueComposer {
 
     String reply(Player player, String originalMessage, CognitiveNetwork.Analysis thought) {
         UUID id = player.getUniqueId();
+        companionReplies.remove(id);
         AgentMemory memory = plugin.brain().memory();
         LanguageProcessor.Parsed parsed = thought.parsed();
         String name = player.getName();
@@ -53,6 +59,7 @@ final class DialogueComposer {
 
         String companionResponse = companion.reply(player, originalMessage);
         if (companionResponse != null) {
+            companionReplies.add(id);
             return avoidImmediateRepeat(id, companionResponse);
         }
 
@@ -123,6 +130,10 @@ final class DialogueComposer {
             case GENERAL -> general(player, originalMessage, thought);
         };
         return avoidImmediateRepeat(id, response);
+    }
+
+    boolean consumeCompanionReply(UUID id) {
+        return companionReplies.remove(id);
     }
 
     private String avoidImmediateRepeat(UUID playerId, String response) {
