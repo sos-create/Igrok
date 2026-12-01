@@ -83,6 +83,17 @@ final class AlgorithmOrchestrator {
         boolean accepted = requested == selected && requested != Combo.AUTO;
         List<Algorithm> steps = new ArrayList<>();
 
+        if (selected == Combo.HOUSE_BUILD) {
+            steps.add(Algorithm.OBSERVE_WORLD);
+            steps.add(Algorithm.VALIDATE_BLUEPRINT_MATERIALS);
+            steps.add(Algorithm.SELECT_SAFE_HOME_SITE);
+            steps.add(Algorithm.PLAN_ASTAR_ROUTE);
+            steps.add(Algorithm.WALK_WITH_COLLISION_CHECKS);
+            steps.add(Algorithm.PLACE_BLUEPRINT_BLOCKS);
+            return new Plan(safeGoal, mode, Combo.HOUSE_BUILD, steps, accepted,
+                    "проверить точный чертёж и материалы, выбрать безопасную площадку, подойти и строить блок за блоком");
+        }
+
         if (builderActive) {
             steps.add(Algorithm.SELECT_SAFE_HOME_SITE);
             steps.add(Algorithm.VALIDATE_BLUEPRINT_MATERIALS);
@@ -265,6 +276,7 @@ final class AlgorithmOrchestrator {
         Plan explore = compose(GoalPlanner.Goal.EXPLORE, "NONE", "SAFE_EXPLORE", false, false, false);
         Plan invalid = compose(GoalPlanner.Goal.MINE, "WOOD", "ORE_STAIRCASE", false, false, false);
         Plan build = compose(GoalPlanner.Goal.IDLE, "NONE", "HOUSE_BUILD", true, true, false);
+        Plan readyBuild = compose(GoalPlanner.Goal.IDLE, "NONE", "HOUSE_BUILD", true, false, false);
         Plan unsolicitedBuild = compose(GoalPlanner.Goal.EXPLORE, "NONE", "HOUSE_BUILD", false, false, false);
         Plan rest = compose(GoalPlanner.Goal.SLEEP, "NONE", "NIGHT_REST", false, false, false);
         Plan flee = compose(GoalPlanner.Goal.FLEE, "NONE", "TREE_HARVEST", false, false, false);
@@ -284,6 +296,7 @@ final class AlgorithmOrchestrator {
                 && explore.contains(Algorithm.JUMP_SINGLE_SAFE_GAP)
                 && invalid.combo() == Combo.TREE_HARVEST && !invalid.neuralComboAccepted()
                 && build.contains(Algorithm.PLACE_BLUEPRINT_BLOCKS)
+                && readyBuild.contains(Algorithm.PLACE_BLUEPRINT_BLOCKS)
                 && unsolicitedBuild.combo() == Combo.SAFE_EXPLORE
                 && !unsolicitedBuild.neuralComboAccepted()
                 && rest.combo() == Combo.NIGHT_REST
