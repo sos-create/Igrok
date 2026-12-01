@@ -2309,7 +2309,8 @@ final class AgentBrain {
                 miningTarget = findMiningTarget(bot);
                 miningTargetProspecting = false;
                 if (miningTarget == null && activeAlgorithmPlan != null
-                        && activeAlgorithmPlan.contains(AlgorithmOrchestrator.Algorithm.DIG_SUPPORTED_STAIRCASE)) {
+                        && (activeAlgorithmPlan.contains(AlgorithmOrchestrator.Algorithm.DIG_SUPPORTED_STAIRCASE)
+                            || activeAlgorithmPlan.contains(AlgorithmOrchestrator.Algorithm.DIG_LEVEL_PASSAGE))) {
                     miningTarget = findProspectingTarget(bot);
                     miningTargetProspecting = miningTarget != null;
                 }
