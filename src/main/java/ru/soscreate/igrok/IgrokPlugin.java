@@ -84,6 +84,8 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
     private final Map<UUID, Long> lastExplorationObservation =
             new java.util.LinkedHashMap<>(64, 0.75F, true);
     private final Map<String, Long> runtimeErrorLogTimes = new ConcurrentHashMap<>();
+    private final AtomicBoolean persistentSaveInProgress = new AtomicBoolean();
+    private final AtomicBoolean persistentSaveRequested = new AtomicBoolean();
 
     @Override
     public void onEnable() {
@@ -226,7 +228,7 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         Bukkit.getPluginManager().registerEvents(socialLife, this);
         brainTask = Bukkit.getScheduler().runTaskTimer(this, () -> runSafely("brain", brain::tick), 2L, 2L);
         memorySaveTask = Bukkit.getScheduler().runTaskTimer(this, () -> runSafely("memory-save", memory::save), 6000L, 6000L);
-        stateSaveTask = Bukkit.getScheduler().runTaskTimer(this, () -> runSafely("state-save", this::savePersistentState), 600L, 600L);
+        stateSaveTask = Bukkit.getScheduler().runTaskTimer(this, () -> runSafely("state-save", this::savePersistentState), 1200L, 1200L);
         cognitionSaveTask = Bukkit.getScheduler().runTaskTimer(this, () -> runSafely("cognition-save", cognition::save), 6000L, 6000L);
         inventorySaveTask = Bukkit.getScheduler().runTaskTimer(this, () -> runSafely("inventory-save", controller::saveInventory), 6000L, 6000L);
         // A fake ServerPlayer does not have a real client lifecycle. Watchdog
@@ -1026,24 +1028,48 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
 
     private void savePersistentState() {
         if (stateData == null) return;
-        if (brain != null) brain.saveState(stateData);
-        if (houseBuilder != null) houseBuilder.saveState(stateData);
-        if (skills != null) skills.save();
-        Player bot = controller == null ? null : controller.bukkitPlayer();
-        if (bot != null) {
-            Location loc = bot.getLocation();
-            stateData.set("bot.world", loc.getWorld().getName());
-            stateData.set("bot.x", loc.getX());
-            stateData.set("bot.y", loc.getY());
-            stateData.set("bot.z", loc.getZ());
-            stateData.set("bot.yaw", loc.getYaw());
-            stateData.set("bot.pitch", loc.getPitch());
+        if (!persistentSaveInProgress.compareAndSet(false, true)) {
+            persistentSaveRequested.set(true);
+            return;
         }
+
         try {
-            if (!getDataFolder().exists() && !getDataFolder().mkdirs()) return;
-            stateData.save(stateFile);
-        } catch (IOException error) {
-            getLogger().severe("Could not save Igrok state: " + error.getMessage());
+            // Bukkit/world state is captured on the server thread. Only immutable
+            // serialized text is handed to the disk worker below.
+            if (brain != null) brain.saveState(stateData);
+            if (houseBuilder != null) houseBuilder.saveState(stateData);
+            if (skills != null) skills.save();
+            Player bot = controller == null ? null : controller.bukkitPlayer();
+            if (bot != null) {
+                Location loc = bot.getLocation();
+                stateData.set("bot.world", loc.getWorld().getName());
+                stateData.set("bot.x", loc.getX());
+                stateData.set("bot.y", loc.getY());
+                stateData.set("bot.z", loc.getZ());
+                stateData.set("bot.yaw", loc.getYaw());
+                stateData.set("bot.pitch", loc.getPitch());
+            }
+            String snapshot = stateData.saveToString();
+            File target = stateFile;
+            AsyncFileWriter.execute(() -> {
+                try {
+                    AsyncFileWriter.writeTextAtomically(target, snapshot);
+                } catch (IOException error) {
+                    getLogger().severe("Could not save Igrok state: " + error.getMessage());
+                } finally {
+                    persistentSaveInProgress.set(false);
+                    if (persistentSaveRequested.getAndSet(false) && isEnabled()) {
+                        try {
+                            Bukkit.getScheduler().runTask(this, this::savePersistentState);
+                        } catch (IllegalPluginAccessException ignored) {
+                            // The server is shutting down.
+                        }
+                    }
+                }
+            });
+        } catch (RuntimeException error) {
+            persistentSaveInProgress.set(false);
+            throw error;
         }
     }
 
