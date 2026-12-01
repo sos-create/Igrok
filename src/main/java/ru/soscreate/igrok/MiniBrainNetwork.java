@@ -38,6 +38,8 @@ final class MiniBrainNetwork {
     private long samples;
     private boolean initialized;
     private boolean modelDirty;
+    private long modelRevision;
+    private boolean modelSaveInProgress;
     private long lastTrainingMillis;
     private long lastPredictionMillis;
     private double[] cachedInput;
@@ -71,6 +73,7 @@ final class MiniBrainNetwork {
         init(w3, random, (float) Math.sqrt(2.0 / HIDDEN_2));
         initialized = true;
         modelDirty = true;
+        modelRevision++;
         cachedPrediction = null;
     }
 
@@ -165,6 +168,7 @@ final class MiniBrainNetwork {
         }
         samples++;
         modelDirty = true;
+        modelRevision++;
         cachedPrediction = null;
     }
 
@@ -370,34 +374,69 @@ final class MiniBrainNetwork {
         return Math.max(min, Math.min(max, value));
     }
 
+    private record ModelSnapshot(long revision, long samples,
+                                 float[][] w1, float[] b1,
+                                 float[][] w2, float[] b2,
+                                 float[][] w3, float[] b3) { }
+
     synchronized void saveState(YamlConfiguration state) {
         persistReplay(pendingRewards, state);
         if (modelFile == null || !initialized || (!modelDirty && modelFile.isFile())) return;
-        // Saving never starts back-propagation on Paper's main thread. Untrained
-        // reward samples are written into agent-state.yml and replayed next time.
-        writeModelToDisk();
+        scheduleModelSave();
     }
 
-    private boolean writeModelToDisk() {
+    /**
+     * Copy the compact policy weights while holding the model lock, then perform
+     * all filesystem work on the dedicated persistence thread. The live network
+     * is never locked while a slow disk is writing.
+     */
+    private void scheduleModelSave() {
+        if (modelSaveInProgress || !modelDirty || !initialized || modelFile == null) return;
+        modelSaveInProgress = true;
+        ModelSnapshot snapshot = new ModelSnapshot(modelRevision, samples,
+                copy(w1), b1.clone(), copy(w2), b2.clone(), copy(w3), b3.clone());
+
+        AsyncFileWriter.execute(() -> {
+            boolean saved = writeModelToDisk(snapshot);
+            synchronized (MiniBrainNetwork.this) {
+                modelSaveInProgress = false;
+                if (saved && modelRevision == snapshot.revision()) modelDirty = false;
+                // Training may have updated the live network during the write.
+                // Queue a fresh immutable snapshot after the older one completes.
+                if (saved && modelDirty) scheduleModelSave();
+            }
+        });
+    }
+
+    private static float[][] copy(float[][] source) {
+        float[][] result = new float[source.length][];
+        for (int i = 0; i < source.length; i++) result[i] = source[i].clone();
+        return result;
+    }
+
+    private boolean writeModelToDisk(ModelSnapshot snapshot) {
         File parent = modelFile.getParentFile();
         if (parent == null) return false;
         File temporary = new File(parent, modelFile.getName() + ".tmp");
         try {
             if (!parent.exists() && !parent.mkdirs()) return false;
-            try (DataOutputStream out = new DataOutputStream(new BufferedOutputStream(new FileOutputStream(temporary)))) {
+            try (DataOutputStream out = new DataOutputStream(
+                    new BufferedOutputStream(new FileOutputStream(temporary)))) {
                 out.writeInt(FORMAT_VERSION);
-                out.writeLong(samples);
-                write(out, w1); write(out, b1); write(out, w2); write(out, b2); write(out, w3); write(out, b3);
+                out.writeLong(snapshot.samples());
+                write(out, snapshot.w1()); write(out, snapshot.b1());
+                write(out, snapshot.w2()); write(out, snapshot.b2());
+                write(out, snapshot.w3()); write(out, snapshot.b3());
             }
             if (temporary.length() != EXPECTED_MODEL_BYTES)
                 throw new IOException("temporary neural model has unexpected size " + temporary.length());
             replaceFileWithWindowsFallback(temporary, modelFile);
             if (modelFile.length() != EXPECTED_MODEL_BYTES)
                 throw new IOException("saved neural model size verification failed");
-            modelDirty = false;
             return true;
         } catch (IOException error) {
-            org.bukkit.Bukkit.getLogger().warning("[Igrok] Не удалось сохранить нейросеть: " + error.getMessage());
+            org.bukkit.Bukkit.getLogger().warning(
+                    "[Igrok] Не удалось сохранить нейросеть: " + error.getMessage());
             return false;
         }
     }
