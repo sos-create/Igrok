@@ -36,6 +36,7 @@ final class AgentNavigator {
 
     private final Player bot;
     private final AgentSkillBook skills;
+    private final SurvivalController survival;
     private final List<Node> path = new ArrayList<>();
     /** Landing nodes whose previous A* edge crosses exactly one unsupported block. */
     private final Set<Node> gapJumpTargets = new HashSet<>();
@@ -44,6 +45,9 @@ final class AgentNavigator {
     // Temporarily blacklist that next cell so A* chooses another side instead of retrying it.
     private final Map<Node, Integer> blockedNodesUntil = new HashMap<>();
     private final Map<Node, Integer> blockedNodeFailures = new HashMap<>();
+    private Block obstacleTarget;
+    private int obstacleBreakTicks;
+    private int obstacleBreakCooldown;
     private Node plannedDestination;
     private int pathIndex;
     private int stuckTicks;
@@ -96,12 +100,17 @@ final class AgentNavigator {
     }
 
     AgentNavigator(Player bot) {
-        this(bot, null);
+        this(bot, null, null);
     }
 
     AgentNavigator(Player bot, AgentSkillBook skills) {
+        this(bot, skills, null);
+    }
+
+    AgentNavigator(Player bot, AgentSkillBook skills, SurvivalController survival) {
         this.bot = bot;
         this.skills = skills;
+        this.survival = survival;
     }
 
     private int pathSearchBudget() {
@@ -204,6 +213,7 @@ final class AgentNavigator {
                     retryCooldown = 2;
                     return true;
                 }
+                if (tryClearObstacleAhead(destination)) return true;
                 lastPathFailure = "astar-no-route-and-no-safe-local-step";
                 failPath();
                 return false;
@@ -359,6 +369,9 @@ final class AgentNavigator {
         }
         previousPosition = now.clone();
         if (stuckTicks > 8) {
+            // Detour was attempted first. When every checked step is blocked,
+            // clear only a visible, natural, low-hardness block in the travel lane.
+            if (tryClearObstacleAhead(destination)) return true;
             if (pathIndex < path.size()) markBlocked(path.get(pathIndex));
             path.clear();
             gapJumpTargets.clear();
@@ -500,6 +513,9 @@ final class AgentNavigator {
         plannedDestination = null;
         jumpPrimedNode = null;
         jumpStartedTick = Integer.MIN_VALUE;
+        obstacleTarget = null;
+        obstacleBreakTicks = 0;
+        obstacleBreakCooldown = 0;
         blockedNodesUntil.clear();
         blockedNodeFailures.clear();
         stuckTicks = 0;
@@ -1094,6 +1110,153 @@ final class AgentNavigator {
             }
         }
         return true;
+    }
+
+    private boolean tryClearObstacleAhead(Location destination) {
+        if (survival == null || destination == null || destination.getWorld() != bot.getWorld()) return false;
+        if (obstacleBreakCooldown > 0 && obstacleTarget == null) {
+            obstacleBreakCooldown--;
+            return false;
+        }
+
+        Block target = obstacleTarget;
+        if (target == null || target.getType().isAir()) {
+            Location position = bot.getLocation();
+            Vector direction = destination.toVector().subtract(position.toVector());
+            direction.setY(0.0);
+            if (direction.lengthSquared() < 0.01) return false;
+            direction.normalize();
+            Vector side = new Vector(-direction.getZ(), 0.0, direction.getX());
+
+            double bestDistance = Double.POSITIVE_INFINITY;
+            Block best = null;
+            // Small forward fan only: no chunk loads and no broad world scan.
+            for (double forward = 0.85; forward <= 2.45; forward += 0.40) {
+                for (int lane = -1; lane <= 1; lane++) {
+                    double x = position.getX() + direction.getX() * forward + side.getX() * lane * 0.34;
+                    double z = position.getZ() + direction.getZ() * forward + side.getZ() * lane * 0.34;
+                    int blockX = (int) Math.floor(x);
+                    int blockZ = (int) Math.floor(z);
+                    if (!bot.getWorld().isChunkLoaded(blockX >> 4, blockZ >> 4)) continue;
+                    for (int y = position.getBlockY(); y <= position.getBlockY() + 1; y++) {
+                        if (y < bot.getWorld().getMinHeight() || y >= bot.getWorld().getMaxHeight()) continue;
+                        Block candidate = bot.getWorld().getBlockAt(blockX, y, blockZ);
+                        if (!isSafeNavigationObstacle(candidate.getType())
+                                || !BlockPerception.canSee(bot.getEyeLocation(), candidate, 4.5)) continue;
+                        double distance = candidate.getLocation().add(0.5, 0.5, 0.5)
+                                .distanceSquared(bot.getEyeLocation());
+                        if (distance < bestDistance) {
+                            bestDistance = distance;
+                            best = candidate;
+                        }
+                    }
+                }
+            }
+            target = best;
+            if (target == null) {
+                obstacleBreakTicks = 0;
+                obstacleTarget = null;
+                return false;
+            }
+            obstacleTarget = target;
+            obstacleBreakTicks = 0;
+        }
+
+        if (target.getWorld() != bot.getWorld() || target.getType().isAir()
+                || !isSafeNavigationObstacle(target.getType())) {
+            obstacleTarget = null;
+            obstacleBreakTicks = 0;
+            return false;
+        }
+        Location center = target.getLocation().add(0.5, 0.5, 0.5);
+        if (center.distanceSquared(bot.getEyeLocation()) > 4.5 * 4.5
+                || !BlockPerception.canSee(bot.getEyeLocation(), target, 4.5)) {
+            obstacleTarget = null;
+            obstacleBreakTicks = 0;
+            obstacleBreakCooldown = 4;
+            return false;
+        }
+
+        String blockName = target.getType().name();
+        String tool = blockName.endsWith("_LOG") || blockName.endsWith("_LEAVES")
+                ? "AXE"
+                : switch (blockName) {
+                    case "DIRT", "COARSE_DIRT", "ROOTED_DIRT", "GRASS_BLOCK", "PODZOL",
+                            "MYCELIUM", "SAND", "RED_SAND", "GRAVEL", "CLAY", "MUD",
+                            "SOUL_SAND", "SOUL_SOIL", "SNOW_BLOCK" -> "SHOVEL";
+                    default -> "PICKAXE";
+                };
+        survival.equipBestTool(bot, tool);
+        Vector look = center.toVector().subtract(bot.getEyeLocation().toVector());
+        double horizontal = Math.sqrt(look.getX() * look.getX() + look.getZ() * look.getZ());
+        if (horizontal > 0.001) {
+            float yaw = (float) Math.toDegrees(Math.atan2(-look.getX(), look.getZ()));
+            turnToward(yaw);
+        }
+
+        int requiredTicks = Math.max(12, survival.breakTicks(bot, target.getType(), 28));
+        obstacleBreakTicks++;
+        float progress = Math.min(0.95F, obstacleBreakTicks / (float) requiredTicks);
+        if (bot.getTicksLived() % 4 == 0) {
+            for (Player viewer : bot.getWorld().getPlayers()) {
+                if (viewer != bot && viewer.getLocation().distanceSquared(center) <= 144.0) {
+                    viewer.sendBlockDamage(center, progress, bot);
+                }
+            }
+            bot.swingMainHand();
+        }
+        lastPathFailure = "clearing-natural-obstacle=" + blockName;
+        if (obstacleBreakTicks < requiredTicks) return true;
+
+        // Player#breakBlock fires BlockBreakEvent, so region-protection plugins
+        // retain the final authority and can refuse the action.
+        boolean broken = bot.breakBlock(target);
+        if (!broken) {
+            markBlocked(new Node(target.getX(), target.getY() + 1, target.getZ()));
+            lastPathFailure = "obstacle-break-denied=" + blockName;
+        } else {
+            lastPathFailure = "obstacle-cleared=" + blockName;
+        }
+        obstacleTarget = null;
+        obstacleBreakTicks = 0;
+        obstacleBreakCooldown = 6;
+        path.clear();
+        gapJumpTargets.clear();
+        pathIndex = 0;
+        plannedDestination = null;
+        cachedGoal = null;
+        stuckTicks = 0;
+        retryCooldown = 2;
+        clearMovementIntent();
+        return true;
+    }
+
+    /** Only low-risk natural terrain is eligible; player-built blocks and containers are never candidates. */
+    private static boolean isSafeNavigationObstacle(Material material) {
+        if (material == null || !material.isBlock() || !material.isSolid()
+                || material.getHardness() < 0.0F || material.getHardness() > 5.0F) return false;
+        String name = material.name();
+        if (name.endsWith("_LOG") || name.endsWith("_LEAVES")) return true;
+        return switch (name) {
+            case "STONE", "COBBLESTONE", "MOSSY_COBBLESTONE", "DEEPSLATE",
+                    "COBBLED_DEEPSLATE", "TUFF", "CALCITE", "GRANITE", "DIORITE",
+                    "ANDESITE", "DIRT", "COARSE_DIRT", "ROOTED_DIRT", "GRASS_BLOCK",
+                    "PODZOL", "MYCELIUM", "MUD", "CLAY", "SAND", "RED_SAND", "GRAVEL",
+                    "NETHERRACK", "END_STONE", "BLACKSTONE", "BASALT", "SOUL_SAND",
+                    "SOUL_SOIL", "MOSS_BLOCK", "DRIPSTONE_BLOCK", "SNOW_BLOCK",
+                    "PACKED_ICE", "ICE" -> true;
+            default -> false;
+        };
+    }
+
+    static boolean obstacleBreakPolicySelfTest() {
+        return isSafeNavigationObstacle(Material.STONE)
+                && isSafeNavigationObstacle(Material.DIRT)
+                && isSafeNavigationObstacle(Material.OAK_LOG)
+                && !isSafeNavigationObstacle(Material.CHEST)
+                && !isSafeNavigationObstacle(Material.OBSIDIAN)
+                && !isSafeNavigationObstacle(Material.BEDROCK)
+                && !isSafeNavigationObstacle(Material.TNT);
     }
 
     private void markBlocked(Node node) {
