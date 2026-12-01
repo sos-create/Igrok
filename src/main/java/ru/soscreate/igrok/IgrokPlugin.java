@@ -114,6 +114,8 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
             getConfig().set("brain.mining.prospecting.max-steps-per-tunnel", 48);
         if (!getConfig().contains("brain.mining.prospecting.max-blocks-per-tunnel"))
             getConfig().set("brain.mining.prospecting.max-blocks-per-tunnel", 96);
+        if (getConfig().getInt("building.max-decorative-projects", 6) == 6)
+            getConfig().set("building.max-decorative-projects", 8);
         // Apply the existing expanded Overworld bounds at STARTUP, before Paper
         // constructs chunks from region files.
         saveConfig();
