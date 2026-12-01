@@ -209,6 +209,10 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
             throw new IllegalStateException("Igrok route/risk A* policy self-test failed");
         }
         getLogger().info("[IgrokAI] ROUTE_RISK_ASTAR_SELF_TEST_OK");
+        if (!AgentNavigator.obstacleBreakPolicySelfTest()) {
+            throw new IllegalStateException("Igrok obstacle-break safety self-test failed");
+        }
+        getLogger().info("[IgrokAI] OBSTACLE_BREAK_POLICY_SELF_TEST_OK naturalBlocksOnly=true");
         if (!AgentNavigator.singleGapJumpSelfTest()) {
             throw new IllegalStateException("Igrok single-gap jump planning self-test failed");
         }
