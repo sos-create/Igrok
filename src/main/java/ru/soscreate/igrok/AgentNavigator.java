@@ -537,7 +537,8 @@ final class AgentNavigator {
         cachedGoal = null;
         finalGoal = null;
         goalLookupCooldown = 0;
-        routeLegs = 0;
+        // Keep the completed route's segment count for diagnostics. A new
+        // destination resets it in moveTo() before planning its first A* leg.
         lastTurnUpdateTick = Integer.MIN_VALUE;
     }
 
