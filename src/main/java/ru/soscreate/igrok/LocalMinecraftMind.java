@@ -32,7 +32,7 @@ import java.util.logging.Level;
  */
 final class LocalMinecraftMind implements AutoCloseable {
     record Answer(String reply) { }
-    record GameDecision(String goal, String resource, String reason) { }
+    record GameDecision(String goal, String resource, String combo, String reason) { }
     private record DialogueExample(String normalized, String original) { }
 
     private static final String MODEL_FILE = "qwen2.5-1.5b-instruct-q3_k_m.gguf";
@@ -104,9 +104,10 @@ final class LocalMinecraftMind implements AutoCloseable {
                         throw new IllegalStateException("llama.cpp returned an empty runtime self-test");
                     }
                     GameDecision parserProbe = parseDecision(
-                            "GOAL=HUNT RESOURCE=stone REASON=Найти древесину и вернуться.");
+                            "GOAL=HUNT RESOURCE=stone COMBO=HUNT_AND_COOK REASON=Найти пищу и вернуться.");
                     if (parserProbe == null || !"HUNT".equals(parserProbe.goal())
-                            || !"STONE".equals(parserProbe.resource())) {
+                            || !"STONE".equals(parserProbe.resource())
+                            || !"HUNT_AND_COOK".equals(parserProbe.combo())) {
                         throw new IllegalStateException("Strategic response parser self-test failed");
                     }
                     plugin.getLogger().info("[IgrokAI] STRATEGIC_PARSER_SELF_TEST_OK");
@@ -184,15 +185,20 @@ final class LocalMinecraftMind implements AutoCloseable {
                 <|im_start|>system
                 Ты — стратегический помощник автономного игрока Minecraft.
                 Сначала безопасность. Затем точный дефицит активного дома/проекта и рецепты.
-                Не хватает дерева — MINE + WOOD; камня — MINE + STONE; угля — MINE + COAL;
-                железа — MINE + IRON. Если нужного ресурса нет поблизости, выбери EXPLORE.
-                Не повторяй опасные маршруты и не выдумывай ресурсы.
-                IDLE выбирай только для крафта, сна или готового к строительству проекта.
+                Ты выбираешь не клавиши и не блоки напрямую, а комбинацию проверенных игровых алгоритмов.
+                Алгоритмы сами видят блоки, считают маршруты A*, идут обычной физикой, прыгают через безопасную одиночную яму,
+                добывают блоки через реальные инструменты и строят по чертежу. Не предлагай действие, которому не хватает фактов.
+                Не хватает дерева — MINE + WOOD + TREE_HARVEST; камня/руды — MINE + STONE/IRON/COAL + ORE_STAIRCASE.
+                Для новой местности — EXPLORE + SAFE_EXPLORE; для животной пищи — HUNT + HUNT_AND_COOK.
+                Если есть точный дефицит дома, выбери добычу нужного ресурса или EXPLORE, не IDLE.
+                IDLE выбирай только когда реально нечего делать кроме крафта/ожидания сна.
                 GOAL: IDLE, EXPLORE, MINE, HUNT, SLEEP.
                 RESOURCE: WOOD, STONE, COAL, IRON, FOOD, NONE.
-                Выведи ровно три короткие строки:
+                COMBO: AUTO, SAFE_EXPLORE, TREE_HARVEST, ORE_STAIRCASE, HOUSE_BUILD, HUNT_AND_COOK, SURVIVAL_RECOVERY.
+                Выведи ровно четыре короткие строки:
                 GOAL=...
                 RESOURCE=...
+                COMBO=...
                 REASON=краткая причина по-русски
                 <|im_end|>
                 <|im_start|>user
@@ -485,10 +491,16 @@ final class LocalMinecraftMind implements AutoCloseable {
         String resource = resourceMatcher.find()
                 ? resourceMatcher.group(1).toUpperCase(Locale.ROOT) : "NONE";
 
+        java.util.regex.Matcher comboMatcher = java.util.regex.Pattern.compile(
+                "(?i)\\bCOMBO\\s*(?:=|:)\\s*(AUTO|SAFE_EXPLORE|TREE_HARVEST|ORE_STAIRCASE|HOUSE_BUILD|HUNT_AND_COOK|SURVIVAL_RECOVERY)\\b")
+                .matcher(output);
+        String combo = comboMatcher.find()
+                ? comboMatcher.group(1).toUpperCase(Locale.ROOT) : "AUTO";
+
         java.util.regex.Matcher reasonMatcher = java.util.regex.Pattern.compile(
                 "(?is)\\bREASON\\s*(?:=|:)\\s*(.*)$").matcher(output);
         String reason = reasonMatcher.find() ? safe(reasonMatcher.group(1), 180) : "";
-        return new GameDecision(goal, resource, reason);
+        return new GameDecision(goal, resource, combo, reason);
     }
 
     private static String cleanAnswer(String value) {
