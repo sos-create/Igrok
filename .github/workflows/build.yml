@@ -75,9 +75,9 @@ jobs:
       - name: Verify embedded model and shaded llama.cpp runtime
         shell: bash
         run: |
-          grep -Fq "version: 1.4.2" src/main/resources/plugin.yml
-          grep -Fq 'version = "1.4.2"' build.gradle
-          JAR="build/libs/Igrok-1.4.2.jar"
+          grep -Fq "version: 1.4.3" src/main/resources/plugin.yml
+          grep -Fq 'version = "1.4.3"' build.gradle
+          JAR="build/libs/Igrok-1.4.3.jar"
           test -f "$JAR"
           SIZE="$(stat -c%s "$JAR")"
           echo "Self-contained Igrok JAR size: $SIZE bytes"
@@ -104,7 +104,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Igrok-Paper-1.21.4
-          path: build/libs/Igrok-1.4.2.jar
+          path: build/libs/Igrok-1.4.3.jar
           compression-level: 0
           if-no-files-found: error
       - name: Download Paper 1.21.4 build 232
@@ -119,7 +119,7 @@ jobs:
         run: |
           mkdir -p runtime/plugins
           cp paper-1.21.4-232.jar runtime/paper.jar
-          cp build/libs/Igrok-1.4.2.jar runtime/plugins/Igrok.jar
+          cp build/libs/Igrok-1.4.3.jar runtime/plugins/Igrok.jar
           printf 'eula=true\n' > runtime/eula.txt
           cat > runtime/server.properties <<'EOF'
           server-port=25565
@@ -136,7 +136,7 @@ jobs:
           EOF
           cd runtime
           set +e
-          /usr/bin/time -v timeout --signal=TERM --kill-after=190s 360s java -Digrok.test.ai=true -Digrok.test.respawn=true -Digrok.test.mining=true -Digrok.test.exploration=true -Digrok.test.decoration=true -Xms512M -Xmx2G -jar paper.jar --nogui > server.log 2> resource-usage.txt
+          /usr/bin/time -v timeout --signal=TERM --kill-after=190s 360s java -Digrok.test.ai=true -Digrok.test.respawn=true -Digrok.test.mining=true -Digrok.test.exploration=true -Digrok.test.route-segments=true -Digrok.test.decoration=true -Xms512M -Xmx2G -jar paper.jar --nogui > server.log 2> resource-usage.txt
           result=$?
           cat resource-usage.txt
           set -e
@@ -166,6 +166,7 @@ jobs:
           grep -Fq "[IgrokAI] LEARNING_REPLAY_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] BEHAVIOR_512_SELF_TEST_OK variants=512 policy=8x8x8" server.log
           grep -Fq "[IgrokAI] ROUTE_RISK_ASTAR_SELF_TEST_OK" server.log
+          grep -Fq "[IgrokAI] SEGMENTED_ROUTE_PLANNER_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] JUMP_STEP_ARC_SELF_TEST_OK samples=5 clearance=1.0" server.log
           grep -Fq "[IgrokAI] SPAWN_SURFACE_POLICY_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] MINECRAFT_POLICY_SELF_TEST_OK inputs=72 hidden=128x64 heads=26+8+5" server.log
@@ -176,6 +177,7 @@ jobs:
           grep -Fq "[IgrokAI] VISION_LINE_OF_SIGHT_SMOKE_TEST_OK exposed=true hiddenThroughWall=false" server.log
           grep -Fq "[IgrokAI] MINING_SMOKE_TEST_OK" server.log
           grep -Fq "[IgrokAI] EXPLORATION_SMOKE_TEST_OK" server.log
+          grep -Fq "[IgrokAI] SEGMENTED_ROUTE_SMOKE_TEST_OK" server.log
           grep -Fq "[IgrokAI] DECORATION_SMOKE_TEST_OK project=decor_1" server.log
           POLICY="plugins/Igrok/neural/brain.bin"
           test -f "$POLICY"
@@ -219,12 +221,12 @@ jobs:
       - name: Verify embedded model in distributable JAR
         shell: pwsh
         run: |
-          $jar = Get-Item "build/libs/Igrok-1.4.2.jar"
+          $jar = Get-Item "build/libs/Igrok-1.4.3.jar"
           if ($jar.Length -lt 900000000 -or $jar.Length -gt 1100000000) { throw "Self-contained JAR size is invalid: $($jar.Length)" }
           @'
           import zipfile, json
           from pathlib import Path
-          jar = Path("build/libs/Igrok-1.4.2.jar")
+          jar = Path("build/libs/Igrok-1.4.3.jar")
           with zipfile.ZipFile(jar) as archive:
               names = set(archive.namelist())
               assert any(name.startswith("de/kherud/llama/") for name in names), "llama.cpp runtime missing"
@@ -255,15 +257,15 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.4.2
+          tag_name: v1.4.3
           target_commitish: main
-          name: Igrok 1.4.2 — self-contained Qwen AI for Paper 1.21.4
+          name: Igrok 1.4.3 — self-contained Qwen AI for Paper 1.21.4
           body: |
-            Igrok 1.4.2 для Paper 1.21.4.
-            Сам GGUF-файл Qwen2.5-1.5B-Instruct Q3_K_M (~924 МБ) включён внутрь Igrok-1.4.2.jar и проверяется по SHA-256 при сборке и распаковке.
+            Igrok 1.4.3 для Paper 1.21.4.
+            Сам GGUF-файл Qwen2.5-1.5B-Instruct Q3_K_M (~924 МБ) включён внутрь Igrok-1.4.3.jar и проверяется по SHA-256 при сборке и распаковке.
             На игровом сервере не нужен доступ к Hugging Face и не требуется отдельный файл модели. При первом старте плагин распаковывает встроенные веса в plugins/Igrok/models/, так как llama.cpp работает с файлом на диске.
             CPU llama.cpp runtime также включён в JAR. Linux проверяет запуск Paper, извлечение модели, реальный вывод Qwen, добычу, исследование, строительство и смерть/возрождение; Windows проверяет самодостаточный JAR.
-          files: dist/Igrok-1.4.2.jar
+          files: dist/Igrok-1.4.3.jar
           fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
