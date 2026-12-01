@@ -2,7 +2,7 @@ name: Build Igrok
 
 on:
   push:
-    branches: ["main", "rewrite/model-free-agent-core"]
+    branches: ["main", "rewrite/model-free-agent-core", "feature/smart-survival-and-building-1.4.4"]
   pull_request:
     branches: ["main"]
   workflow_dispatch:
