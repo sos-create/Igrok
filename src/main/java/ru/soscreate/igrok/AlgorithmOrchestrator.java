@@ -19,6 +19,7 @@ final class AlgorithmOrchestrator {
         SMART_RESOURCE_SEARCH,
         HOUSE_BUILD,
         HUNT_AND_COOK,
+        NIGHT_REST,
         SURVIVAL_RECOVERY
     }
 
@@ -216,7 +217,8 @@ final class AlgorithmOrchestrator {
             case EXPLORE, FOLLOW -> Combo.SAFE_EXPLORE;
             case HUNT -> Combo.HUNT_AND_COOK;
             case FLEE, DEFEND -> Combo.SURVIVAL_RECOVERY;
-            case IDLE, SLEEP -> Combo.AUTO;
+            case IDLE -> Combo.AUTO;
+            case SLEEP -> Combo.NIGHT_REST;
             case MINE -> Combo.AUTO;
         };
     }
@@ -233,6 +235,7 @@ final class AlgorithmOrchestrator {
             case HOUSE_BUILD -> goal == GoalPlanner.Goal.IDLE || goal == GoalPlanner.Goal.EXPLORE
                     || goal == GoalPlanner.Goal.MINE;
             case HUNT_AND_COOK -> goal == GoalPlanner.Goal.HUNT;
+            case NIGHT_REST -> goal == GoalPlanner.Goal.SLEEP;
             case SURVIVAL_RECOVERY -> goal == GoalPlanner.Goal.FLEE || goal == GoalPlanner.Goal.DEFEND;
         };
     }
@@ -246,6 +249,7 @@ final class AlgorithmOrchestrator {
             case SAFE_EXPLORE -> "найти безопасную точку, построить A* маршрут, идти и перепланировать после препятствий";
             case HOUSE_BUILD -> "собрать точные материалы, подобрать ровную площадку и строить по проверенному чертежу";
             case HUNT_AND_COOK -> "найти пищу, безопасно приблизиться и добыть её";
+            case NIGHT_REST -> "оценить ночь, найти кровать и восстановить здоровье и голод";
             case SURVIVAL_RECOVERY -> "оценить угрозу и выполнять безопасное отступление/защиту";
             case AUTO -> "алгоритмический план для цели " + goal + ", ресурс " + resource;
         };
@@ -260,6 +264,7 @@ final class AlgorithmOrchestrator {
         Plan invalid = compose(GoalPlanner.Goal.MINE, "WOOD", "ORE_STAIRCASE", false, false, false);
         Plan build = compose(GoalPlanner.Goal.IDLE, "NONE", "HOUSE_BUILD", true, true, false);
         Plan unsolicitedBuild = compose(GoalPlanner.Goal.EXPLORE, "NONE", "HOUSE_BUILD", false, false, false);
+        Plan rest = compose(GoalPlanner.Goal.SLEEP, "NONE", "NIGHT_REST", false, false, false);
         Plan flee = compose(GoalPlanner.Goal.FLEE, "NONE", "TREE_HARVEST", false, false, false);
         return tree.combo() == Combo.TREE_HARVEST
                 && tree.contains(Algorithm.SELECT_VISIBLE_TREE_CLUSTER)
@@ -277,6 +282,9 @@ final class AlgorithmOrchestrator {
                 && build.contains(Algorithm.PLACE_BLUEPRINT_BLOCKS)
                 && unsolicitedBuild.combo() == Combo.SAFE_EXPLORE
                 && !unsolicitedBuild.neuralComboAccepted()
+                && rest.combo() == Combo.NIGHT_REST
+                && rest.contains(Algorithm.FIND_BED)
+                && rest.contains(Algorithm.SLEEP_AND_RECOVER)
                 && flee.combo() == Combo.SURVIVAL_RECOVERY
                 && flee.contains(Algorithm.RETREAT_FROM_THREAT)
                 && parseCombo("not-a-real-algorithm") == Combo.AUTO;
