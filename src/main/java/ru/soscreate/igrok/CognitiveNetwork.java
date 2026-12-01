@@ -331,7 +331,7 @@ final class CognitiveNetwork {
             synapses[from][intentNode] = clamp(synapses[from][intentNode] + association * Math.max(0.2, signal), 0.0, MAX_WEIGHT);
             if (reward > 0.15) synapses[intentNode][from] = clamp(synapses[intentNode][from] + association * 0.35, 0.0, MAX_WEIGHT);
         }
-        dirty = true;
+        markDirty();
     }
 
     void save() {
