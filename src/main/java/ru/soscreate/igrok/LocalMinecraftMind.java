@@ -266,7 +266,7 @@ final class LocalMinecraftMind implements AutoCloseable {
         if (model == null || closed.get()) return "";
         int contextSize = Math.max(1024, Math.min(3072,
                 plugin.getConfig().getInt("ai.context-size", 2048)));
-        int maxPromptTokens = Math.max(192, Math.min(256, contextSize - 32));
+        int maxPromptTokens = Math.max(384, Math.min(640, contextSize - 32));
         String fittedPrompt = prompt;
         int promptTokens = model.encode(fittedPrompt).length;
         if (promptTokens > maxPromptTokens) {
