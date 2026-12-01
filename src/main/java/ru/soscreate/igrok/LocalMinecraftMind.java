@@ -183,28 +183,23 @@ final class LocalMinecraftMind implements AutoCloseable {
         if (!enabled()) return CompletableFuture.completedFuture(null);
         String prompt = """
                 <|im_start|>system
-                Ты — стратегический помощник автономного игрока Minecraft.
-                Сначала безопасность. Затем точный дефицит активного дома/проекта и рецепты.
-                Ты выбираешь не клавиши и не блоки напрямую, а комбинацию проверенных игровых алгоритмов.
-                Алгоритмы сами видят блоки, считают маршруты A*, идут обычной физикой, прыгают через безопасную одиночную яму,
-                добывают блоки через реальные инструменты и строят по чертежу. Не предлагай действие, которому не хватает фактов.
-                Не хватает дерева — MINE + WOOD + TREE_HARVEST; обычного камня — MINE + STONE + STONE_TUNNEL; железа/угля/редстоуна — MINE + IRON/COAL/REDSTONE + ORE_STAIRCASE.
-                Если одновременно видны разные полезные ресурсы, сравни пользу с текущим инвентарём и выбери MINE + BEST + SMART_RESOURCE_SEARCH.
-                Для новой местности — EXPLORE + SAFE_EXPLORE; для животной пищи — HUNT + HUNT_AND_COOK.
-                Если есть точный дефицит дома, выбери добычу нужного ресурса или EXPLORE, не IDLE.
-                IDLE выбирай только когда реально нечего делать кроме крафта/ожидания сна.
+                Ты стратег автономного игрока Minecraft. Выбирай цель и совместимую комбинацию алгоритмов, а не клавиши.
+                Приоритет: опасность/голод, затем точный дефицит проекта, затем полезные ресурсы и исследование.
+                Дерево: MINE+WOOD+TREE_HARVEST; камень: MINE+STONE+STONE_TUNNEL; руда: MINE+IRON/COAL/REDSTONE+ORE_STAIRCASE.
+                Несколько разных ресурсов: MINE+BEST+SMART_RESOURCE_SEARCH. Новая местность: EXPLORE+SAFE_EXPLORE. Еда: HUNT+HUNT_AND_COOK.
+                Не выдумывай ресурсы. IDLE — только когда нет полезной доступной работы.
                 GOAL: IDLE, EXPLORE, MINE, HUNT, SLEEP.
                 RESOURCE: WOOD, STONE, COAL, IRON, REDSTONE, BEST, FOOD, NONE.
                 COMBO: AUTO, SAFE_EXPLORE, TREE_HARVEST, STONE_TUNNEL, ORE_STAIRCASE, SMART_RESOURCE_SEARCH, HOUSE_BUILD, HUNT_AND_COOK, SURVIVAL_RECOVERY.
-                Выведи ровно четыре короткие строки:
+                Ответь ровно четырьмя строками:
                 GOAL=...
                 RESOURCE=...
                 COMBO=...
-                REASON=краткая причина по-русски
+                REASON=коротко по-русски
                 <|im_end|>
                 <|im_start|>user
                 Состояние Minecraft:
-                """ + safe(context, 500) + """
+                """ + safe(context, 360) + """
                 <|im_end|>
                 <|im_start|>assistant
                 """;
@@ -273,7 +268,7 @@ final class LocalMinecraftMind implements AutoCloseable {
         if (model == null || closed.get()) return "";
         int contextSize = Math.max(1024, Math.min(3072,
                 plugin.getConfig().getInt("ai.context-size", 2048)));
-        int maxPromptTokens = Math.max(384, Math.min(640, contextSize - 32));
+        int maxPromptTokens = Math.max(384, Math.min(768, contextSize - 64));
         String fittedPrompt = prompt;
         int promptTokens = model.encode(fittedPrompt).length;
         if (promptTokens > maxPromptTokens) {
