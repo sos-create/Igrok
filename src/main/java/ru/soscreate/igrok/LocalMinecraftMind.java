@@ -104,10 +104,10 @@ final class LocalMinecraftMind implements AutoCloseable {
                         throw new IllegalStateException("llama.cpp returned an empty runtime self-test");
                     }
                     GameDecision parserProbe = parseDecision(
-                            "GOAL=HUNT RESOURCE=stone COMBO=HUNT_AND_COOK REASON=Найти пищу и вернуться.");
-                    if (parserProbe == null || !"HUNT".equals(parserProbe.goal())
-                            || !"STONE".equals(parserProbe.resource())
-                            || !"HUNT_AND_COOK".equals(parserProbe.combo())) {
+                            "GOAL=MINE RESOURCE=BEST COMBO=SMART_RESOURCE_SEARCH REASON=Сравнить видимые ресурсы.");
+                    if (parserProbe == null || !"MINE".equals(parserProbe.goal())
+                            || !"BEST".equals(parserProbe.resource())
+                            || !"SMART_RESOURCE_SEARCH".equals(parserProbe.combo())) {
                         throw new IllegalStateException("Strategic response parser self-test failed");
                     }
                     plugin.getLogger().info("[IgrokAI] STRATEGIC_PARSER_SELF_TEST_OK");
@@ -193,8 +193,8 @@ final class LocalMinecraftMind implements AutoCloseable {
                 Если есть точный дефицит дома, выбери добычу нужного ресурса или EXPLORE, не IDLE.
                 IDLE выбирай только когда реально нечего делать кроме крафта/ожидания сна.
                 GOAL: IDLE, EXPLORE, MINE, HUNT, SLEEP.
-                RESOURCE: WOOD, STONE, COAL, IRON, FOOD, NONE.
-                COMBO: AUTO, SAFE_EXPLORE, TREE_HARVEST, ORE_STAIRCASE, HOUSE_BUILD, HUNT_AND_COOK, SURVIVAL_RECOVERY.
+                RESOURCE: WOOD, STONE, COAL, IRON, BEST, FOOD, NONE.
+                COMBO: AUTO, SAFE_EXPLORE, TREE_HARVEST, ORE_STAIRCASE, SMART_RESOURCE_SEARCH, HOUSE_BUILD, HUNT_AND_COOK, SURVIVAL_RECOVERY.
                 Выведи ровно четыре короткие строки:
                 GOAL=...
                 RESOURCE=...
@@ -486,13 +486,13 @@ final class LocalMinecraftMind implements AutoCloseable {
         String goal = goalMatcher.group(1).toUpperCase(Locale.ROOT);
 
         java.util.regex.Matcher resourceMatcher = java.util.regex.Pattern.compile(
-                "(?i)\\bRESOURCE\\s*(?:=|:)\\s*(WOOD|STONE|COAL|IRON|FOOD|NONE)\\b")
+                "(?i)\\bRESOURCE\\s*(?:=|:)\\s*(WOOD|STONE|COAL|IRON|BEST|FOOD|NONE)\\b")
                 .matcher(output);
         String resource = resourceMatcher.find()
                 ? resourceMatcher.group(1).toUpperCase(Locale.ROOT) : "NONE";
 
         java.util.regex.Matcher comboMatcher = java.util.regex.Pattern.compile(
-                "(?i)\\bCOMBO\\s*(?:=|:)\\s*(AUTO|SAFE_EXPLORE|TREE_HARVEST|ORE_STAIRCASE|HOUSE_BUILD|HUNT_AND_COOK|SURVIVAL_RECOVERY)\\b")
+                "(?i)\\bCOMBO\\s*(?:=|:)\\s*(AUTO|SAFE_EXPLORE|TREE_HARVEST|ORE_STAIRCASE|SMART_RESOURCE_SEARCH|HOUSE_BUILD|HUNT_AND_COOK|SURVIVAL_RECOVERY)\\b")
                 .matcher(output);
         String combo = comboMatcher.find()
                 ? comboMatcher.group(1).toUpperCase(Locale.ROOT) : "AUTO";
