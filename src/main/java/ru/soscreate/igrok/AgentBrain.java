@@ -131,6 +131,8 @@ final class AgentBrain {
     private String aiSuggestedCombo = "AUTO";
     private String preferredAlgorithmCombo = "AUTO";
     private AlgorithmOrchestrator.Plan activeAlgorithmPlan;
+    /** Whether the cached mining plan was composed with a live target already selected. */
+    private boolean activePlanTargetKnown;
     private int aiSuggestionExpiresTick;
     private int nextAiDecisionTick;
     private boolean aiDecisionPending;
@@ -1710,6 +1712,7 @@ final class AgentBrain {
                 || activeAlgorithmPlan.combo() != next.combo()
                 || !activeAlgorithmPlan.algorithms().equals(next.algorithms());
         activeAlgorithmPlan = next;
+        activePlanTargetKnown = miningTarget != null;
         if (changed) {
             plugin.getLogger().info("[IgrokAI] ALGORITHM_PLAN_SELECTED source="
                     + (next.neuralComboAccepted() ? "QWEN" : "RULES")
@@ -1734,12 +1737,15 @@ final class AgentBrain {
 
     private void ensureAlgorithmPlanFor(GoalPlanner.Goal selectedGoal, boolean builderActive) {
         String resource = selectedGoal == GoalPlanner.Goal.MINE ? miningMode : "NONE";
+        boolean targetKnown = miningTarget != null;
         if (activeAlgorithmPlan == null || activeAlgorithmPlan.goal() != selectedGoal
                 || !activeAlgorithmPlan.resource().equalsIgnoreCase(resource)
+                || (selectedGoal == GoalPlanner.Goal.MINE && activePlanTargetKnown != targetKnown)
                 || (builderActive && activeAlgorithmPlan.combo() != AlgorithmOrchestrator.Combo.HOUSE_BUILD)) {
             activeAlgorithmPlan = AlgorithmOrchestrator.compose(selectedGoal, resource, "AUTO",
                     shelterBuildOrderActive || persistentResourceSearchOrder,
-                    builderActive, miningTarget != null);
+                    builderActive, targetKnown);
+            activePlanTargetKnown = targetKnown;
         }
     }
 
