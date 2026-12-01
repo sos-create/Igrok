@@ -99,7 +99,12 @@ final class IgrokServerPlayer extends ServerPlayer {
         double deltaX = targetX - controlledMotionX;
         double deltaZ = targetZ - controlledMotionZ;
         double deltaLength = Math.sqrt(deltaX * deltaX + deltaZ * deltaZ);
-        double maxAcceleration = onGround() ? 0.035 : 0.018;
+        // A planned one-block gap jump needs stronger air steering than ordinary
+        // walking, otherwise the player can land back in the hole before reaching
+        // the far edge. The navigator only requests this speed for a checked landing.
+        boolean gapJumping = movementIntentSet
+                && Math.hypot(movementTargetX, movementTargetZ) >= 0.285;
+        double maxAcceleration = onGround() ? 0.035 : (gapJumping ? 0.035 : 0.018);
         if (deltaLength > maxAcceleration && deltaLength > 0.0001) {
             double scale = maxAcceleration / deltaLength;
             deltaX *= scale;
