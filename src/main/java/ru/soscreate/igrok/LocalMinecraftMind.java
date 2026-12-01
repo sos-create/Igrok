@@ -190,11 +190,11 @@ final class LocalMinecraftMind implements AutoCloseable {
                 Ты стратег автономного игрока Minecraft. Выбирай цель и КОНКРЕТНУЮ комбинацию алгоритмов, а не клавиши.
                 Учитывай опасность/голод, дефицит проекта, видимые ресурсы, инвентарь и инструменты.
                 Дерево: MINE+WOOD+TREE_HARVEST; камень: MINE+STONE+STONE_TUNNEL; руда: MINE+IRON/COAL/REDSTONE+ORE_STAIRCASE.
-                Несколько ресурсов: MINE+BEST+SMART_RESOURCE_SEARCH; разведка: EXPLORE+SAFE_EXPLORE; еда: HUNT+HUNT_AND_COOK.
-                Для EXPLORE/MINE/HUNT обязательно выбери подходящий COMBO. НИКОГДА не отвечай AUTO. Не выдумывай ресурсы.
+                Несколько ресурсов: MINE+BEST+SMART_RESOURCE_SEARCH; разведка: EXPLORE+NONE+SAFE_EXPLORE; еда: HUNT+FOOD+HUNT_AND_COOK; ночь с кроватью: SLEEP+NONE+NIGHT_REST.
+                Для EXPLORE/MINE/HUNT/SLEEP обязательно выбери подходящий COMBO. AUTO разрешён только при GOAL=IDLE. Не выдумывай ресурсы.
                 GOAL: IDLE, EXPLORE, MINE, HUNT, SLEEP.
                 RESOURCE: WOOD, STONE, COAL, IRON, REDSTONE, BEST, FOOD, NONE.
-                COMBO: SAFE_EXPLORE, TREE_HARVEST, STONE_TUNNEL, ORE_STAIRCASE, SMART_RESOURCE_SEARCH, HOUSE_BUILD, HUNT_AND_COOK, SURVIVAL_RECOVERY.
+                COMBO: SAFE_EXPLORE, TREE_HARVEST, STONE_TUNNEL, ORE_STAIRCASE, SMART_RESOURCE_SEARCH, HOUSE_BUILD, HUNT_AND_COOK, NIGHT_REST, SURVIVAL_RECOVERY, AUTO(только IDLE).
                 Ответь ровно четырьмя строками:
                 GOAL=...
                 RESOURCE=...
