@@ -135,7 +135,7 @@ final class AgentNavigator {
                 || lastRequestedDestination.getBlockZ() != destination.getBlockZ();
         if (destinationChanged) {
             lastRequestedDestination = destination.clone();
-            finalGoal = findGoal(destination);
+            finalGoal = null;
             cachedGoal = selectLocalGoal(destination);
             plannedDestination = null;
             path.clear();
@@ -351,8 +351,11 @@ final class AgentNavigator {
                 bot.getLocation().getBlockY(), bot.getLocation().getBlockZ());
         if (start == null) return null;
 
+        if (finalGoal != null && !bot.getWorld().isChunkLoaded(finalGoal.x() >> 4, finalGoal.z() >> 4)) {
+            finalGoal = null;
+        }
         if (finalGoal == null) finalGoal = findGoal(destination);
-        if (finalGoal != null && withinSearchWindow(start, finalGoal, pathRadius() - 2)) {
+        if (finalGoal != null && withinSearchWindow(start, finalGoal, pathRadius() - 2))
             return finalGoal;
         }
         return findForwardFrontier(destination, start);
@@ -774,6 +777,9 @@ final class AgentNavigator {
         pathIndex = 0;
         plannedDestination = null;
         if (start.equals(requestedGoal)) {
+            lastSearchExpanded = 0;
+            lastSearchPolled = 0;
+            lastPathFailure = "none";
             path.clear();
             plannedDestination = requestedGoal;
             pathIndex = 0;
@@ -1159,7 +1165,7 @@ final class AgentNavigator {
                 && hasForwardProgress(40.0, 15.0, 3.0)
                 && !hasForwardProgress(40.0, 39.0, 3.0)
                 && Math.abs(diagonal - Math.sqrt(2.0)) < 0.0001
-                && mixed <= 5.0 + Math.sqrt(2.0) * 3.0 + 0.55;
+                && Math.abs(mixed - (3.0 * Math.sqrt(2.0) + 2.0 + 0.55)) < 0.0001;
     }
 
     private static boolean isHazard(Material material) {
