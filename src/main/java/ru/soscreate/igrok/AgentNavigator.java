@@ -37,6 +37,7 @@ final class AgentNavigator {
     private final Player bot;
     private final AgentSkillBook skills;
     private final SurvivalController survival;
+    private final IgrokPlugin plugin;
     private final List<Node> path = new ArrayList<>();
     /** Landing nodes whose previous A* edge crosses exactly one unsupported block. */
     private final Set<Node> gapJumpTargets = new HashSet<>();
@@ -100,17 +101,22 @@ final class AgentNavigator {
     }
 
     AgentNavigator(Player bot) {
-        this(bot, null, null);
+        this(bot, null, null, null);
     }
 
     AgentNavigator(Player bot, AgentSkillBook skills) {
-        this(bot, skills, null);
+        this(bot, skills, null, null);
     }
 
     AgentNavigator(Player bot, AgentSkillBook skills, SurvivalController survival) {
+        this(bot, skills, survival, null);
+    }
+
+    AgentNavigator(Player bot, AgentSkillBook skills, SurvivalController survival, IgrokPlugin plugin) {
         this.bot = bot;
         this.skills = skills;
         this.survival = survival;
+        this.plugin = plugin;
     }
 
     private int pathSearchBudget() {
@@ -1142,6 +1148,7 @@ final class AgentNavigator {
                         if (y < bot.getWorld().getMinHeight() || y >= bot.getWorld().getMaxHeight()) continue;
                         Block candidate = bot.getWorld().getBlockAt(blockX, y, blockZ);
                         if (!isSafeNavigationObstacle(candidate.getType())
+                                || (plugin != null && plugin.isKnownPlayerPlacedBlock(candidate))
                                 || !BlockPerception.canSee(bot.getEyeLocation(), candidate, 4.5)) continue;
                         double distance = candidate.getLocation().add(0.5, 0.5, 0.5)
                                 .distanceSquared(bot.getEyeLocation());
@@ -1163,7 +1170,8 @@ final class AgentNavigator {
         }
 
         if (target.getWorld() != bot.getWorld() || target.getType().isAir()
-                || !isSafeNavigationObstacle(target.getType())) {
+                || !isSafeNavigationObstacle(target.getType())
+                || (plugin != null && plugin.isKnownPlayerPlacedBlock(target))) {
             obstacleTarget = null;
             obstacleBreakTicks = 0;
             return false;
