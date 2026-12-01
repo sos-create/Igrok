@@ -36,6 +36,8 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 import java.util.List;
+import java.util.Set;
+import java.util.LinkedHashSet;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.logging.Level;
@@ -84,6 +86,10 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
     private final Map<UUID, Long> lastExplorationObservation =
             new java.util.LinkedHashMap<>(64, 0.75F, true);
     private final Map<String, Long> runtimeErrorLogTimes = new ConcurrentHashMap<>();
+    // Recent block placements are remembered so obstacle recovery never deliberately
+    // mines structures placed by players during the tracked server lifetime.
+    private final Set<String> playerPlacedBlockKeys = new LinkedHashSet<>();
+    private static final int MAX_TRACKED_PLAYER_BLOCKS = 50_000;
     private final AtomicBoolean persistentSaveInProgress = new AtomicBoolean();
     private final AtomicBoolean persistentSaveRequested = new AtomicBoolean();
 
@@ -134,6 +140,11 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         new ExpandedWorldHeight(this).register();
         stateFile = new File(getDataFolder(), "agent-state.yml");
         stateData = YamlConfiguration.loadConfiguration(stateFile);
+        playerPlacedBlockKeys.clear();
+        playerPlacedBlockKeys.addAll(stateData.getStringList("safety.player-placed-blocks"));
+        while (playerPlacedBlockKeys.size() > MAX_TRACKED_PLAYER_BLOCKS) {
+            playerPlacedBlockKeys.remove(playerPlacedBlockKeys.iterator().next());
+        }
         controller = new FakePlayerController(this);
         chunkAreaManager = new ChunkAreaManager(this, controller);
         houseBuilder = new HouseBuilder(this);
@@ -1053,6 +1064,7 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
                 stateData.set("bot.yaw", loc.getYaw());
                 stateData.set("bot.pitch", loc.getPitch());
             }
+            stateData.set("safety.player-placed-blocks", new ArrayList<>(playerPlacedBlockKeys));
             String snapshot = stateData.saveToString();
             File target = stateFile;
             AsyncFileWriter.execute(() -> {
@@ -1181,6 +1193,26 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
                 && !name.endsWith("_PANE") && !name.endsWith("_BARS");
     }
 
+    private static String placedBlockKey(org.bukkit.block.Block block) {
+        if (block == null || block.getWorld() == null) return "";
+        return block.getWorld().getUID() + ":" + block.getX() + ":" + block.getY() + ":" + block.getZ();
+    }
+
+    private void rememberPlayerPlacedBlock(org.bukkit.block.Block block) {
+        String key = placedBlockKey(block);
+        if (key.isEmpty()) return;
+        playerPlacedBlockKeys.remove(key);
+        playerPlacedBlockKeys.add(key);
+        while (playerPlacedBlockKeys.size() > MAX_TRACKED_PLAYER_BLOCKS) {
+            playerPlacedBlockKeys.remove(playerPlacedBlockKeys.iterator().next());
+        }
+    }
+
+    boolean isKnownPlayerPlacedBlock(org.bukkit.block.Block block) {
+        String key = placedBlockKey(block);
+        return !key.isEmpty() && playerPlacedBlockKeys.contains(key);
+    }
+
     private static boolean spawnSurfacePolicySelfTest() {
         return isSafeSpawnSupport(Material.GRASS_BLOCK)
                 && isSafeSpawnSupport(Material.STONE)
@@ -1206,6 +1238,7 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onPlayerBlockBreak(BlockBreakEvent event) {
+        playerPlacedBlockKeys.remove(placedBlockKey(event.getBlock()));
         memory.observeAction(event.getPlayer().getUniqueId(), "mine");
         cognition.observeBehavior("mine");
         if (controller != null && controller.isBot(event.getPlayer()) && skills != null) {
@@ -1225,6 +1258,7 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onPlayerBlockPlace(BlockPlaceEvent event) {
+        rememberPlayerPlacedBlock(event.getBlockPlaced());
         memory.observeAction(event.getPlayer().getUniqueId(), "build");
         cognition.observeBehavior("build");
         if (controller != null && controller.isBot(event.getPlayer()) && skills != null) {
