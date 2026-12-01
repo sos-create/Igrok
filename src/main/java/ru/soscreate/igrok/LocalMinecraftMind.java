@@ -188,14 +188,14 @@ final class LocalMinecraftMind implements AutoCloseable {
                 Ты выбираешь не клавиши и не блоки напрямую, а комбинацию проверенных игровых алгоритмов.
                 Алгоритмы сами видят блоки, считают маршруты A*, идут обычной физикой, прыгают через безопасную одиночную яму,
                 добывают блоки через реальные инструменты и строят по чертежу. Не предлагай действие, которому не хватает фактов.
-                Не хватает дерева — MINE + WOOD + TREE_HARVEST; камня/руды — MINE + STONE/IRON/COAL + ORE_STAIRCASE.
+                Не хватает дерева — MINE + WOOD + TREE_HARVEST; обычного камня — MINE + STONE + STONE_TUNNEL; железа/угля/редстоуна — MINE + IRON/COAL/REDSTONE + ORE_STAIRCASE.
                 Если одновременно видны разные полезные ресурсы, сравни пользу с текущим инвентарём и выбери MINE + BEST + SMART_RESOURCE_SEARCH.
                 Для новой местности — EXPLORE + SAFE_EXPLORE; для животной пищи — HUNT + HUNT_AND_COOK.
                 Если есть точный дефицит дома, выбери добычу нужного ресурса или EXPLORE, не IDLE.
                 IDLE выбирай только когда реально нечего делать кроме крафта/ожидания сна.
                 GOAL: IDLE, EXPLORE, MINE, HUNT, SLEEP.
-                RESOURCE: WOOD, STONE, COAL, IRON, BEST, FOOD, NONE.
-                COMBO: AUTO, SAFE_EXPLORE, TREE_HARVEST, ORE_STAIRCASE, SMART_RESOURCE_SEARCH, HOUSE_BUILD, HUNT_AND_COOK, SURVIVAL_RECOVERY.
+                RESOURCE: WOOD, STONE, COAL, IRON, REDSTONE, BEST, FOOD, NONE.
+                COMBO: AUTO, SAFE_EXPLORE, TREE_HARVEST, STONE_TUNNEL, ORE_STAIRCASE, SMART_RESOURCE_SEARCH, HOUSE_BUILD, HUNT_AND_COOK, SURVIVAL_RECOVERY.
                 Выведи ровно четыре короткие строки:
                 GOAL=...
                 RESOURCE=...
@@ -487,13 +487,13 @@ final class LocalMinecraftMind implements AutoCloseable {
         String goal = goalMatcher.group(1).toUpperCase(Locale.ROOT);
 
         java.util.regex.Matcher resourceMatcher = java.util.regex.Pattern.compile(
-                "(?i)\\bRESOURCE\\s*(?:=|:)\\s*(WOOD|STONE|COAL|IRON|BEST|FOOD|NONE)\\b")
+                "(?i)\\bRESOURCE\\s*(?:=|:)\\s*(WOOD|STONE|COAL|IRON|REDSTONE|BEST|FOOD|NONE)\\b")
                 .matcher(output);
         String resource = resourceMatcher.find()
                 ? resourceMatcher.group(1).toUpperCase(Locale.ROOT) : "NONE";
 
         java.util.regex.Matcher comboMatcher = java.util.regex.Pattern.compile(
-                "(?i)\\bCOMBO\\s*(?:=|:)\\s*(AUTO|SAFE_EXPLORE|TREE_HARVEST|ORE_STAIRCASE|SMART_RESOURCE_SEARCH|HOUSE_BUILD|HUNT_AND_COOK|SURVIVAL_RECOVERY)\\b")
+                "(?i)\\bCOMBO\\s*(?:=|:)\\s*(AUTO|SAFE_EXPLORE|TREE_HARVEST|STONE_TUNNEL|ORE_STAIRCASE|SMART_RESOURCE_SEARCH|HOUSE_BUILD|HUNT_AND_COOK|SURVIVAL_RECOVERY)\\b")
                 .matcher(output);
         String combo = comboMatcher.find()
                 ? comboMatcher.group(1).toUpperCase(Locale.ROOT) : "AUTO";
