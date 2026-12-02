@@ -134,7 +134,11 @@ final class AgentNavigator {
         return moveTo(destination, false);
     }
 
-    /** Walk normally; sprint is used only when the caller marks the journey urgent or long. */
+    /**
+     * Walk normally; sprint is used only when the caller marks the journey urgent or long.
+     * Returns true while a valid route is progressing and after arrival; false only when
+     * the destination is invalid or no safe route/local step can be made.
+     */
     boolean moveTo(Location destination, boolean allowSprint) {
         updateGait(allowSprint);
         if (retryCooldown > 0) {
@@ -197,7 +201,7 @@ final class AgentNavigator {
             if (isNearDestination(destination)) {
                 stop();
                 lastPathFailure = "none";
-                return false;
+                return true;
             }
             if (!advanceRouteSegment(destination)) {
                 lastPathFailure = "could-not-advance-route-segment";

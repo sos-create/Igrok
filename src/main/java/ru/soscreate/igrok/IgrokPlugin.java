@@ -264,6 +264,7 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
             getLogger().info("Igrok automatic spawn is armed; waiting for Paper to finish loading worlds.");
         }
         getLogger().info("Igrok " + getDescription().getVersion() + " survival player agent enabled for Paper 1.21.4 (vanilla physics enabled).");
+        getLogger().info("[IgrokAI] PLUGIN_ENABLE_COMPLETE enabled=true brainTask=true");
     }
 
     @Override

@@ -145,6 +145,7 @@ jobs:
             echo "Paper exited unexpectedly: $result"
             exit "$result"
           fi
+          grep -Fq "[IgrokAI] PLUGIN_ENABLE_COMPLETE enabled=true brainTask=true" server.log
           grep -Fq "[IgrokAI] BUNDLED_MODEL_EXTRACTED_OK bytes=" server.log
           MODEL_PATH="plugins/Igrok/models/qwen2.5-1.5b-instruct-q3_k_m.gguf"
           test -f "$MODEL_PATH"

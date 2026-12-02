@@ -1771,13 +1771,23 @@ final class HouseBuilder {
                 }
             }
             case 14 -> {
-                // Open gazebo with stone floor, corner pillars and roof ring.
-                for (int x = -1; x <= 1; x++) for (int z = -1; z <= 1; z++)
-                    add(x, 0, z, Material.COBBLESTONE);
-                for (int x : new int[]{-1, 1}) for (int z : new int[]{-1, 1})
-                    for (int y = 1; y <= 3; y++) add(x, y, z, wallMaterial);
-                for (int x = -1; x <= 1; x++) for (int z = -1; z <= 1; z++)
-                    if (Math.abs(x) == 1 || Math.abs(z) == 1) add(x, 4, z, wallMaterial);
+                // Long covered walkway: a 3x5 stone path, four timber posts and a roof frame.
+                for (int x = -1; x <= 1; x++) {
+                    for (int z = -2; z <= 2; z++) add(x, 0, z, Material.COBBLESTONE);
+                }
+                for (int x : new int[]{-1, 1}) for (int z : new int[]{-2, 2}) {
+                    add(x, 1, z, wallMaterial);
+                    add(x, 2, z, wallMaterial);
+                }
+                for (int x = -1; x <= 1; x++) {
+                    add(x, 3, -2, wallMaterial);
+                    add(x, 3, 0, wallMaterial);
+                    add(x, 3, 2, wallMaterial);
+                }
+                add(-1, 3, -1, wallMaterial);
+                add(1, 3, -1, wallMaterial);
+                add(-1, 3, 1, wallMaterial);
+                add(1, 3, 1, wallMaterial);
             }
             default -> {
                 // Nine-block road with a timber gateway at its far end.

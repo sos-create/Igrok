@@ -975,12 +975,19 @@ final class AgentBrain {
 
     private boolean moveTowardSafely(Player bot, Location destination, double speed, boolean allowSprint) {
         if (destination == null || destination.getWorld() != bot.getWorld()) return false;
+        if (bot.getLocation().distanceSquared(destination) <= 2.0) {
+            navigator.stop();
+            return true;
+        }
         boolean moving = navigator.moveTo(destination, allowSprint);
+        if (bot.getLocation().distanceSquared(destination) <= 2.0) return true;
         Vector velocity = bot.getVelocity().clone();
         velocity.setY(0.0);
-        if (!moving || velocity.lengthSquared() < 0.0004) {
+        if (velocity.lengthSquared() < 0.0004) {
             Vector direction = destination.toVector().subtract(bot.getLocation().toVector());
             direction.setY(0.0);
+            // A short collision-checked step may recover from a temporary A* retry,
+            // but only while the actual destination is still outside arrival range.
             if (tryCombatMove(direction, speed)) return true;
         }
         return moving;
@@ -1155,7 +1162,7 @@ final class AgentBrain {
         if (defensiveDestination != null) {
             boolean canSprint = bot.getFoodLevel() >= 9 && bot.getHealth() >= 7.0;
             boolean travelling = navigator.moveTo(defensiveDestination, canSprint);
-            if (!travelling || bot.getLocation().distanceSquared(defensiveDestination) <= 1.0) {
+            if (!travelling || bot.getLocation().distanceSquared(defensiveDestination) <= 2.0) {
                 defensiveDestination = null;
             }
         } else if (tickCounter >= nextDefensiveMoveTick) {
