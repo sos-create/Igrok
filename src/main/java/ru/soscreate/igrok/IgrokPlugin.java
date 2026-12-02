@@ -612,6 +612,7 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         }
 
         org.bukkit.permissions.PermissionAttachment attachment = null;
+        boolean accepted = false;
         try {
             // The test bot stands in for an authorized owner only inside this CI run.
             // Remove the temporary permission before the ordinary movement test begins.
@@ -619,29 +620,29 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
             attachment = bot.addAttachment(this, "igrok.control", true);
             String botName = getConfig().getString("bot-name", "Igrok");
             if (botName == null || botName.isBlank()) botName = "Igrok";
-            dialogue.submitSyntheticMessageForSmokeTest(bot, botName + " добудь булыжник");
 
-            final org.bukkit.permissions.PermissionAttachment testPermission = attachment;
-            Bukkit.getScheduler().runTaskLater(this, () -> {
-                try {
-                    if (brain.hasManualMiningOrderForSmokeTest("stone")) {
-                        getLogger().info("[IgrokAI] CHAT_COMMAND_PIPELINE_SMOKE_TEST_OK "
-                                + "source=ChatDialogue action=stone goal=MINE permission=igrok.control");
-                        startMiningSmokeTestIfRequested(bot);
-                    } else {
-                        getLogger().severe("[IgrokAI] CHAT_COMMAND_PIPELINE_SMOKE_TEST_FAILED "
-                                + "command=добудь_булыжник state=" + brain.state());
-                    }
-                } finally {
-                    if (bot.isOnline()) bot.removeAttachment(testPermission);
-                }
-            }, 1L);
+            // Authorized owner orders are processed synchronously by queueMessage().
+            // Assert immediately: the regular brain tick may already advance an empty
+            // resource search to exploration on the following tick.
+            dialogue.submitSyntheticMessageForSmokeTest(bot, botName + " добудь булыжник");
+            accepted = brain.hasManualMiningOrderForSmokeTest("stone");
+            if (accepted) {
+                getLogger().info("[IgrokAI] CHAT_COMMAND_PIPELINE_SMOKE_TEST_OK "
+                        + "source=ChatDialogue action=stone goal=MINE permission=igrok.control");
+            } else {
+                getLogger().severe("[IgrokAI] CHAT_COMMAND_PIPELINE_SMOKE_TEST_FAILED "
+                        + "command=добудь_булыжник state=" + brain.state());
+            }
         } catch (RuntimeException error) {
-            if (attachment != null && bot.isOnline()) bot.removeAttachment(attachment);
             getLogger().severe("[IgrokAI] CHAT_COMMAND_PIPELINE_SMOKE_TEST_FAILED: "
                     + error.getClass().getSimpleName() + ": " + error.getMessage());
-            startMiningSmokeTestIfRequested(bot);
+        } finally {
+            if (attachment != null && bot.isOnline()) bot.removeAttachment(attachment);
         }
+
+        // Continue the rest of the independent movement suite even if this assertion
+        // fails; the required success marker still makes the workflow fail correctly.
+        startMiningSmokeTestIfRequested(bot);
     }
 
     /**
