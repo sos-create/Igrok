@@ -1749,17 +1749,24 @@ final class HouseBuilder {
                 add(0, 1, 0, wallMaterial); add(0, 2, 0, wallMaterial);
             }
             case 12 -> {
-                // Flower square with a cross-shaped path and four raised corner posts.
+                // Four raised flower beds around a stone cross, with separate corner plinths.
                 for (int x = -2; x <= 2; x++) for (int z = -2; z <= 2; z++) {
-                    if (x == 0 || z == 0) add(x, 0, z, Material.COBBLESTONE);
-                    else if (Math.abs(x) == 2 || Math.abs(z) == 2) add(x, 0, z, wallMaterial);
+                    if (x == 0 || z == 0) {
+                        add(x, 0, z, Material.COBBLESTONE);
+                    } else if (Math.abs(x) == 2 && Math.abs(z) == 2) {
+                        add(x, 0, z, Material.COBBLESTONE);
+                    } else if (Math.abs(x) == 1 && Math.abs(z) == 1) {
+                        add(x, 0, z, wallMaterial);
+                    }
                 }
                 for (int x : new int[]{-2, 2}) for (int z : new int[]{-2, 2}) {
-                    add(x, 1, z, wallMaterial); add(x, 2, z, wallMaterial);
+                    add(x, 1, z, wallMaterial);
+                    add(x, 2, z, wallMaterial);
                 }
+                // Place flowers one block above their paid wooden planter bases.
                 if (flowerMaterial != null) {
-                    add(-1, 0, -1, flowerMaterial); add(1, 0, -1, flowerMaterial);
-                    add(-1, 0, 1, flowerMaterial); add(1, 0, 1, flowerMaterial);
+                    add(-1, 1, -1, flowerMaterial); add(1, 1, -1, flowerMaterial);
+                    add(-1, 1, 1, flowerMaterial); add(1, 1, 1, flowerMaterial);
                 }
             }
             case 13 -> {
