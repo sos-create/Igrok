@@ -136,7 +136,7 @@ jobs:
           EOF
           cd runtime
           set +e
-          /usr/bin/time -v timeout --signal=TERM --kill-after=190s 360s java -Digrok.test.ai=true -Digrok.test.respawn=true -Digrok.test.mining=true -Digrok.test.exploration=true -Digrok.test.route-segments=true -Digrok.test.gap-jump=true -Digrok.test.decoration=true -Xms512M -Xmx2G -jar paper.jar --nogui > server.log 2> resource-usage.txt
+          /usr/bin/time -v timeout --signal=TERM --kill-after=190s 360s java -Digrok.test.ai=true -Digrok.test.respawn=true -Digrok.test.mining=true -Digrok.test.exploration=true -Digrok.test.route-segments=true -Digrok.test.gap-jump=true -Digrok.test.decoration=true -Digrok.test.chat-orders=true -Xms512M -Xmx2G -jar paper.jar --nogui > server.log 2> resource-usage.txt
           result=$?
           cat resource-usage.txt
           set -e
@@ -184,6 +184,7 @@ jobs:
           grep -Fq "[IgrokAI] SETTLEMENT_BLUEPRINT_SELF_TEST_OK projects=18" server.log
           grep -Fq "[IgrokAI] PRACTICAL_ORDER_SELF_TEST_OK" server.log
           grep -Fq "[IgrokAI] RESPAWN_SMOKE_TEST_OK" server.log
+          grep -Fq "[IgrokAI] CHAT_COMMAND_PIPELINE_SMOKE_TEST_OK source=ChatDialogue action=stone goal=MINE permission=igrok.control" server.log
           grep -Fq "[IgrokAI] VISION_LINE_OF_SIGHT_SMOKE_TEST_OK exposed=true hiddenThroughWall=false" server.log
           grep -Fq "[IgrokAI] MINING_SMOKE_TEST_OK" server.log
           grep -Fq "[IgrokAI] EXPLORATION_SMOKE_TEST_OK" server.log

@@ -50,6 +50,15 @@ final class ChatDialogue implements Listener {
         this.composer = new DialogueComposer(plugin);
     }
 
+    /**
+     * CI-only entry point that feeds a synthetic owner message through the same
+     * main-thread queue and command-dispatch path used by AsyncChatEvent.
+     */
+    void submitSyntheticMessageForSmokeTest(Player sender, String message) {
+        if (sender == null) throw new IllegalArgumentException("Smoke-test sender is required");
+        queueMessage(sender.getUniqueId(), message);
+    }
+
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onChat(AsyncChatEvent event) {
         if (!plugin.isEnabled()) return;

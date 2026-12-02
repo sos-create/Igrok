@@ -583,7 +583,7 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
                     respawnSmokeTestTask = null;
                     getLogger().info("[IgrokAI] RESPAWN_SMOKE_TEST_OK oldEntity="
                             + originalEntityId + " newEntity=" + replacement.getEntityId());
-                    startMiningSmokeTestIfRequested(replacement);
+                    startChatCommandSmokeTestIfRequested(replacement);
                     return;
                 }
                 if (waitedTicks[0] >= 600) {
@@ -596,6 +596,54 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
     }
 
     
+    /**
+     * CI-only end-to-end order test. It pushes a real Russian owner command through
+     * ChatDialogue's queue, permission checks, cognitive parser and AgentBrain task
+     * activation before the independent mining movement test starts.
+     */
+    private void startChatCommandSmokeTestIfRequested(Player bot) {
+        if (!Boolean.getBoolean("igrok.test.chat-orders")) {
+            startMiningSmokeTestIfRequested(bot);
+            return;
+        }
+        if (bot == null || !bot.isOnline() || dialogue == null || brain == null) {
+            getLogger().severe("[IgrokAI] CHAT_COMMAND_PIPELINE_SMOKE_TEST_FAILED: bot/dialogue/brain unavailable.");
+            return;
+        }
+
+        org.bukkit.permissions.PermissionAttachment attachment = null;
+        try {
+            // The test bot stands in for an authorized owner only inside this CI run.
+            // Remove the temporary permission before the ordinary movement test begins.
+            brain.stop();
+            attachment = bot.addAttachment(this, "igrok.control", true);
+            String botName = getConfig().getString("bot-name", "Igrok");
+            if (botName == null || botName.isBlank()) botName = "Igrok";
+            dialogue.submitSyntheticMessageForSmokeTest(bot, botName + " добудь булыжник");
+
+            final org.bukkit.permissions.PermissionAttachment testPermission = attachment;
+            Bukkit.getScheduler().runTaskLater(this, () -> {
+                try {
+                    if (brain.hasManualMiningOrderForSmokeTest("stone")) {
+                        getLogger().info("[IgrokAI] CHAT_COMMAND_PIPELINE_SMOKE_TEST_OK "
+                                + "source=ChatDialogue action=stone goal=MINE permission=igrok.control");
+                        startMiningSmokeTestIfRequested(bot);
+                    } else {
+                        getLogger().severe("[IgrokAI] CHAT_COMMAND_PIPELINE_SMOKE_TEST_FAILED "
+                                + "command=добудь_булыжник state=" + brain.state());
+                    }
+                } finally {
+                    if (bot.isOnline()) bot.removeAttachment(testPermission);
+                }
+            }, 1L);
+        } catch (RuntimeException error) {
+            if (attachment != null && bot.isOnline()) bot.removeAttachment(attachment);
+            getLogger().severe("[IgrokAI] CHAT_COMMAND_PIPELINE_SMOKE_TEST_FAILED: "
+                    + error.getClass().getSimpleName() + ": " + error.getMessage());
+            startMiningSmokeTestIfRequested(bot);
+        }
+    }
+
     /**
      * CI-only real gameplay check: with a basic wooden pickaxe, Igrok must
      * physically break the first block of a branch-mining tunnel and walk into

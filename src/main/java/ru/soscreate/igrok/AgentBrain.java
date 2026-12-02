@@ -154,6 +154,11 @@ final class AgentBrain {
     AgentMemory memory() { return memory; }
     String state() { return state; }
     int miningProgressForSmokeTest() { return minedThisTask; }
+    boolean hasManualMiningOrderForSmokeTest(String mode) {
+        return mode != null && mode.equals(miningMode)
+                && goal == GoalPlanner.Goal.MINE && miningRequested
+                && manualOrderActive && persistentResourceSearchOrder;
+    }
     String behaviorSummary() {
         return activeBehaviorVariant == null ? "Тактический вариант ещё не выбран."
                 : "Вариант #" + activeBehaviorVariant.id() + ": "
