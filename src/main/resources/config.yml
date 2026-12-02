@@ -112,6 +112,6 @@ ai:
   context-size: 2048
   # First proposal starts after about 40 seconds; later strategic proposals are spaced about two minutes apart.
   # The model runs asynchronously: algorithmic controls never wait for it.
-  # Strategic requests use a compact snapshot (up to 640 input and 12 output tokens). EXPLORE/MINE/HUNT require a concrete non-AUTO algorithm combo. Chat keeps its own context budget.
+  # Strategic requests use a compact snapshot (up to 900 input and 12 output tokens). EXPLORE/MINE/HUNT require a concrete non-AUTO algorithm combo. Chat keeps its own context budget.
   strategic-planning-interval-ticks: 2400
   # Answers use the remaining model context, not an arbitrary fixed reply-token count.

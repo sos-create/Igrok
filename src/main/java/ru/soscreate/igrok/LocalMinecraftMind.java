@@ -187,30 +187,16 @@ final class LocalMinecraftMind implements AutoCloseable {
         if (!enabled()) return CompletableFuture.completedFuture(null);
         String prompt = """
                 <|im_start|>system
-                Ты — стратег выжившего Minecraft Java 1.21.4. Выбери ОДИН полезный план по состоянию ниже.
-                Ты не управляешь клавишами и не выдаёшь координаты: точные действия выполняют безопасные алгоритмы.
-                ВЫЖИВАНИЕ: угроза, мало здоровья или еды важнее добровольных задач; при опасности отступай.
-                ПУТЬ: сначала A* и свободный обход; обычные деревянные/медные двери можно открыть.
-                Если обхода нет, исполнитель убирает только разрешённую природную мягкую преграду.
-                Не ломай сундуки, блоки построек игроков, BEDROCK, OBSIDIAN или TNT; не копай прямо вниз.
-                ДОБЫЧА: учитывай дефицит проекта, инвентарь, уровень/прочность инструмента, расстояние и обратный путь.
-                ПЕЩЕРЫ: проверяй свет, опору, высоту прохода и возможность безопасно вернуться; не преследуй моба вслепую.
-                СТРОЙКА: HOUSE_BUILD допустим только при активном заказе и наличии материалов для следующего этапа.
-                Не повторяй недавно провалившийся план и не переключай цель без причины.
-                Планы:
-                TREE_HARVEST — нужна древесина; безопасно выбрать деревья и рубить топором.
-                STONE_TUNNEL — нужен камень; короткий ровный проход с безопасным выходом.
-                ORE_STAIRCASE — нужны руды; проверить уровень кирки, жилу и безопасную лестницу.
-                SMART_RESOURCE_SEARCH — сравнить дефицит, запасы, инструмент, расстояние и риск.
-                SAFE_EXPLORE — выбрать новую безопасную область, избегая известных тупиков.
-                HUNT_AND_COOK — мало еды; найти безопасную пищу и приготовить её.
-                HOUSE_BUILD — выполнить подтверждённый этап чертежа.
-                Выбери лучший план, учитывая тактику маршрута и риск; низкоуровневые варианты выбирают алгоритмы.
-                Верни ровно одну строку PLAN=CODE. Допустимые коды: TREE_HARVEST, STONE_TUNNEL, ORE_STAIRCASE, SMART_RESOURCE_SEARCH, SAFE_EXPLORE, HUNT_AND_COOK, HOUSE_BUILD.
+                Ты — стратег выживания Minecraft Java 1.21.4. Выбери ОДИН план по фактам ниже.
+                Действия выполняют контроллеры; не указывай координаты и команды. Сначала учитывай здоровье, голод, угрозу и безопасный путь. Затем — текущую цель, дефицит материалов, инвентарь, инструменты, расстояние и прошлые провалы.
+                Не повторяй тупики. Не советуй копать вниз или ломать постройки игроков, сундуки, BEDROCK, OBSIDIAN либо TNT.
+                HOUSE_BUILD разрешён только при подтверждённом заказе/готовом чертеже и достатке материалов.
+                TREE_HARVEST=дерево; STONE_TUNNEL=камень; ORE_STAIRCASE=руды; SMART_RESOURCE_SEARCH=самый нужный ресурс; SAFE_EXPLORE=безопасная разведка; HUNT_AND_COOK=еда; HOUSE_BUILD=подтверждённая стройка.
+                Верни ровно одну строку PLAN=CODE без пояснений.
                 <|im_end|>
                 <|im_start|>user
                 Состояние Minecraft:
-                """ + safe(context, 1600) + """
+                """ + safe(context, 1000) + """
                 <|im_end|>
                 <|im_start|>assistant
                 """;
@@ -279,7 +265,7 @@ final class LocalMinecraftMind implements AutoCloseable {
         if (model == null || closed.get()) return "";
         int contextSize = Math.max(1024, Math.min(3072,
                 plugin.getConfig().getInt("ai.context-size", 2048)));
-        int maxPromptTokens = Math.max(320, Math.min(640, contextSize - 96));
+        int maxPromptTokens = Math.max(384, Math.min(900, contextSize - 64));
         String fittedPrompt = prompt;
         int promptTokens = model.encode(fittedPrompt).length;
         if (promptTokens > maxPromptTokens) {
@@ -291,8 +277,8 @@ final class LocalMinecraftMind implements AutoCloseable {
                     + promptTokens + "/" + maxPromptTokens + " токенов после сжатия; решение пропущено.");
             return "";
         }
-        plugin.getLogger().fine("[IgrokAI] Компактный стратегический запрос: вход="
-                + promptTokens + " токенов, выход до 12 токенов; конкретный COMBO обязателен.");
+        plugin.getLogger().fine("[IgrokAI] Быстрый стратегический запрос: вход="
+                + promptTokens + " токенов, выход до 12 токенов; компактный план обязателен.");
         return model.complete(new InferenceParameters(fittedPrompt)
                 .setNPredict(12)
                 .setStopStrings("<|im_end|>", "<|endoftext|>")
