@@ -1777,8 +1777,8 @@ final class AgentBrain {
         }
         if (tickCounter < nextAiDecisionTick) return;
         aiDecisionPending = true;
-        int planningInterval = Math.max(8000,
-                plugin.getConfig().getInt("ai.strategic-planning-interval-ticks", 12000));
+        int planningInterval = Math.max(1200,
+                plugin.getConfig().getInt("ai.strategic-planning-interval-ticks", 2400));
         nextAiDecisionTick = tickCounter + planningInterval;
         String observation = localMindStrategicContext();
         mind.chooseGameAction(observation).whenComplete((decision, error) -> {
@@ -1823,7 +1823,7 @@ final class AgentBrain {
      */
     String localMindStrategicContext() {
         Player bot = plugin.controller().bukkitPlayer();
-        StringBuilder context = new StringBuilder(3600);
+        StringBuilder context = new StringBuilder(2400);
 
         // Highest-value state comes first so prompt compaction never loses the goal.
         if (bot != null && bot.isOnline()) {
@@ -1923,7 +1923,7 @@ final class AgentBrain {
         appendMindContext(context, "НАВЫКИ И ХАРАКТЕР: ",
                 personalityDescription() + "; " + skillSummary(), 200);
         String result = context.toString();
-        return result.length() <= 3600 ? result : result.substring(0, 3600);
+        return result.length() <= 2400 ? result : result.substring(0, 2400);
     }
 
     /**

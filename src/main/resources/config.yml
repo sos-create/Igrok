@@ -58,7 +58,7 @@ building:
   search-radius: 16
   # The bot may complete up to this many resource-paid decorative projects
   # after its shelter and workshop. Hard-capped by code at 16 to prevent clutter.
-  max-decorative-projects: 8
+  max-decorative-projects: 16
   chat-trigger: true
 
 brain:
@@ -107,11 +107,11 @@ ai:
   enabled: true
   model-file: models/qwen2.5-1.5b-instruct-q3_k_m.gguf
   # CPU-only inference keeps hardware use predictable on a shared Paper server.
-  cpu-threads: 1
+  cpu-threads: 2
   # 2048-token context gives the 1.5B Q3 model a modest, predictable memory budget.
   context-size: 2048
-  # First strategic proposal starts after about 20 seconds; later proposals are spaced about five minutes apart.
+  # First proposal starts after about 40 seconds; later strategic proposals are spaced about two minutes apart.
   # The model runs asynchronously: algorithmic controls never wait for it.
-  # Each strategic request is capped at 900 input and 48 output tokens. EXPLORE/MINE/HUNT require a concrete non-AUTO algorithm combo. Chat keeps its own context budget.
-  strategic-planning-interval-ticks: 12000
+  # Strategic requests use a compact snapshot (up to 640 input and 12 output tokens). EXPLORE/MINE/HUNT require a concrete non-AUTO algorithm combo. Chat keeps its own context budget.
+  strategic-planning-interval-ticks: 2400
   # Answers use the remaining model context, not an arbitrary fixed reply-token count.

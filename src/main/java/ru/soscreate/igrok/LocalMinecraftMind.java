@@ -210,7 +210,7 @@ final class LocalMinecraftMind implements AutoCloseable {
                 <|im_end|>
                 <|im_start|>user
                 Состояние Minecraft:
-                """ + safe(context, 2400) + """
+                """ + safe(context, 1600) + """
                 <|im_end|>
                 <|im_start|>assistant
                 """;
@@ -279,7 +279,7 @@ final class LocalMinecraftMind implements AutoCloseable {
         if (model == null || closed.get()) return "";
         int contextSize = Math.max(1024, Math.min(3072,
                 plugin.getConfig().getInt("ai.context-size", 2048)));
-        int maxPromptTokens = Math.max(384, Math.min(900, contextSize - 64));
+        int maxPromptTokens = Math.max(320, Math.min(640, contextSize - 96));
         String fittedPrompt = prompt;
         int promptTokens = model.encode(fittedPrompt).length;
         if (promptTokens > maxPromptTokens) {
@@ -292,9 +292,9 @@ final class LocalMinecraftMind implements AutoCloseable {
             return "";
         }
         plugin.getLogger().fine("[IgrokAI] Компактный стратегический запрос: вход="
-                + promptTokens + " токенов, выход до 48 токенов; конкретный COMBO обязателен.");
+                + promptTokens + " токенов, выход до 12 токенов; конкретный COMBO обязателен.");
         return model.complete(new InferenceParameters(fittedPrompt)
-                .setNPredict(48)
+                .setNPredict(12)
                 .setStopStrings("<|im_end|>", "<|endoftext|>")
                 .setTemperature(0.12f)
                 .setTopP(0.80f)

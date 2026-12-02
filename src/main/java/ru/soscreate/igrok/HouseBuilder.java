@@ -1178,7 +1178,7 @@ final class HouseBuilder {
         for (Material lighting : new Material[]{null, Material.TORCH}) {
             test.decorationLightMaterial = lighting;
             Set<String> distinctBlueprints = new HashSet<>();
-            for (int number = 1; number <= 8; number++) {
+            for (int number = 1; number <= 16; number++) {
                 test.plan.clear();
                 test.createDecorationPlan(number);
                 if (test.plan.size() < 8 || test.plan.size() > 48) return false;
@@ -1199,7 +1199,7 @@ final class HouseBuilder {
                 signatureParts.sort(String::compareTo);
                 if (!distinctBlueprints.add(String.join("|", signatureParts))) return false;
             }
-            if (distinctBlueprints.size() != 8) return false;
+            if (distinctBlueprints.size() != 16) return false;
         }
         return true;
     }
@@ -1216,7 +1216,8 @@ final class HouseBuilder {
                 "animal_pen", "smeltery", "flower_garden", "piston_lab",
                 "town_hall", "windmill",
                 "decor_1", "decor_2", "decor_3", "decor_4",
-                "decor_5", "decor_6", "decor_7", "decor_8")) {
+                "decor_5", "decor_6", "decor_7", "decor_8", "decor_9", "decor_10",
+                "decor_11", "decor_12", "decor_13", "decor_14", "decor_15", "decor_16")) {
             test.plan.clear();
             test.createProjectPlan(type);
             if (test.plan.isEmpty() || test.plan.size() > 120) return false;
@@ -1560,7 +1561,7 @@ final class HouseBuilder {
      * chunk force-loading, or unsafe light/fire sources are involved.
      */
     private void createDecorationPlan(int number) {
-        switch (Math.floorMod(number - 1, 8)) {
+        switch (Math.floorMod(number - 1, 16)) {
             case 0 -> {
                 // Open courtyard: a one-block gate, diamond paving and four lantern pillars.
                 for (int x = -2; x <= 2; x++) {
@@ -1693,7 +1694,7 @@ final class HouseBuilder {
                 }
                 for (int x = -1; x <= 1; x++) add(x, 3, 3, wallMaterial);
             }
-            default -> {
+            case 7 -> {
                 // Market stall with a stone pad, counter, timber frame and roof.
                 for (int x = -1; x <= 1; x++) {
                     for (int z = -1; z <= 1; z++) add(x, 0, z, Material.COBBLESTONE);
@@ -1711,6 +1712,81 @@ final class HouseBuilder {
                         if (Math.abs(x) == 1 || Math.abs(z) == 1) add(x, 3, z, wallMaterial);
                     }
                 }
+            }
+            case 8 -> {
+                // Compact well: stone ring, four timber supports and a raised canopy.
+                for (int x = -1; x <= 1; x++) for (int z = -1; z <= 1; z++) add(x, 0, z, Material.COBBLESTONE);
+                for (int x : new int[]{-1, 1}) for (int z : new int[]{-1, 1}) {
+                    add(x, 1, z, wallMaterial); add(x, 2, z, wallMaterial);
+                }
+                for (int x = -1; x <= 1; x++) for (int z = -1; z <= 1; z++)
+                    if (Math.abs(x) == 1 || Math.abs(z) == 1) add(x, 3, z, wallMaterial);
+            }
+            case 9 -> {
+                // Stable frame with stone floor, open front and a timber lintel.
+                for (int x = -2; x <= 2; x++) for (int z = -1; z <= 1; z++) add(x, 0, z, Material.COBBLESTONE);
+                for (int x : new int[]{-2, 2}) for (int z : new int[]{-1, 1}) {
+                    add(x, 1, z, wallMaterial); add(x, 2, z, wallMaterial);
+                }
+                for (int x = -2; x <= 2; x++) add(x, 3, 0, wallMaterial);
+            }
+            case 10 -> {
+                // Double-post entrance arch over a short paved approach.
+                for (int z = -3; z <= 3; z++) add(0, 0, z, Material.COBBLESTONE);
+                for (int z : new int[]{-2, 2}) for (int y = 1; y <= 3; y++) {
+                    add(-1, y, z, wallMaterial); add(1, y, z, wallMaterial);
+                }
+                for (int x = -1; x <= 1; x++) add(x, 4, 2, wallMaterial);
+            }
+            case 11 -> {
+                // Raised four-corner monument with a broad stone plinth.
+                for (int x = -2; x <= 2; x++) for (int z = -2; z <= 2; z++)
+                    if (Math.abs(x) + Math.abs(z) <= 3) add(x, 0, z, Material.COBBLESTONE);
+                for (int[] p : new int[][]{{-2, -2}, {-2, 2}, {2, -2}, {2, 2}}) {
+                    add(p[0], 1, p[1], wallMaterial); add(p[0], 2, p[1], wallMaterial);
+                    add(p[0], 3, p[1], wallMaterial);
+                }
+                add(0, 1, 0, wallMaterial); add(0, 2, 0, wallMaterial);
+            }
+            case 12 -> {
+                // Flower square with a cross-shaped path and four raised corner posts.
+                for (int x = -2; x <= 2; x++) for (int z = -2; z <= 2; z++) {
+                    if (x == 0 || z == 0) add(x, 0, z, Material.COBBLESTONE);
+                    else if (Math.abs(x) == 2 || Math.abs(z) == 2) add(x, 0, z, wallMaterial);
+                }
+                for (int x : new int[]{-2, 2}) for (int z : new int[]{-2, 2}) {
+                    add(x, 1, z, wallMaterial); add(x, 2, z, wallMaterial);
+                }
+                if (flowerMaterial != null) {
+                    add(-1, 0, -1, flowerMaterial); add(1, 0, -1, flowerMaterial);
+                    add(-1, 0, 1, flowerMaterial); add(1, 0, 1, flowerMaterial);
+                }
+            }
+            case 13 -> {
+                // Seven-block pedestrian bridge with low timber guard rails.
+                for (int z = -3; z <= 3; z++) for (int x = -1; x <= 1; x++)
+                    add(x, 0, z, Material.COBBLESTONE);
+                for (int z = -2; z <= 2; z++) {
+                    add(-1, 1, z, wallMaterial); add(1, 1, z, wallMaterial);
+                }
+            }
+            case 14 -> {
+                // Open gazebo with stone floor, corner pillars and roof ring.
+                for (int x = -1; x <= 1; x++) for (int z = -1; z <= 1; z++)
+                    add(x, 0, z, Material.COBBLESTONE);
+                for (int x : new int[]{-1, 1}) for (int z : new int[]{-1, 1})
+                    for (int y = 1; y <= 3; y++) add(x, y, z, wallMaterial);
+                for (int x = -1; x <= 1; x++) for (int z = -1; z <= 1; z++)
+                    if (Math.abs(x) == 1 || Math.abs(z) == 1) add(x, 4, z, wallMaterial);
+            }
+            default -> {
+                // Nine-block road with a timber gateway at its far end.
+                for (int z = -4; z <= 4; z++) add(0, 0, z, Material.COBBLESTONE);
+                for (int x : new int[]{-1, 1}) {
+                    add(x, 0, 4, Material.COBBLESTONE);
+                    add(x, 1, 4, wallMaterial); add(x, 2, 4, wallMaterial);
+                }
+                for (int x = -1; x <= 1; x++) add(x, 3, 4, wallMaterial);
             }
         }
     }

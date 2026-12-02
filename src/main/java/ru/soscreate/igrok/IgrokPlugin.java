@@ -115,7 +115,7 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         getConfig().addDefault("ai.enabled", true);
         getConfig().addDefault("ai.download-model", true);
         getConfig().addDefault("ai.model-file", "models/qwen2.5-1.5b-instruct-q3_k_m.gguf");
-        getConfig().addDefault("ai.cpu-threads", 1);
+        getConfig().addDefault("ai.cpu-threads", 2);
         getConfig().addDefault("ai.context-size", 2048);
         getConfig().addDefault("ai.strategic-planning-interval-ticks", 2400);
         getConfig().options().copyDefaults(true);
@@ -130,8 +130,13 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
             getConfig().set("brain.mining.prospecting.max-steps-per-tunnel", 48);
         if (!getConfig().contains("brain.mining.prospecting.max-blocks-per-tunnel"))
             getConfig().set("brain.mining.prospecting.max-blocks-per-tunnel", 96);
-        if (getConfig().getInt("building.max-decorative-projects", 6) == 6)
-            getConfig().set("building.max-decorative-projects", 8);
+        if (getConfig().getInt("building.max-decorative-projects", 6) == 6
+                || getConfig().getInt("building.max-decorative-projects", 8) == 8)
+            getConfig().set("building.max-decorative-projects", 16);
+        if (getConfig().getInt("ai.cpu-threads", 1) == 1)
+            getConfig().set("ai.cpu-threads", 2);
+        if (getConfig().getInt("ai.strategic-planning-interval-ticks", 12000) == 12000)
+            getConfig().set("ai.strategic-planning-interval-ticks", 2400);
         // Apply the existing expanded Overworld bounds at STARTUP, before Paper
         // constructs chunks from region files.
         saveConfig();
@@ -155,7 +160,7 @@ public final class IgrokPlugin extends JavaPlugin implements Listener {
         if (!HouseBuilder.decorationBlueprintSelfTest()) {
             throw new IllegalStateException("Igrok decorative blueprint self-test failed");
         }
-        getLogger().info("[IgrokAI] DECORATION_BLUEPRINT_SELF_TEST_OK variants=8 maxProjects=16");
+        getLogger().info("[IgrokAI] DECORATION_BLUEPRINT_SELF_TEST_OK variants=16 maxProjects=16");
         if (!HouseBuilder.settlementBlueprintSelfTest()) {
             throw new IllegalStateException("Igrok settlement blueprint self-test failed");
         }

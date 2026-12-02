@@ -32,6 +32,14 @@ final class AlgorithmOrchestrator {
         SELECT_SAFE_FRONTIER,
         SELECT_SAFE_HOME_SITE,
         VALIDATE_BLUEPRINT_MATERIALS,
+        SELECT_BLUEPRINT_VARIANT,
+        CHECK_FOUNDATION,
+        PLACE_FOUNDATION_BLOCKS,
+        RAISE_WALLS_AND_SUPPORTS,
+        INSTALL_DOORS_AND_WINDOWS,
+        BUILD_ROOF,
+        ADD_LIGHTING_AND_DECOR,
+        VERIFY_STRUCTURE,
         PLAN_ASTAR_ROUTE,
         WALK_WITH_COLLISION_CHECKS,
         PREFER_SAFE_DETOUR,
@@ -91,10 +99,18 @@ final class AlgorithmOrchestrator {
         if (selected == Combo.HOUSE_BUILD) {
             steps.add(Algorithm.OBSERVE_WORLD);
             steps.add(Algorithm.VALIDATE_BLUEPRINT_MATERIALS);
+            steps.add(Algorithm.SELECT_BLUEPRINT_VARIANT);
+            steps.add(Algorithm.CHECK_FOUNDATION);
             steps.add(Algorithm.SELECT_SAFE_HOME_SITE);
             steps.add(Algorithm.PLAN_ASTAR_ROUTE);
             steps.add(Algorithm.WALK_WITH_COLLISION_CHECKS);
             addObstacleRecovery(steps);
+            steps.add(Algorithm.PLACE_FOUNDATION_BLOCKS);
+            steps.add(Algorithm.RAISE_WALLS_AND_SUPPORTS);
+            steps.add(Algorithm.INSTALL_DOORS_AND_WINDOWS);
+            steps.add(Algorithm.BUILD_ROOF);
+            steps.add(Algorithm.ADD_LIGHTING_AND_DECOR);
+            steps.add(Algorithm.VERIFY_STRUCTURE);
             steps.add(Algorithm.PLACE_BLUEPRINT_BLOCKS);
             return new Plan(safeGoal, mode, Combo.HOUSE_BUILD, steps, accepted,
                     "проверить точный чертёж и материалы, выбрать безопасную площадку, подойти и строить блок за блоком");
@@ -103,6 +119,8 @@ final class AlgorithmOrchestrator {
         if (builderActive) {
             steps.add(Algorithm.SELECT_SAFE_HOME_SITE);
             steps.add(Algorithm.VALIDATE_BLUEPRINT_MATERIALS);
+            steps.add(Algorithm.SELECT_BLUEPRINT_VARIANT);
+            steps.add(Algorithm.CHECK_FOUNDATION);
             steps.add(Algorithm.PLAN_ASTAR_ROUTE);
             steps.add(Algorithm.WALK_WITH_COLLISION_CHECKS);
             addObstacleRecovery(steps);
@@ -329,6 +347,13 @@ final class AlgorithmOrchestrator {
                 && explore.contains(Algorithm.REMEMBER_BLOCKED_ROUTE)
                 && explore.contains(Algorithm.RECOVER_AFTER_STUCK)
                 && invalid.combo() == Combo.TREE_HARVEST && !invalid.neuralComboAccepted()
+                && build.contains(Algorithm.SELECT_BLUEPRINT_VARIANT)
+                && build.contains(Algorithm.PLACE_FOUNDATION_BLOCKS)
+                && build.contains(Algorithm.RAISE_WALLS_AND_SUPPORTS)
+                && build.contains(Algorithm.INSTALL_DOORS_AND_WINDOWS)
+                && build.contains(Algorithm.BUILD_ROOF)
+                && build.contains(Algorithm.ADD_LIGHTING_AND_DECOR)
+                && build.contains(Algorithm.VERIFY_STRUCTURE)
                 && build.contains(Algorithm.PLACE_BLUEPRINT_BLOCKS)
                 && readyBuild.contains(Algorithm.PLACE_BLUEPRINT_BLOCKS)
                 && unsolicitedBuild.combo() == Combo.SAFE_EXPLORE
