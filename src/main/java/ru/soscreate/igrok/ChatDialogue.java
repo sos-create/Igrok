@@ -431,6 +431,9 @@ final class ChatDialogue implements Listener {
             case "wood" -> started = plugin.brain().requestMining("wood");
             case "wood_planks" -> started = plugin.brain().requestWoodAndPlanks();
             case "stone" -> started = plugin.brain().requestMining("stone");
+            case "coal" -> started = plugin.brain().requestMining("coal");
+            case "iron" -> started = plugin.brain().requestMining("iron");
+            case "redstone" -> started = plugin.brain().requestMining("redstone");
             case "best" -> started = plugin.brain().requestMining("best");
             case "escape" -> started = plugin.brain().requestEscape();
             case "attack" -> started = plugin.brain().attackNearest();

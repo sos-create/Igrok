@@ -250,7 +250,7 @@ final class AgentNavigator {
             if (isNearDestination(destination)) {
                 stop();
                 lastPathFailure = "none";
-                return false;
+                return true;
             }
             if (!advanceRouteSegment(destination)) {
                 lastPathFailure = "segment-complete-but-next-leg-unavailable";

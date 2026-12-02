@@ -139,7 +139,16 @@ final class CognitiveNetwork {
                 && "build".equals(recognizeAction("строй дом"))
                 && "build".equals(recognizeAction("сделай красивый дом"))
                 && "build".equals(recognizeAction("возведи мне жильё"))
+                && "build".equals(recognizeAction("иди строить красивый дом"))
+                && "build".equals(recognizeAction("хочу чтобы ты построил дом"))
                 && "build".equals(recognizeAction("ну добудь дерево пожалуйста и построй дом"))
+                && "iron".equals(recognizeAction("добудь железо"))
+                && "coal".equals(recognizeAction("найди уголь"))
+                && "redstone".equals(recognizeAction("копай редстоун"))
+                && "stone".equals(recognizeAction("добудь булыжник"))
+                && "best".equals(recognizeAction("найди алмазы"))
+                && recognizeAction("я построил дом") == null
+                && recognizeAction("я добуду железо") == null
                 && think("добудь дерево пожалуйста", "", 0).directOrder()
                 && think("чего стоишь иди строить дом например", "", 0).directOrder()
                 && think("строй дом", "", 0).directOrder()
@@ -212,6 +221,9 @@ final class CognitiveNetwork {
         if (p.negated() && !text.contains("не мог бы") && !text.contains("не могла бы")) return null;
         boolean explanatoryRequest = containsAny(text, "объясни", "расскажи", "научи", "покажи", "как сделать", "как построить");
         if (explanatoryRequest) return null;
+        if (containsAny(text, "я строю", "я строил", "я построил", "я построила", "я построю",
+                "я добуду", "я добываю", "я копаю", "я собираю", "я ищу", "я найду",
+                "я срублю", "я рублю", "я принесу")) return null;
         boolean politeRequest = containsAny(text, "можешь", "мог бы", "могла бы", "пожалуйста",
                 "давай", "не мог бы", "не могла бы", "хочу чтобы ты", "мне нужно чтобы ты",
                 "could you", "please");
@@ -227,8 +239,13 @@ final class CognitiveNetwork {
         boolean woodGatherRequest = containsAny(text, "дерев", "бревн", "лес", "wood", "tree", "log")
                 && containsAny(text, "добу", "сруб", "наруб", "руб", "коп", "собер",
                         "принес", "найд", "ищи");
-        boolean buildRequest = containsAny(text, "постро", "строи", "строй", "возвед", "созда", "build")
-                || (containsAny(text, "сдела") && containsAny(text, "дом", "хиж", "жиль", "убежищ", "house"));
+        boolean directBuildVerb = containsAny(text, "построй", "строй", "возведи", "возведите",
+                "создай", "сделай", "build");
+        boolean infinitiveBuildOrder = containsAny(text, "иди строить", "начинай строить",
+                "приступай к строительству", "хочу чтобы ты построил",
+                "мне нужно чтобы ты построил");
+        boolean buildRequest = (directBuildVerb || infinitiveBuildOrder)
+                && containsAny(text, "дом", "хиж", "жиль", "убежищ", "house");
         boolean imperative = p.command() || politeRequest || movementRequest
                 || resourceGatherRequest || woodGatherRequest || buildRequest;
         if (!imperative) return null;
@@ -252,9 +269,14 @@ final class CognitiveNetwork {
                     "передел", "переработ", "скрафт", "крафт");
             return wantsPlanks ? "wood_planks" : "wood";
         }
-        if (containsAny(text, "кам", "руд", "желез", "угол", "алмаз", "stone", "ore", "iron", "diamond")
-                && resourceSearch) return "stone";
-        if (containsAny(text, "коп", "шахт", "добу", "mine") && !containsAny(text, "дерев", "бревн")) return "stone";
+        if (containsAny(text, "желез", "iron") && resourceSearch) return "iron";
+        if (containsAny(text, "угол", "coal") && resourceSearch) return "coal";
+        if (containsAny(text, "редстоун", "redstone") && resourceSearch) return "redstone";
+        if (containsAny(text, "кам", "булыж", "stone", "cobble") && resourceSearch) return "stone";
+        if (containsAny(text, "руд", "алмаз", "золот", "мед", "ore", "diamond", "gold", "copper")
+                && resourceSearch) return "best";
+        if (containsAny(text, "коп", "шахт", "добу", "mine")
+                && !containsAny(text, "дерев", "бревн")) return "stone";
         return null;
     }
 
@@ -265,7 +287,7 @@ final class CognitiveNetwork {
             case "follow" -> Intent.FOLLOW;
             case "stop" -> Intent.STOP;
             case "wood", "wood_planks" -> Intent.MINE_WOOD;
-            case "stone", "best" -> Intent.MINE_STONE;
+            case "stone", "coal", "iron", "redstone", "best" -> Intent.MINE_STONE;
             case "attack" -> Intent.ATTACK;
             case "explore" -> Intent.EXPLORE;
             default -> null;
